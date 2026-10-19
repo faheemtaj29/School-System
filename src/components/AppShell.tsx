@@ -33,6 +33,7 @@ import {
   SubjectsIcon,
   TeachersIcon,
   TimetableIcon,
+  LibraryIcon,
 } from "@/components/Icons";
 
 type NavSubItem = { href: string; label: string };
@@ -78,6 +79,7 @@ const navGroups: NavGroup[] = [
       { href: "/exams", label: "Exams & Results", Icon: ExamsIcon, roles: ["admin", "teacher"] },
       { href: "/academics", label: "Academics (Syllabus & Papers)", Icon: SubjectsIcon, roles: ["admin", "teacher"] },
       { href: "/visual-lessons", label: "Interactive Lessons", Icon: SubjectsIcon, roles: ["admin", "teacher"] },
+      { href: "/library", label: "Library", Icon: LibraryIcon, roles: ["admin", "staff", "teacher"] },
       { href: "/distance-learning", label: "Distance Learning", Icon: DistanceIcon },
     ],
   },
