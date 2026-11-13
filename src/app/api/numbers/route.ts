@@ -1,6 +1,5 @@
 import {
   fromServiceError,
-  jsonError,
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";

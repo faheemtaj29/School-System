@@ -38,16 +38,25 @@ export const settingsSchema = z.object({
       surface: z.string().regex(/^#[0-9a-fA-F]{6}$/, "Use a hex colour like #F4F6F2"),
       radius: z.coerce.number().min(0).max(28).default(14),
       solid: z.boolean().default(true),
+      layout: z.enum(["comfortable", "compact", "wide"]).default("comfortable"),
     })
     .optional(),
   institutionCode: z.string().optional(),
   institutionType: z.enum(["school", "college", "university", "academy"]).optional(),
   passPercent: z.coerce.number().min(1).max(100).optional(),
+  supplyMaxSubjects: z.coerce.number().min(0).max(10).optional(),
   attendanceAlertPercent: z.coerce.number().min(1).max(100).optional(),
+  holdSlipsAttendance: z.boolean().optional(),
+  holdSlipsDues: z.boolean().optional(),
   studentIdMode: z.enum(["auto", "manual"]).optional(),
   employeeIdMode: z.enum(["auto", "manual"]).optional(),
   lateFeePercent: z.coerce.number().min(0).max(100).optional(),
   lateFeeGraceDays: z.coerce.number().min(0).max(90).optional(),
+  maxCreditsPerSemester: z.coerce.number().min(1).max(60).optional(),
+  creditHourFee: z.coerce.number().min(0).optional(),
+  autoLateFees: z.boolean().optional(),
+  lateFeeRepeat: z.enum(["once", "monthly"]).optional(),
+  lateFeeMaxPercent: z.coerce.number().min(0).max(500).optional(),
   challanValidityDays: z.coerce.number().min(0).max(90).optional(),
   challanBanks: z.string().max(2000).optional(),
   challanNotes: z.string().max(4000).optional(),
@@ -470,6 +479,8 @@ const blockSchema = z.object({
   icon: z.string().optional(),
 });
 
+const publicLinkSchema = z.string().trim().refine((url) => !url || /^https:\/\/[^\s]+$/i.test(url), "Use an HTTPS URL").optional();
+
 export const siteContentSchema = z.object({
   brandName: z.string().min(1),
   tagline: z.string().min(1),
@@ -484,10 +495,18 @@ export const siteContentSchema = z.object({
   admissionsBody: z.string().min(1),
   contactTitle: z.string().min(1),
   contactBody: z.string().min(1),
-  email: z.string().optional(),
-  phone: z.string().optional(),
-  address: z.string().optional(),
-  facebook: z.string().optional(),
+  facebook: publicLinkSchema,
+  instagram: publicLinkSchema,
+  youtube: publicLinkSchema,
+  linkedin: publicLinkSchema,
+  whatsapp: publicLinkSchema,
+  layout: z.enum(["classic", "editorial"]).default("classic"),
+  slides: z.array(z.object({
+    imageUrl: z.string().refine((url) => url.startsWith("/") || /^https:\/\//i.test(url), "Use an HTTPS or local image URL"),
+    title: z.string().min(1),
+    subtitle: z.string().optional(),
+    credit: z.string().optional(),
+  })).max(8).default([]),
   showCourses: z.boolean().default(true),
   published: z.boolean().default(true),
 });
@@ -512,6 +531,8 @@ export const admissionSchema = z.object({
   previousSchool: z.string().optional(),
   previousClass: z.string().optional(),
   lastResult: z.string().optional(),
+  hasPreviousEducation: z.boolean().default(false),
+  photoData: z.string().regex(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/, "Upload a JPG, PNG or WebP photo").max(700000, "Photo is too large"),
   guardianName: z.string().min(2, "Father / guardian name is required"),
   guardianRelation: z.enum(["father", "mother", "guardian", "other"]).default("father"),
   guardianCnic: z
@@ -554,6 +575,9 @@ export const admissionSchema = z.object({
   declaration: z
     .boolean()
     .refine((v) => v === true, { message: "You must accept the declaration to apply" }),
+}).superRefine((value, ctx) => {
+  if (value.hasPreviousEducation && !value.previousSchool?.trim()) ctx.addIssue({ code: "custom", path: ["previousSchool"], message: "Enter the previous school or college" });
+  if (value.hasPreviousEducation && !value.previousClass?.trim()) ctx.addIssue({ code: "custom", path: ["previousClass"], message: "Enter the last class attended" });
 });
 
 export const admissionStatusSchema = z.object({

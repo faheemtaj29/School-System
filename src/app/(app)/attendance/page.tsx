@@ -16,7 +16,7 @@ import {
 } from "@/lib/types";
 
 type Status = "present" | "absent" | "late" | "excused";
-type RecordRow = { studentId: string; status: Status | ""; note?: string };
+type RecordRow = { studentId: string; status: Status | ""; note?: string; readOnly?: boolean };
 
 const options: { value: Status; short: string; cls: string }[] = [
   { value: "present", short: "P", cls: "p" },
@@ -107,7 +107,7 @@ export default function AttendancePage() {
     ])
       .then(([studentData, attendanceData, leaveData]) => {
         if (cancelled) return;
-        const list: StudentItem[] = studentData.students || [];
+        const list: StudentItem[] = (studentData.students || []).filter((student: StudentItem) => student.status === "active");
         const sheet = (attendanceData.attendance || []).find((item: AttendanceItem) =>
           toDateInput(new Date(item.date)) === date
         );
@@ -123,9 +123,12 @@ export default function AttendancePage() {
             return [id, { reason: leave.reason }];
           })
         );
-        setStudents(list);
+        const historicalStudents: StudentItem[] = (sheet?.records || [])
+          .map((record: { studentId: StudentItem | string | null }) => record.studentId)
+          .filter((student: StudentItem | string | null): student is StudentItem => Boolean(student && typeof student === "object"));
+        setStudents([...list, ...historicalStudents.filter(student => !list.some(active => active._id === student._id))]);
         setSheetSaved(Boolean(sheet));
-        setRecords(list.map((student) => {
+        const activeRecords: RecordRow[] = list.map((student) => {
           const existing = saved.get(student._id);
           const leave = approvedLeaves.get(student._id);
           if (leave && (!existing || existing.note?.startsWith("Approved leave"))) {
@@ -141,7 +144,10 @@ export default function AttendancePage() {
             status: leave ? "excused" : sheet ? "" : "present",
             note: leave ? `Approved leave${leave.reason ? `: ${leave.reason}` : ""}` : "",
           };
-        }));
+        });
+        setRecords([...activeRecords, ...Array.from(saved.values())
+          .filter(record => !list.some(student => student._id === record.studentId))
+          .map(record => ({ ...record, readOnly: true }))]);
       })
       .catch((e: unknown) => {
         if (!cancelled) setError(e instanceof Error ? e.message : "Unable to load attendance");
@@ -207,7 +213,7 @@ export default function AttendancePage() {
   }
 
   function markAll(status: Status) {
-    setRecords((prev) => prev.map((r) => ({ ...r, status })));
+    setRecords((prev) => prev.map((r) => r.readOnly ? r : ({ ...r, status })));
   }
 
   const selectedClass = classes.find((c) => c._id === classId);
@@ -338,7 +344,7 @@ export default function AttendancePage() {
                       <NameCell
                         name={student ? fullName(student) : r.studentId}
                         photo={student ? photoSrc("student", student) : null}
-                        sub={student?.rollNumber ? `Roll ${student.rollNumber}` : undefined}
+                        sub={r.readOnly ? "Historical record · read-only" : student?.rollNumber ? `Roll ${student.rollNumber}` : undefined}
                       />
                     </Link>
                     <div className="att-opts">
@@ -347,6 +353,7 @@ export default function AttendancePage() {
                           key={o.value}
                           type="button"
                           className={`att-cell ${o.cls}${r.status === o.value ? " on" : ""}`}
+                          disabled={r.readOnly}
                           onClick={() => {
                             const next = [...records];
                             next[idx] = {
@@ -365,6 +372,7 @@ export default function AttendancePage() {
                       className={inputClass}
                       style={{ padding: "8px 11px" }}
                       placeholder="Note (optional)"
+                      disabled={r.readOnly}
                       value={r.note || ""}
                       onChange={(e) => {
                         const next = [...records];
@@ -377,7 +385,7 @@ export default function AttendancePage() {
               })}
               {!records.length ? (
                 <div style={{ padding: "18px 0", color: "var(--text-dim)", fontSize: 13 }}>
-                  No students enrolled in this class.
+                  No active students or saved attendance for this class and date.
                 </div>
               ) : null}
             </div>

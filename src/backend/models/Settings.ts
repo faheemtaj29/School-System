@@ -27,6 +27,7 @@ export interface ITheme {
   surface: string;
   radius: number;
   solid: boolean;
+  layout?: "comfortable" | "compact" | "wide";
 }
 
 /** Singleton-style school settings — profile, tax, branches, theme (lean hub). */
@@ -102,15 +103,34 @@ export interface ISettings {
   institutionType?: "school" | "college" | "university" | "academy";
   /** Automation thresholds used across promotion & attendance alerts. */
   passPercent?: number;
+  /** Failed in up to this many subjects = eligible for a supplementary exam (0 = no supply). */
+  supplyMaxSubjects?: number;
   attendanceAlertPercent?: number;
+  /** Do not print exam roll slips for students below the attendance % above. */
+  holdSlipsAttendance?: boolean;
+  /** Do not print exam roll slips for students with fee dues from before the exam term. */
+  holdSlipsDues?: boolean;
   /** Business ID generation — auto suggests/allocates; manual requires typed code. */
   studentIdMode?: "auto" | "manual";
   employeeIdMode?: "auto" | "manual";
   /** Late fee engine — percent of unpaid balance after grace days. */
   lateFeePercent?: number;
   lateFeeGraceDays?: number;
+  /** College / university: most credit hours a student may register for in one semester. */
+  maxCreditsPerSemester?: number;
+  /** Tuition per credit hour; when set, semester registration raises the tuition voucher. */
+  creditHourFee?: number;
+  /** Charge late fees automatically every day without anyone pressing a button. */
+  autoLateFees?: boolean;
+  /** once = a single charge; monthly = charge again for every further 30 days overdue. */
+  lateFeeRepeat?: "once" | "monthly";
+  /** Upper limit on total late fees, as % of the voucher amount (0 = no limit). */
+  lateFeeMaxPercent?: number;
   /** Fee challan: days after the due date the challan stays valid (its expiry date). */
   challanValidityDays?: number;
+  /** One-time fee heads charged when an applicant submits an admission form. */
+  admissionFeeStructure?: { head: string; amount: number }[];
+  admissionDueDays?: number;
   /** Fee challan: banks / accounts where fee can be deposited, one per line. */
   challanBanks?: string;
   /** Fee challan: "Important notes" printed on every copy, one per line. */
@@ -215,6 +235,7 @@ const SettingsSchema = new Schema<ISettings>(
       surface: { type: String, default: "#F4F6F2" },
       radius: { type: Number, default: 14, min: 0, max: 28 },
       solid: { type: Boolean, default: true },
+      layout: { type: String, enum: ["comfortable", "compact", "wide"], default: "comfortable" },
     },
     institutionCode: { type: String, uppercase: true, trim: true, default: "MAIN" },
     institutionType: {
@@ -223,12 +244,22 @@ const SettingsSchema = new Schema<ISettings>(
       default: "school",
     },
     passPercent: { type: Number, default: 40, min: 1, max: 100 },
+    supplyMaxSubjects: { type: Number, default: 2, min: 0, max: 10 },
     attendanceAlertPercent: { type: Number, default: 75, min: 1, max: 100 },
+    holdSlipsAttendance: { type: Boolean, default: false },
+    holdSlipsDues: { type: Boolean, default: false },
     studentIdMode: { type: String, enum: ["auto", "manual"], default: "auto" },
     employeeIdMode: { type: String, enum: ["auto", "manual"], default: "auto" },
     lateFeePercent: { type: Number, default: 5, min: 0, max: 100 },
     lateFeeGraceDays: { type: Number, default: 7, min: 0, max: 90 },
+    maxCreditsPerSemester: { type: Number, default: 21, min: 1, max: 60 },
+    creditHourFee: { type: Number, default: 0, min: 0 },
+    autoLateFees: { type: Boolean, default: false },
+    lateFeeRepeat: { type: String, enum: ["once", "monthly"], default: "once" },
+    lateFeeMaxPercent: { type: Number, default: 0, min: 0, max: 500 },
     challanValidityDays: { type: Number, default: 5, min: 0, max: 90 },
+    admissionFeeStructure: { type: [{ head: { type: String, required: true }, amount: { type: Number, required: true, min: 0 } }], default: [] },
+    admissionDueDays: { type: Number, default: 7, min: 1, max: 90 },
     challanBanks: { type: String, trim: true, default: "" },
     challanNotes: { type: String, trim: true, default: "" },
     whtRate: { type: Number, default: 0, min: 0, max: 100 },

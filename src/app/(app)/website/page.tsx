@@ -2,6 +2,7 @@
 
 import { FormEvent, Fragment, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import {
   EmptyState,
   Field,
@@ -14,6 +15,7 @@ import {
 import { ClassItem, prettyDate } from "@/lib/types";
 
 type Block = { title: string; text?: string };
+type Slide = { imageUrl: string; title: string; subtitle?: string; credit?: string };
 
 type Content = {
   brandName: string;
@@ -29,16 +31,22 @@ type Content = {
   admissionsBody: string;
   contactTitle: string;
   contactBody: string;
-  email?: string;
-  phone?: string;
-  address?: string;
   facebook?: string;
+  instagram?: string;
+  youtube?: string;
+  linkedin?: string;
+  whatsapp?: string;
+  layout: "classic" | "editorial";
+  slides: Slide[];
   showCourses: boolean;
   published: boolean;
 };
 
 type Application = {
   _id: string;
+  studentId?: string;
+  photoUpdatedAt?: string;
+  challan?: { number: string; amount: number; status: string; feeId?: string; lines?: { head: string; amount: number }[] };
   applicantName: string;
   gender?: string;
   dateOfBirth?: string;
@@ -93,6 +101,8 @@ const empty: Content = {
   aboutBody: "",
   features: [],
   stats: [],
+  layout: "classic",
+  slides: [],
   admissionsTitle: "",
   admissionsBody: "",
   contactTitle: "",
@@ -103,8 +113,11 @@ const empty: Content = {
 
 export default function WebsitePage() {
   const [tab, setTab] = useState<"content" | "blocks" | "leads">("content");
+  const [access, setAccess] = useState<{ roleKey?: string; permissions: string[] } | null>(null);
   const [form, setForm] = useState<Content>(empty);
   const [apps, setApps] = useState<Application[]>([]);
+  const [pendingApplicants, setPendingApplicants] = useState<{ email: string; phone: string; createdAt: string }[]>([]);
+  const [officeCode, setOfficeCode] = useState<{ email: string; phone: string; code: string } | null>(null);
   const [stats, setStats] = useState({ new: 0, contacted: 0, enrolled: 0, rejected: 0 });
   const [statusFilter, setStatusFilter] = useState("");
   const [msg, setMsg] = useState("");
@@ -113,22 +126,35 @@ export default function WebsitePage() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [convertId, setConvertId] = useState<string | null>(null);
   const [convertClass, setConvertClass] = useState("");
+  const restricted = Boolean(access?.roleKey);
+  const canManageAdmissions = !restricted || Boolean(access?.permissions.includes("admissions.write"));
+
+  useEffect(() => {
+    fetch("/api/auth/me").then((response) => response.json()).then((body) => {
+      const roleKey = body.user?.accessRoleKey as string | undefined;
+      setAccess({ roleKey, permissions: body.user?.permissions || [] });
+      if (roleKey || new URLSearchParams(window.location.search).get("tab") === "leads") setTab("leads");
+    }).catch(() => setAccess({ permissions: [] }));
+  }, []);
 
   const load = useCallback(async () => {
     const qs = statusFilter ? `?status=${statusFilter}` : "";
-    const [site, leads, cls] = await Promise.all([
+    const [site, leads, cls, pending] = await Promise.all([
       fetch("/api/site").then((r) => r.json()),
       fetch(`/api/site/admissions${qs}`).then((r) => r.json()),
       fetch("/api/classes").then((r) => r.json()),
+      fetch("/api/site/applicant/office").then((r) => r.json()).catch(() => ({ applicants: [] })),
     ]);
     if (site.content) setForm({ ...empty, ...site.content });
     setApps(leads.applications || []);
     setStats(leads.stats || { new: 0, contacted: 0, enrolled: 0, rejected: 0 });
     setClasses(cls.classes || []);
+    setPendingApplicants(pending.applicants || []);
   }, [statusFilter]);
 
   useEffect(() => {
-    load();
+    const timer = window.setTimeout(() => { void load(); }, 0);
+    return () => window.clearTimeout(timer);
   }, [load]);
 
   async function save(e: FormEvent) {
@@ -164,18 +190,31 @@ export default function WebsitePage() {
   }
 
   async function setStatus(id: string, status: string) {
-    await fetch(`/api/site/admissions/${id}`, {
+    setErr("");
+    const response = await fetch(`/api/site/admissions/${id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ status }),
     });
-    load();
+    const data = await response.json();
+    if (!response.ok) { setErr(data.error || "Could not update application"); return; }
+    await load();
   }
 
   async function removeApp(id: string) {
     if (!confirm("Delete this application?")) return;
-    await fetch(`/api/site/admissions/${id}`, { method: "DELETE" });
-    load();
+    const response = await fetch(`/api/site/admissions/${id}`, { method: "DELETE" });
+    const data = await response.json();
+    if (!response.ok) { setErr(data.error || "Could not delete application"); return; }
+    await load();
+  }
+
+  async function issueOfficeCode(email: string) {
+    setErr(""); setOfficeCode(null);
+    const response = await fetch("/api/site/applicant/office", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email }) });
+    const data = await response.json();
+    if (!response.ok) { setErr(data.error || "Could not issue code"); return; }
+    setOfficeCode({ email: data.email, phone: data.phone, code: data.code });
   }
 
   async function convertToStudent(appId: string) {
@@ -183,44 +222,26 @@ export default function WebsitePage() {
     const app = apps.find((a) => a._id === appId);
     if (!app) return;
     setErr("");
-    const nameParts = app.applicantName.trim().split(/\s+/);
-    const firstName = nameParts[0] || "Unknown";
-    const lastName = nameParts.slice(1).join(" ") || "-";
-    const res = await fetch("/api/students", {
+    const res = await fetch(`/api/site/admissions/${appId}/complete-enrollment`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        firstName,
-        lastName,
-        classId: convertClass,
-        gender: app.gender || "",
-        dateOfBirth: app.dateOfBirth || "",
-        phone: app.phone || app.guardianPhone || "",
-        address: [app.address, app.city, app.province].filter(Boolean).join(", "),
-        cnic: app.studentCnic || "",
-        nationality: app.nationality || "",
-        religion: app.religion || "",
-        previousSchool: app.previousSchool || "",
-        parentName: app.guardianName || "",
-        parentPhone: app.guardianPhone || "",
-        parentEmail: app.guardianEmail || "",
-        branchCode: app.branchCode || "",
-        status: "active",
-      }),
+      body: JSON.stringify({ classId: convertClass }),
     });
     const data = await res.json();
     if (!res.ok) { setErr(data.error || "Could not create student"); return; }
-    await setStatus(appId, "enrolled");
+    await load();
     setConvertId(null);
     setConvertClass("");
-    setMsg(`Student enrolled — Admission No. ${data.student?.admissionNo || "assigned"}`);
+    setMsg(`Student enrolled — Admission No. ${data.admissionNo || "assigned"}${data.feeId ? " · fee challan moved to Fee Vouchers" : ""}`);
   }
+
+  if (!access) return <Panel title="Admissions"><p>Loading workspace…</p></Panel>;
 
   return (
     <>
       <Hero
-        title="Website & Admissions"
-        subtitle="Manage every public page, courses visibility and incoming applications"
+        title={restricted ? "Admissions Desk" : "Website & Admissions"}
+        subtitle={restricted ? "Review applications and applicant verification" : "Manage every public page, courses visibility and incoming applications"}
       />
 
       <div className="pay-stat-row">
@@ -242,7 +263,7 @@ export default function WebsitePage() {
             ["blocks", "Features & Stats"],
             ["leads", "Applications"],
           ] as const
-        ).map(([key, label]) => (
+        ).filter(([key]) => !restricted || key === "leads").map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -282,6 +303,27 @@ export default function WebsitePage() {
               </Field>
             </div>
 
+            <div className="form-section-label" style={{ marginTop: 20 }}>Website layout & photo slider</div>
+            <div className="form-grid" style={{ marginTop: 14 }}>
+              <Field label="Public website layout">
+                <select className={inputClass} value={form.layout} onChange={(e) => setForm({ ...form, layout: e.target.value as Content["layout"] })}>
+                  <option value="classic">Classic — balanced content</option>
+                  <option value="editorial">Editorial — larger photography</option>
+                </select>
+              </Field>
+            </div>
+            <p className="field-hint">Add up to 8 HTTPS photo URLs. Use photos of your school for an authentic website.</p>
+            {form.slides.map((slide, index) => (
+              <div className="form-grid site-slide-editor" key={index}>
+                <Field label={`Slide ${index + 1} image URL`}><input className={inputClass} type="url" value={slide.imageUrl} onChange={(e) => setForm({ ...form, slides: form.slides.map((s, i) => i === index ? { ...s, imageUrl: e.target.value } : s) })} required /></Field>
+                <Field label="Slide heading"><input className={inputClass} value={slide.title} onChange={(e) => setForm({ ...form, slides: form.slides.map((s, i) => i === index ? { ...s, title: e.target.value } : s) })} required /></Field>
+                <Field label="Description"><input className={inputClass} value={slide.subtitle || ""} onChange={(e) => setForm({ ...form, slides: form.slides.map((s, i) => i === index ? { ...s, subtitle: e.target.value } : s) })} /></Field>
+                <Field label="Photo credit"><input className={inputClass} value={slide.credit || ""} onChange={(e) => setForm({ ...form, slides: form.slides.map((s, i) => i === index ? { ...s, credit: e.target.value } : s) })} /></Field>
+                <button type="button" className="link-btn danger" onClick={() => setForm({ ...form, slides: form.slides.filter((_, i) => i !== index) })}>Remove slide</button>
+              </div>
+            ))}
+            {form.slides.length < 8 ? <button type="button" className="btn-dark" onClick={() => setForm({ ...form, slides: [...form.slides, { imageUrl: "", title: "" }] })}>Add slide</button> : null}
+
             <div className="form-section-label" style={{ marginTop: 20 }}>About & Admissions</div>
             <div className="form-grid" style={{ marginTop: 14 }}>
               <Field label="About heading" required>
@@ -302,6 +344,7 @@ export default function WebsitePage() {
             </div>
 
             <div className="form-section-label" style={{ marginTop: 20 }}>Contact & Social</div>
+            <p className="field-hint">Public phone, email and address are managed in <Link href="/settings">Settings → School Profile</Link>. One update applies to the website header, footer and Contact page.</p>
             <div className="form-grid" style={{ marginTop: 14 }}>
               <Field label="Contact heading" required>
                 <input className={inputClass} value={form.contactTitle} onChange={(e) => setForm({ ...form, contactTitle: e.target.value })} required />
@@ -309,18 +352,14 @@ export default function WebsitePage() {
               <Field label="Contact text" required>
                 <input className={inputClass} value={form.contactBody} onChange={(e) => setForm({ ...form, contactBody: e.target.value })} required />
               </Field>
-              <Field label="Public phone">
-                <input className={inputClass} value={form.phone || ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} />
-              </Field>
-              <Field label="Public email">
-                <input className={inputClass} value={form.email || ""} onChange={(e) => setForm({ ...form, email: e.target.value })} />
-              </Field>
-              <Field label="Address">
-                <input className={inputClass} value={form.address || ""} onChange={(e) => setForm({ ...form, address: e.target.value })} />
-              </Field>
               <Field label="Facebook URL">
                 <input className={inputClass} value={form.facebook || ""} onChange={(e) => setForm({ ...form, facebook: e.target.value })} />
               </Field>
+              {(["instagram", "youtube", "linkedin", "whatsapp"] as const).map((key) => (
+                <Field key={key} label={`${key[0].toUpperCase() + key.slice(1)} URL`}>
+                  <input className={inputClass} type="url" value={form[key] || ""} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
+                </Field>
+              ))}
               <Field label="Show courses on website">
                 <select className={inputClass} value={form.showCourses ? "yes" : "no"} onChange={(e) => setForm({ ...form, showCourses: e.target.value === "yes" })}>
                   <option value="yes">Yes — list open courses</option>
@@ -376,6 +415,12 @@ export default function WebsitePage() {
       ) : null}
 
       {tab === "leads" ? (
+        <div className="stack-lg">
+        <Panel title="Applicant verification" meta={`${pendingApplicants.length} WAITING`}>
+          <p className="coa-hint">If SMS or WhatsApp delivery is unavailable, verify the applicant&apos;s phone in person before giving them a one-time code. Each code expires after 10 minutes.</p>
+          {officeCode ? <div className="alert ok">Code for {officeCode.email} ({officeCode.phone}): <strong>{officeCode.code}</strong>. Give it only to the verified applicant.</div> : null}
+          {pendingApplicants.length ? <div className="table-scroll"><table className="reg"><thead><tr><th>Email</th><th>Phone</th><th>Registered</th>{canManageAdmissions ? <th>Action</th> : null}</tr></thead><tbody>{pendingApplicants.map((applicant) => <tr key={applicant.email}><td>{applicant.email}</td><td>{applicant.phone}</td><td>{prettyDate(applicant.createdAt)}</td>{canManageAdmissions ? <td><button type="button" className="link-btn" onClick={() => issueOfficeCode(applicant.email)}>Issue office code</button></td> : null}</tr>)}</tbody></table></div> : <p className="coa-hint">No applicants are waiting for verification.</p>}
+        </Panel>
         <Panel title="Admission applications" meta={`${apps.length} RECORDS`}>
           <div className="chips" style={{ marginBottom: 14 }}>
             {["", "new", "contacted", "test", "merit", "waiting", "offered", "enrolled", "rejected"].map((f) => (
@@ -458,7 +503,7 @@ export default function WebsitePage() {
                               >
                                 {open ? "Hide" : "View"}
                               </button>
-                              {a.status === "new" || a.status === "contacted" ? (
+                              {canManageAdmissions && (a.status === "new" || a.status === "contacted") ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -467,7 +512,7 @@ export default function WebsitePage() {
                                   Entry test
                                 </button>
                               ) : null}
-                              {a.status === "test" ? (
+                              {canManageAdmissions && a.status === "test" ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -476,7 +521,7 @@ export default function WebsitePage() {
                                   Merit list
                                 </button>
                               ) : null}
-                              {a.status === "merit" ? (
+                              {canManageAdmissions && a.status === "merit" ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -485,7 +530,7 @@ export default function WebsitePage() {
                                   Waiting
                                 </button>
                               ) : null}
-                              {a.status === "merit" || a.status === "waiting" ? (
+                              {canManageAdmissions && (a.status === "merit" || a.status === "waiting") ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -494,16 +539,7 @@ export default function WebsitePage() {
                                   Offer letter
                                 </button>
                               ) : null}
-                              {a.status !== "enrolled" && a.status !== "rejected" ? (
-                                <button
-                                  type="button"
-                                  className="link-btn"
-                                  onClick={() => setStatus(a._id, "enrolled")}
-                                >
-                                  Enrolled
-                                </button>
-                              ) : null}
-                              {a.status === "offered" || a.status === "enrolled" ? (
+                              {canManageAdmissions && (a.status === "offered" || a.status === "enrolled") && !a.studentId ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -516,7 +552,7 @@ export default function WebsitePage() {
                                   → Enroll as Student
                                 </button>
                               ) : null}
-                              {a.status !== "rejected" ? (
+                              {canManageAdmissions && a.status !== "rejected" ? (
                                 <button
                                   type="button"
                                   className="link-btn danger"
@@ -525,13 +561,7 @@ export default function WebsitePage() {
                                   Reject
                                 </button>
                               ) : null}
-                              <button
-                                type="button"
-                                className="link-btn danger"
-                                onClick={() => removeApp(a._id)}
-                              >
-                                Delete
-                              </button>
+                              {restricted || !["new", "rejected"].includes(a.status) || a.studentId || a.challan?.feeId ? null : <button type="button" className="link-btn danger" onClick={() => removeApp(a._id)}>Delete</button>}
                             </div>
                           </td>
                         </tr>
@@ -577,6 +607,7 @@ export default function WebsitePage() {
                           <tr>
                             <td colSpan={8}>
                               <div className="admit-detail">
+                                {a.photoUpdatedAt ? <Image src={`/api/site/admissions/${a._id}/photo`} alt={`${a.applicantName} photo`} width={90} height={110} unoptimized style={{ objectFit: "cover", borderRadius: 9, marginBottom: 12 }} /> : null}
                                 <div className="admit-detail-grid">
                                   <div>
                                     <b>DOB / Gender</b>
@@ -594,8 +625,9 @@ export default function WebsitePage() {
                                     <b>Previous school</b>
                                     {[a.previousSchool, a.previousClass, a.lastResult]
                                       .filter(Boolean)
-                                      .join(" · ") || "—"}
+                                      .join(" · ") || "No previous education"}
                                   </div>
+                                  <div><b>Application challan</b>{a.challan ? `${a.challan.number} · ${a.challan.amount ? `PKR ${a.challan.amount.toLocaleString("en-PK")}` : "Fee setup pending"}${a.challan.feeId ? " · In Fee Vouchers" : ""}` : "—"}</div>
                                   <div>
                                     <b>Guardian</b>
                                     {[a.guardianName, a.guardianRelation, a.guardianOccupation]
@@ -660,6 +692,7 @@ export default function WebsitePage() {
             </div>
           )}
         </Panel>
+        </div>
       ) : null}
     </>
   );

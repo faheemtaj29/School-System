@@ -2,7 +2,9 @@
  * Monthly fee billing — class fee structures, automatic monthly challans,
  * counter collection with receipts, and data for printing challans / receipts.
  */
+import { printHeader } from "@/backend/services/accounting.service";
 import { letterhead, letterheads } from "@/backend/lib/letterhead";
+import { recordAudit } from "@/backend/lib/audit";
 import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
@@ -11,6 +13,7 @@ import { Settings } from "@/backend/models/Settings";
 import { Student } from "@/backend/models/Student";
 import { allocateCode } from "@/backend/services/numbering.service";
 import { feeService, newBatch, syncFeeLedger } from "@/backend/services/fee.service";
+import { accountingService } from "@/backend/services/accounting.service";
 import { ServiceError, type SessionUser } from "@/backend/types";
 import type { AdvanceFeeInput, CollectFeeInput, FeeStructureInput } from "@/backend/validators/fee.validator";
 
@@ -122,7 +125,7 @@ export const feeBillingService = {
         { $match: { status: "active" } },
         { $group: { _id: "$classId", n: { $sum: 1 } } },
       ]),
-      Settings.findOne().select("autoMonthlyFees feeGenerateDay feeDueDay lastAutoFeeMonth currency optionLists").lean(),
+      Settings.findOne().select("autoMonthlyFees feeGenerateDay feeDueDay lastAutoFeeMonth currency optionLists admissionFeeStructure admissionDueDays").lean(),
     ]);
     const countBy = new Map(counts.map((c) => [String(c._id), c.n]));
     return {
@@ -133,6 +136,8 @@ export const feeBillingService = {
         lastAutoFeeMonth: settings?.lastAutoFeeMonth || null,
         currency: settings?.currency || "PKR",
         feeHeads: settings?.optionLists?.feeHeads || [],
+        admissionLines: settings?.admissionFeeStructure || [],
+        admissionDueDays: settings?.admissionDueDays ?? 7,
       },
       classes: classes
         .sort(
@@ -163,7 +168,15 @@ export const feeBillingService = {
     if (data.autoMonthlyFees !== undefined) patch.autoMonthlyFees = data.autoMonthlyFees;
     if (data.feeGenerateDay !== undefined) patch.feeGenerateDay = data.feeGenerateDay;
     if (data.feeDueDay !== undefined) patch.feeDueDay = data.feeDueDay;
+    if (data.admissionLines !== undefined) patch.admissionFeeStructure = data.admissionLines.map((line) => ({ head: line.head.trim(), amount: round(Number(line.amount) || 0) })).filter((line) => line.head && line.amount > 0);
+    if (data.admissionDueDays !== undefined) patch.admissionDueDays = data.admissionDueDays;
     if (Object.keys(patch).length) await Settings.updateOne({}, { $set: patch }, { upsert: true });
+    const configuredHeads = [...data.classes.flatMap((item) => item.lines.map((line) => line.head.trim())), ...(data.admissionLines || []).map((line) => line.head.trim())].filter(Boolean);
+    if (configuredHeads.length) {
+      const names = [...new Set(configuredHeads)];
+      await Settings.updateOne({}, { $addToSet: { "optionLists.feeHeads": { $each: names } } });
+      for (const name of names) await accountingService.feeHeadAccount(name);
+    }
     return this.structure();
   },
 
@@ -320,6 +333,199 @@ export const feeBillingService = {
     };
   },
 
+  /**
+   * Children of one family = students whose parent phone number matches. Returns the student
+   * itself first, then its brothers and sisters (every status; callers filter).
+   */
+  async familyOf(studentId: string) {
+    await dbConnect();
+    if (!Types.ObjectId.isValid(studentId)) throw new ServiceError("VALIDATION", "Invalid student", 400);
+    const me = await Student.findById(studentId).select("firstName lastName admissionNo classId status parentName parentPhone branchCode").populate("classId", "name section feeStructure").lean();
+    if (!me) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    const digits = String(me.parentPhone || "").replace(/\D/g, "");
+    let kids = [me];
+    if (digits.length >= 7) {
+      const tail = digits.slice(-10);
+      const others = await Student.find({ _id: { $ne: me._id }, parentPhone: { $exists: true, $ne: "" } })
+        .select("firstName lastName admissionNo classId status parentName parentPhone branchCode")
+        .populate("classId", "name section feeStructure")
+        .lean();
+      kids = [me, ...others.filter((c) => String(c.parentPhone || "").replace(/\D/g, "").endsWith(tail))];
+    }
+    return kids;
+  },
+
+  /** What the family owes now, child by child — shown before the money is taken. */
+  async familyOverview(studentId: string) {
+    const kids = (await this.familyOf(studentId)).filter((k) => k.status === "active");
+    const fees = await Fee.find({ studentId: { $in: kids.map((k) => k._id) } }).select("studentId amount paidAmount").lean();
+    const students = kids.map((k) => {
+      const cls = k.classId as unknown as { name?: string; section?: string; feeStructure?: { amount: number }[] } | null;
+      const due = round(fees.filter((f) => String(f.studentId) === String(k._id)).reduce((t, f) => t + Math.max(0, f.amount - (f.paidAmount || 0)), 0));
+      return {
+        _id: String(k._id),
+        name: `${k.firstName} ${k.lastName}`,
+        admissionNo: k.admissionNo,
+        classLabel: classLabel(cls),
+        due,
+        monthlyFee: round((cls?.feeStructure || []).reduce((t, l) => t + l.amount, 0)),
+      };
+    });
+    return {
+      parentName: kids[0]?.parentName || "",
+      parentPhone: kids[0]?.parentPhone || "",
+      students,
+      totalDue: round(students.reduce((t, s) => t + s.due, 0)),
+      monthlyTotal: round(students.reduce((t, s) => t + s.monthlyFee, 0)),
+    };
+  },
+
+  /**
+   * One payment from a parent for all their children, under one receipt number: it first clears
+   * every open challan (oldest first); whatever is left raises the coming months for all the
+   * children, one month at a time, so no child is paid further ahead than another.
+   */
+  async collectFamily(
+    input: { studentId: string; amount: number; method: "cash" | "card" | "bank" | "online"; date?: string; note?: string; advance?: boolean },
+    actor?: SessionUser
+  ) {
+    await dbConnect();
+    const total = round(input.amount);
+    if (!(total > 0)) throw new ServiceError("VALIDATION", "Enter the amount received", 400);
+    const kids = (await this.familyOf(input.studentId)).filter((k) => k.status === "active");
+    if (!kids.length) throw new ServiceError("VALIDATION", "No active student in this family", 400);
+    const ids = kids.map((k) => k._id);
+    const open = (await Fee.find({ studentId: { $in: ids } }).sort({ dueDate: 1, createdAt: 1 }).select("studentId amount paidAmount title").lean())
+      .filter((f) => round(f.amount - (f.paidAmount || 0)) > 0);
+    const openTotal = round(open.reduce((t, f) => t + (f.amount - (f.paidAmount || 0)), 0));
+    const canAdvance = kids.some((k) => (k.classId as unknown as { feeStructure?: unknown[] } | null)?.feeStructure?.length);
+    if (total > openTotal && !input.advance) {
+      throw new ServiceError("VALIDATION", `The family owes ${openTotal} now. Tick "keep the rest as advance" to put ${round(total - openTotal)} towards the coming months.`, 400);
+    }
+    if (total > openTotal && !canAdvance) {
+      throw new ServiceError("VALIDATION", "Set the class monthly fee first (Fees → Fee Structure) so the advance can be applied to coming months", 400);
+    }
+
+    const receiptNo = await allocateCode("receipt", kids[0].branchCode);
+    const note = input.note || "Family payment";
+    let remaining = total;
+    let seq = 0;
+    type KidRow = { _id: string; name: string; admissionNo: string; lines: { title: string; amount: number; feeId: string; advance: boolean }[] };
+    const byKid = new Map<string, KidRow>();
+    const record = (kidId: string, title: string, amount: number, feeId: string, advance: boolean) => {
+      const k = kids.find((x) => String(x._id) === kidId)!;
+      const row: KidRow = byKid.get(kidId) || { _id: kidId, name: `${k.firstName} ${k.lastName}`, admissionNo: k.admissionNo, lines: [] };
+      row.lines.push({ title, amount, feeId, advance });
+      byKid.set(kidId, row);
+    };
+    const pay = async (feeId: string, kidId: string, title: string, amount: number, advance: boolean) => {
+      await this.collect(feeId, { amount, method: input.method, date: input.date, note }, actor, `${receiptNo}/${++seq}`);
+      remaining = round(remaining - amount);
+      record(kidId, title, amount, feeId, advance);
+    };
+
+    for (const f of open) {
+      if (remaining <= 0) break;
+      const amount = Math.min(round(f.amount - (f.paidAmount || 0)), remaining);
+      await pay(String(f._id), String(f.studentId), f.title, amount, false);
+    }
+
+    if (remaining > 0) {
+      const settings = await Settings.findOne().select("feeDueDay").lean();
+      const dueDay = Math.min(28, settings?.feeDueDay || 10);
+      const addMonth = (m: string) => {
+        const [y, mo] = m.split("-").map(Number);
+        const d = new Date(Date.UTC(y, mo, 1));
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+      };
+      // Each child's next month that is not yet billed (never earlier than this month).
+      const next = new Map<string, string>();
+      for (const k of kids) {
+        const last = await Fee.find({ studentId: k._id, billingMonth: { $exists: true, $ne: null } }).sort({ billingMonth: -1 }).limit(1).select("billingMonth").lean();
+        const start = last[0]?.billingMonth ? addMonth(last[0].billingMonth) : currentMonth();
+        next.set(String(k._id), start < currentMonth() ? currentMonth() : start);
+      }
+      const withFees = kids.filter((k) => (k.classId as unknown as { feeStructure?: unknown[] } | null)?.feeStructure?.length);
+      for (let turn = 0; turn < 36 && remaining > 0; turn++) {
+        for (const k of withFees) {
+          if (remaining <= 0) break;
+          const kidId = String(k._id);
+          const cls = k.classId as unknown as { _id: unknown; feeStructure: { head: string; amount: number }[] };
+          const month = next.get(kidId)!;
+          await feeService.generateBulk({
+            classId: String(cls._id),
+            studentId: kidId,
+            lines: cls.feeStructure,
+            title: `Monthly Fee · ${monthLabel(month)}`,
+            dueDate: `${month}-${String(dueDay).padStart(2, "0")}`,
+            billingMonth: month,
+          });
+          next.set(kidId, addMonth(month));
+          const fee = await Fee.findOne({ studentId: k._id, billingMonth: month }).select("amount paidAmount title").lean();
+          if (!fee) continue;
+          const balance = round(fee.amount - (fee.paidAmount || 0));
+          if (balance <= 0) continue;
+          await pay(String(fee._id), kidId, fee.title, Math.min(balance, remaining), true);
+        }
+      }
+    }
+    if (remaining > 0.009) {
+      throw new ServiceError("VALIDATION", `Received ${round(total - remaining)} of ${total}; ${remaining} could not be placed (no further months to bill). Receipt ${receiptNo} covers what was applied.`, 400);
+    }
+    const allocations = [...byKid.values()].map((k) => ({ ...k, total: round(k.lines.reduce((t, l) => t + l.amount, 0)) }));
+    return {
+      receiptNo,
+      total,
+      paidDues: round(allocations.flatMap((a) => a.lines).filter((l) => !l.advance).reduce((t, l) => t + l.amount, 0)),
+      advance: round(allocations.flatMap((a) => a.lines).filter((l) => l.advance).reduce((t, l) => t + l.amount, 0)),
+      allocations,
+    };
+  },
+
+  /** One ledger for the whole family: every child's challans on one side, the parent's payments on the other. */
+  async familyLedger(studentId: string) {
+    const kids = await this.familyOf(studentId);
+    const { feeLedger } = await import("@/backend/services/studentProfile.service");
+    const ledgers = await Promise.all(kids.map((k) => feeLedger(String(k._id))));
+    const rows = kids
+      .flatMap((k, i) => ledgers[i].rows.map((r) => ({ ...r, studentId: String(k._id), student: `${k.firstName} ${k.lastName}` })))
+      .sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
+    let balance = 0;
+    const withBalance = rows.map((r) => {
+      balance = round(balance + r.debit - r.credit);
+      return { ...r, balance };
+    });
+    const receipts = new Map<string, { receiptNo: string; date: unknown; amount: number; students: Set<string> }>();
+    for (const r of rows.filter((x) => x.kind === "payment")) {
+      const base = String(r.number).split("/")[0];
+      const row = receipts.get(base) || { receiptNo: base, date: r.date, amount: 0, students: new Set<string>() };
+      row.amount = round(row.amount + r.credit);
+      row.students.add(r.student);
+      receipts.set(base, row);
+    }
+    const header = await printHeader(kids[0].branchCode);
+    return {
+      school: header.school,
+      parentName: kids[0].parentName || "",
+      parentPhone: kids[0].parentPhone || "",
+      students: kids.map((k, i) => ({
+        _id: String(k._id),
+        name: `${k.firstName} ${k.lastName}`,
+        admissionNo: k.admissionNo,
+        classLabel: classLabel(k.classId as unknown as { name?: string; section?: string } | null),
+        status: k.status,
+        charged: ledgers[i].totalDebit,
+        paid: ledgers[i].totalCredit,
+        balance: ledgers[i].balance,
+      })),
+      rows: withBalance,
+      receipts: [...receipts.values()].map((r) => ({ receiptNo: r.receiptNo, date: r.date, amount: r.amount, students: [...r.students] })),
+      totalDebit: round(rows.reduce((t, r) => t + r.debit, 0)),
+      totalCredit: round(rows.reduce((t, r) => t + r.credit, 0)),
+      balance,
+    };
+  },
+
   async collect(feeId: string, data: CollectFeeInput, actor?: SessionUser, sharedReceiptNo?: string) {
     await dbConnect();
     if (!Types.ObjectId.isValid(feeId)) {
@@ -392,6 +598,16 @@ export const feeBillingService = {
         error,
       });
     }
+    await recordAudit({
+      module: "fees",
+      action: "payment-collected",
+      entity: "voucher",
+      entityId: String(updatedFee._id),
+      summary: `Received ${amount} by ${data.method} (receipt ${receiptNo})`,
+      before: { paidAmount: round(existing.paidAmount || 0) },
+      after: { paidAmount: updatedFee.paidAmount, status: updatedFee.status, method: data.method, receiptNo },
+      actor,
+    });
     return { fee: updatedFee.toObject(), receiptNo, ledgerSyncPending };
   },
 

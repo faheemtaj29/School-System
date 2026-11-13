@@ -1,7 +1,8 @@
 "use client";
 
 import { Fragment } from "react";
-import { DocumentSigns, PrintShell, SchoolHead, chunk, fmtDate, fmtTime, usePrintData, type SchoolHeader } from "./PrintShell";
+import { gradingScaleText } from "@/lib/gradingScale";
+import { DocumentSigns, PrintShell, SchoolHead, chunk, fmtDate, fmtTime, usePrintData, type SchoolHeader, DocFoot } from "./PrintShell";
 
 type Paper = {
   subject: string;
@@ -22,12 +23,14 @@ type SlipData = {
     /** The class's campus letterhead. */
     head?: SchoolHeader;
     papers: Paper[];
+    held?: { _id: string; name: string; rollNo: string; reasons: string[] }[];
     students: { _id: string; name: string; fatherName: string; admissionNo: string; rollNo: string; photoUrl?: string | null }[];
   }[];
+  holdsApplied?: boolean;
 };
 
-function slipsUrl(termId: string, classIds: string) {
-  return termId && classIds ? `/api/exams/center/slips?termId=${termId}&classIds=${classIds}` : null;
+function slipsUrl(termId: string, classIds: string, ignoreHolds = false) {
+  return termId && classIds ? `/api/exams/center/slips?termId=${termId}&classIds=${classIds}${ignoreHolds ? "&ignoreHolds=1" : ""}` : null;
 }
 
 function PaperTable({ papers }: { papers: Paper[] }) {
@@ -64,8 +67,9 @@ function PaperTable({ papers }: { papers: Paper[] }) {
   );
 }
 
-export function RollSlipsPrint({ termId, classIds, perPage }: { termId: string; classIds: string; perPage: number }) {
-  const { data, error } = usePrintData<SlipData>(slipsUrl(termId, classIds));
+export function RollSlipsPrint({ termId, classIds, perPage, ignoreHolds = false, src }: { termId: string; classIds: string; perPage: number; ignoreHolds?: boolean; src?: string }) {
+  const { data, error } = usePrintData<SlipData>(src || slipsUrl(termId, classIds, ignoreHolds));
+  const held = data?.batches.flatMap((b) => (b.held || []).map((h) => ({ ...h, classLabel: b.classLabel }))) || [];
   const slips = data?.batches.flatMap((b) => b.students.map((s) => ({ ...s, batch: b }))) || [];
   const asked = [1, 2, 3].includes(perPage) ? perPage : 2;
   // Three slips fit an A4 page only with a short date sheet; a long one goes two to a page.
@@ -83,6 +87,15 @@ export function RollSlipsPrint({ termId, classIds, perPage }: { termId: string; 
       error={error}
       loading={!data}
     >
+      {held.length ? (
+        <div className="alert err print-msg no-print">
+          <b>{held.length} student(s) are not eligible, so their slips are not printed:</b>
+          <ul style={{ margin: "6px 0 6px 18px" }}>
+            {held.map((h) => (<li key={h._id}>{h.name} ({h.classLabel}{h.rollNo ? `, roll ${h.rollNo}` : ""}) — {h.reasons.join("; ")}</li>))}
+          </ul>
+          An administrator can <a href={`?termId=${termId}&classIds=${classIds}&perPage=${perPage}&ignoreHolds=1`}>print all slips anyway</a>.
+        </div>
+      ) : null}
       {data
         ? chunk(slips, per).map((page, pi) => (
             <section key={pi} className={`doc-page slips-${per}`}>
@@ -189,6 +202,7 @@ export function DateSheetPrint({ termId, classIds, src }: { termId: string; clas
                 { label: "Principal", role: "principal" },
               ]}
             />
+            <DocFoot school={b.head || data.school} />
           </section>
         );
       })}
@@ -202,9 +216,13 @@ type ResultData = {
   school: SchoolHeader;
   term: { name: string; academicYear: string; type: string };
   showGpa: boolean;
+  /** School pass mark (%), from Settings. */
+  passPercent?: number;
   batches: {
     classId: string;
     classLabel: string;
+    /** Class 9–12: the final result comes from the Board, this card is internal. */
+    boardClass?: boolean;
     /** The class's campus letterhead. */
     head?: SchoolHeader;
     subjects: { _id: string; name: string; code: string; totalMarks: number; passingMarks: number; components: Component[] }[];
@@ -230,6 +248,7 @@ type ResultData = {
       grade: string;
       gpa: number;
       result: string;
+      supply?: boolean;
       remarks: string;
       position: number;
     }[];
@@ -281,11 +300,11 @@ export function ResultCardsPrint({ termId, classIds, studentId, src }: { termId:
         return (
           <Fragment key={b.classId}>
             {b.cards.map((card) => (
-              <section key={card.student._id} className="doc-page result-card-doc rc2">
+              <section key={card.student._id} className={`doc-page result-card-doc rc2${card.subjects.length > 12 ? " rc2-dense" : ""}`}>
                 <SchoolHead school={b.head || data.school} title="RESULT CARD" sub={`${data.term.name} · ${data.term.academicYear}`} />
                 <div className="rc2-band">
                   <b>Progress Report</b>
-                  <span>{[data.term.name, data.term.type, data.term.academicYear].filter(Boolean).join(" · ")}</span>
+                  <span>{[data.term.name, data.term.academicYear].filter(Boolean).join(" · ")}</span>
                 </div>
 
                 <div className="rc2-profile">
@@ -305,6 +324,7 @@ export function ResultCardsPrint({ termId, classIds, studentId, src }: { termId:
                     <span>Result</span>
                     <b>{card.result}</b>
                     {card.position ? <small>{ordinal(card.position)} of {b.stats.complete}</small> : null}
+                    {card.result === "FAIL" && card.supply ? <small>Eligible for supply</small> : null}
                   </div>
                 </div>
 
@@ -382,7 +402,8 @@ export function ResultCardsPrint({ termId, classIds, studentId, src }: { termId:
                   <b>Teacher&apos;s remarks</b>
                   <p>{card.remarks}</p>
                 </div>
-                <div className="rc-scale">Grading: A+ 80%+ · A 70–79 · B 60–69 · C 50–59 · D 40–49 · F below 40</div>
+                {b.boardClass ? <p className="rc-board">Internal school examination — the final result for this class is declared by the Board.</p> : null}
+                <div className="rc-scale">Grading: {gradingScaleText(data.passPercent ?? 40)} · Pass mark {data.passPercent ?? 40}% in every subject</div>
                 <DocumentSigns
                   signatures={(b.head || data.school).signatures}
                   signers={[
@@ -391,6 +412,7 @@ export function ResultCardsPrint({ termId, classIds, studentId, src }: { termId:
                     { label: "Parent / Guardian" },
                   ]}
                 />
+                <DocFoot school={b.head || data.school} />
               </section>
             ))}
           </Fragment>
@@ -459,8 +481,94 @@ export function ResultSheetPrint({ termId, classIds }: { termId: string; classId
               { label: "Principal", role: "principal" },
             ]}
           />
+          <DocFoot school={b.head || data.school} />
         </section>
       ))}
+    </PrintShell>
+  );
+}
+
+type FinalData = {
+  school: SchoolHeader;
+  academicYear: string;
+  classLabel: string;
+  passPercent: number;
+  showGpa: boolean;
+  terms: { _id: string; name: string; weight: number }[];
+  subjects: { _id: string; name: string; code: string }[];
+  cards: {
+    student: { _id: string; name: string; rollNo: string };
+    terms: { termId: string; percent: number | null }[];
+    subjects: { subjectId: string; percent: number | null }[];
+    percent: number;
+    grade: string;
+    gpa: number;
+    position: number;
+    result: string;
+  }[];
+};
+
+/** Annual result sheet: each term's %, each subject's weighted %, and the final result. */
+export function FinalResultPrint({ year, classId }: { year: string; classId: string }) {
+  const url = year && classId ? `/api/exams/center/final?year=${encodeURIComponent(year)}&classId=${encodeURIComponent(classId)}` : null;
+  const { data, error } = usePrintData<FinalData>(url);
+  return (
+    <PrintShell title="Final Result Sheet" info={data ? `${data.classLabel} · ${data.academicYear}` : undefined} error={error} loading={!data} landscape>
+      {data ? (
+        <section className="doc-page">
+          <SchoolHead school={data.school} title="FINAL RESULT" sub={`${data.academicYear} · ${data.classLabel}`} />
+          <table className="doc-table rs-table">
+            <thead>
+              <tr>
+                <th>Roll No</th>
+                <th>Student</th>
+                {data.terms.map((t) => (
+                  <th key={t._id} className="num">{t.name}<small>weight {t.weight}%</small></th>
+                ))}
+                {data.subjects.map((s) => (
+                  <th key={s._id} className="num" title={s.name}>{s.code || s.name}<small>weighted %</small></th>
+                ))}
+                <th className="num">Final %</th>
+                <th className="num">Grade</th>
+                {data.showGpa ? <th className="num">GPA</th> : null}
+                <th className="num">Pos.</th>
+                <th>Result</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.cards.map((c) => (
+                <tr key={c.student._id}>
+                  <td>{c.student.rollNo}</td>
+                  <td>{c.student.name}</td>
+                  {c.terms.map((t) => (<td key={t.termId} className="num">{t.percent ?? "—"}</td>))}
+                  {c.subjects.map((s) => (
+                    <td key={s.subjectId} className={`num${s.percent !== null && s.percent < data.passPercent ? " rs-fail" : ""}`}>
+                      {s.percent === null ? "—" : Math.round(s.percent)}
+                    </td>
+                  ))}
+                  <td className="num"><b>{c.percent}</b></td>
+                  <td className="num">{c.grade}</td>
+                  {data.showGpa ? <td className="num">{c.gpa.toFixed(2)}</td> : null}
+                  <td className="num">{c.position || "—"}</td>
+                  <td>{c.result}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p style={{ fontSize: 10, color: "#555", marginTop: 8 }}>
+            Final % combines the terms by their weight. Pass mark {data.passPercent}% overall and in every subject. A dash means marks are not entered yet.
+          </p>
+          <DocumentSigns
+            signatures={data.school.signatures}
+            signers={[
+              { label: "Class Teacher", role: "classTeacher" },
+              { label: "Controller of Exams", role: "examController" },
+              { label: "Principal", role: "principal" },
+            ]}
+          />
+          <DocFoot school={data.school} />
+        </section>
+      ) : null}
     </PrintShell>
   );
 }

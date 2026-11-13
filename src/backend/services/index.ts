@@ -22,3 +22,7 @@ export { taxService } from "./tax.service";
 export { aiService } from "./ai.service";
 export { partyService } from "./party.service";
 export { duplicateService } from "./duplicate.service";
+export { homeworkService } from "./homework.service";
+export { frontDeskService } from "./frontdesk.service";
+export { chatService } from "./chat.service";
+export { assistantService } from "./assistant.service";

@@ -1,6 +1,8 @@
 import { dbConnect } from "@/backend/config/database";
+import type { HydratedDocument } from "mongoose";
 import {
   InventoryItem,
+  type IInventoryItem,
   StockVoucher,
   type IStockVoucher,
   type IStockVoucherItem,
@@ -122,9 +124,11 @@ async function applyStock(voucher: IStockVoucher, sign: 1 | -1) {
   const from = voucher.branchCode.toUpperCase();
   const to = voucher.toBranchCode?.toUpperCase();
   const flow = FLOW[voucher.voucherType];
+  const pendingItems = new Map<string, HydratedDocument<IInventoryItem>>();
 
   for (const line of voucher.items) {
-    const item = await InventoryItem.findById(line.itemId);
+    const itemId = String(line.itemId);
+    const item = pendingItems.get(itemId) || await InventoryItem.findById(line.itemId);
     if (!item) {
       throw new ServiceError("NOT_FOUND", `Item ${line.sku} no longer exists`, 404);
     }
@@ -150,6 +154,9 @@ async function applyStock(voucher: IStockVoucher, sign: 1 | -1) {
     if (voucher.voucherType === "purchase" && sign === 1 && line.rate > 0) {
       item.unitCost = line.rate;
     }
+    pendingItems.set(itemId, item);
+  }
+  for (const item of pendingItems.values()) {
     await item.save();
   }
 }
@@ -185,7 +192,7 @@ async function systemCode(key: string) {
  *  adjustment      loss: Dr Supplies consumed, Cr Inventory — gain: the reverse
  *  transfer        no accounting entry (stock only moves between campuses)
  */
-async function syncVoucherLedger(voucher: IStockVoucher, actorId?: string) {
+async function syncVoucherLedger(voucher: IStockVoucher, actorId?: string, validateOnly = false) {
   const id = String((voucher as unknown as { _id: unknown })._id);
   if (voucher.voucherType === "transfer") return;
   const inventory = await systemCode("inventoryAsset");
@@ -283,6 +290,7 @@ async function syncVoucherLedger(voucher: IStockVoucher, actorId?: string) {
   }
 
   await accountingService.postLinkedJournal({
+    validateOnly,
     sourceType: "inventory",
     sourceId: id,
     date: voucher.date,
@@ -371,7 +379,8 @@ export const inventoryService = {
     await dbConnect();
     const item = await InventoryItem.findById(id);
     if (!item) throw new ServiceError("NOT_FOUND", "Item not found", 404);
-    const { quantity: _ignored, ...rest } = data;
+    const { quantity: _quantity, ...rest } = data;
+    void _quantity; // stock quantity changes only through stock vouchers
     Object.assign(item, {
       ...rest,
       branchCode: data.branchCode ? data.branchCode.toUpperCase() : item.branchCode,
@@ -505,6 +514,7 @@ export const inventoryService = {
     if (voucher.status !== "draft") {
       throw new ServiceError("CONFLICT", "Only draft vouchers can be posted", 409);
     }
+    await syncVoucherLedger(voucher, actor?.id, true);
     await applyStock(voucher, 1);
     voucher.status = "posted";
     voucher.postedAt = new Date();

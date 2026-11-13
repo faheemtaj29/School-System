@@ -15,7 +15,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export const classController = {
   async list(req: Request) {
-    const { error } = await requireAuth();
+    const { error } = await requireAuth(undefined, "students.read");
     if (error) return error;
     try {
       if (new URL(req.url).searchParams.get("view") === "curriculum") {
@@ -28,7 +28,7 @@ export const classController = {
   },
 
   async get(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth();
+    const { error } = await requireAuth(undefined, "students.read");
     if (error) return error;
     try {
       const { id } = await ctx.params;

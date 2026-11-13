@@ -333,11 +333,12 @@ export function StudentForm({ open, onClose, onSaved, initial, classes }: Props)
           <input type="date" className={inputClass} value={form.admissionDate} onChange={(e) => set("admissionDate", e.target.value)} />
         </Field>
         <Field label="Status">
-          <select className={inputClass} value={form.status} onChange={(e) => set("status", e.target.value)}>
+          <select className={inputClass} value={form.status} onChange={(e) => set("status", e.target.value)} disabled={Boolean(initial)}>
             <option value="active">Active</option>
             <option value="inactive">Inactive</option>
             <option value="graduated">Graduated</option>
           </select>
+          {initial ? <small>Use Strike off or Readmit in the students list. Graduation is recorded through promotion.</small> : null}
         </Field>
         <Field label="Campus / Branch">
           <select className={inputClass} value={form.branchCode} onChange={(e) => set("branchCode", e.target.value)}>

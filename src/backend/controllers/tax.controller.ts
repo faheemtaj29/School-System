@@ -8,7 +8,7 @@ export const taxController = {
   /** All taxes with the presets (admin), or ?for=payments|receipts: the taxes a voucher screen offers. */
   async list(req: Request) {
     const forVoucher = new URL(req.url).searchParams.get("for");
-    const { error } = await requireAuth(forVoucher ? ["admin", "staff"] : ["admin"]);
+    const { error } = await requireAuth(forVoucher ? ["admin", "staff"] : ["admin"], "accounting.read");
     if (error) return error;
     try {
       if (forVoucher === "payments" || forVoucher === "receipts") {
@@ -21,7 +21,7 @@ export const taxController = {
   },
 
   async create(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       return jsonOk({ tax: await taxService.create(await req.json()) }, 201);
@@ -31,7 +31,7 @@ export const taxController = {
   },
 
   async update(req: Request, ctx: { params: Promise<{ id: string }> }) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -42,7 +42,7 @@ export const taxController = {
   },
 
   async remove(_req: Request, ctx: { params: Promise<{ id: string }> }) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;

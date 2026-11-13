@@ -9,7 +9,7 @@ import { DEFAULT_CHALLAN_TERMS } from "@/lib/challanTerms";
 import { CURRENCIES, normalizeCurrency } from "@/lib/currency";
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { Field, Hero, Panel, StatusBadge, inputClass } from "@/components/ui";
-import { DEFAULT_THEME, THEME_PRESETS, themeVars, type Theme } from "@/lib/theme";
+import { DEFAULT_THEME, THEME_PRESETS, themeCss, themeVars, type Theme } from "@/lib/theme";
 import { prettyDate } from "@/lib/types";
 import { Download } from "lucide-react";
 
@@ -50,11 +50,19 @@ type Settings = {
   institutionCode?: string;
   institutionType?: "school" | "college" | "university" | "academy";
   passPercent?: number;
+  supplyMaxSubjects?: number;
   attendanceAlertPercent?: number;
+  holdSlipsAttendance?: boolean;
+  holdSlipsDues?: boolean;
   studentIdMode?: "auto" | "manual";
   employeeIdMode?: "auto" | "manual";
   lateFeePercent?: number;
   lateFeeGraceDays?: number;
+  maxCreditsPerSemester?: number;
+  creditHourFee?: number;
+  autoLateFees?: boolean;
+  lateFeeRepeat?: "once" | "monthly";
+  lateFeeMaxPercent?: number;
   challanValidityDays?: number;
   challanBanks?: string;
   challanNotes?: string;
@@ -139,10 +147,17 @@ const empty: Settings = {
   institutionType: "school",
   passPercent: 40,
   attendanceAlertPercent: 75,
+  holdSlipsAttendance: false,
+  holdSlipsDues: false,
   studentIdMode: "auto",
   employeeIdMode: "auto",
   lateFeePercent: 5,
   lateFeeGraceDays: 7,
+  maxCreditsPerSemester: 21,
+  creditHourFee: 0,
+  autoLateFees: false,
+  lateFeeRepeat: "once",
+  lateFeeMaxPercent: 0,
   challanValidityDays: 5,
   challanBanks: "",
   challanNotes: "",
@@ -297,6 +312,9 @@ export default function SettingsPage() {
     const root = document.documentElement;
     const vars = themeVars(form.theme);
     for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
+    return () => {
+      for (const name of Object.keys(vars)) root.style.removeProperty(name);
+    };
   }, [form.theme]);
 
   async function save(e: FormEvent) {
@@ -322,6 +340,8 @@ export default function SettingsPage() {
       ...data.settings,
       theme: { ...DEFAULT_THEME, ...(data.settings.theme || {}) },
     });
+    const themeStyle = document.getElementById("school-theme");
+    if (themeStyle) themeStyle.textContent = themeCss(data.settings.theme);
     setMsg("Settings saved — theme, tax, branches and profile apply across the system.");
   }
 
@@ -573,6 +593,7 @@ export default function SettingsPage() {
               </div>
 
               <div className="form-section-title" style={{ marginTop: 20 }}>Contact & Location</div>
+              <p className="field-hint">Phone, email and address entered here also appear on the public website header, footer and Contact page.</p>
               <div className="form-grid">
                 <Field label="Phone">
                   <input className={inputClass} value={form.phone || ""} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="e.g. 042-35760001" />
@@ -630,6 +651,9 @@ export default function SettingsPage() {
                 </Field>
                 <Field label="Pass Percentage">
                   <input type="number" min="1" max="100" className={inputClass} value={form.passPercent ?? 40} onChange={(e) => setForm({ ...form, passPercent: Number(e.target.value) })} />
+                </Field>
+                <Field label="Supply allowed up to (failed subjects)">
+                  <input type="number" min="0" max="10" className={inputClass} value={form.supplyMaxSubjects ?? 2} onChange={(e) => setForm({ ...form, supplyMaxSubjects: Number(e.target.value) })} />
                 </Field>
                 <Field label="Student ID Mode">
                   <select className={inputClass} value={form.studentIdMode || "auto"} onChange={(e) => setForm({ ...form, studentIdMode: e.target.value as "auto" | "manual" })}>
@@ -927,12 +951,12 @@ export default function SettingsPage() {
               </div>
               <div className="form-grid">
                 <ColorField
-                  label="Primary (buttons, hero, active)"
+                  label="Primary (module headers and buttons)"
                   value={form.theme.primary}
                   onChange={(primary) => setTheme({ primary, preset: "custom" })}
                 />
                 <ColorField
-                  label="Accent (badges, avatar)"
+                  label="Accent (navigation and highlights)"
                   value={form.theme.accent}
                   onChange={(accent) => setTheme({ accent, preset: "custom" })}
                 />
@@ -954,6 +978,13 @@ export default function SettingsPage() {
                   >
                     <option value="solid">Solid colour (flat)</option>
                     <option value="gradient">Gradient shading</option>
+                  </select>
+                </Field>
+                <Field label="Application layout">
+                  <select className={inputClass} value={form.theme.layout || "comfortable"} onChange={(e) => setTheme({ layout: e.target.value as Theme["layout"] })}>
+                    <option value="comfortable">Comfortable — balanced spacing</option>
+                    <option value="compact">Compact — more content on screen</option>
+                    <option value="wide">Wide — use larger displays</option>
                   </select>
                 </Field>
                 <Field label={`Corner radius — ${form.theme.radius}px`}>
@@ -981,8 +1012,11 @@ export default function SettingsPage() {
                 </div>
                 <div className="theme-preview-body">
                   <div className="theme-preview-hero">
-                    <strong>Hero banner</strong>
-                    <span>Primary surface across every page</span>
+                    <div>
+                      <strong>Attendance</strong>
+                      <span>12 Nov 2026</span>
+                    </div>
+                    <span className="theme-preview-button">Mark All Present</span>
                   </div>
                   <div className="theme-preview-actions">
                     <span className="btn-dark">Primary button</span>
@@ -1015,6 +1049,50 @@ export default function SettingsPage() {
                   className={inputClass}
                   value={form.lateFeeGraceDays ?? 7}
                   onChange={(e) => setForm({ ...form, lateFeeGraceDays: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Charge late fee automatically (daily)">
+                <select
+                  className={inputClass}
+                  value={form.autoLateFees ? "yes" : "no"}
+                  onChange={(e) => setForm({ ...form, autoLateFees: e.target.value === "yes" })}
+                >
+                  <option value="no">No — only when I press Apply Late Fees</option>
+                  <option value="yes">Yes — add it to overdue vouchers by itself</option>
+                </select>
+              </Field>
+              <Field label="Late fee repeats">
+                <select
+                  className={inputClass}
+                  value={form.lateFeeRepeat ?? "once"}
+                  onChange={(e) => setForm({ ...form, lateFeeRepeat: e.target.value as "once" | "monthly" })}
+                >
+                  <option value="once">Once per voucher</option>
+                  <option value="monthly">Again for every further 30 days overdue</option>
+                </select>
+              </Field>
+              <Field label="Maximum total late fee (% of voucher, 0 = no limit)">
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.lateFeeMaxPercent ?? 0}
+                  onChange={(e) => setForm({ ...form, lateFeeMaxPercent: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Tuition per credit hour (college / university; 0 = off)">
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.creditHourFee ?? 0}
+                  onChange={(e) => setForm({ ...form, creditHourFee: Number(e.target.value) })}
+                />
+              </Field>
+              <Field label="Max credit hours per semester">
+                <input
+                  type="number"
+                  className={inputClass}
+                  value={form.maxCreditsPerSemester ?? 21}
+                  onChange={(e) => setForm({ ...form, maxCreditsPerSemester: Number(e.target.value) })}
                 />
               </Field>
               <Field label="Challan valid for (days after due date)">
@@ -1219,6 +1297,26 @@ export default function SettingsPage() {
                       setForm({ ...form, attendanceAlertPercent: Number(e.target.value) })
                     }
                   />
+                </Field>
+                <Field label="Hold exam roll slips for low attendance">
+                  <select
+                    className={inputClass}
+                    value={form.holdSlipsAttendance ? "yes" : "no"}
+                    onChange={(e) => setForm({ ...form, holdSlipsAttendance: e.target.value === "yes" })}
+                  >
+                    <option value="no">No — print every slip</option>
+                    <option value="yes">Yes — skip students below the attendance % above</option>
+                  </select>
+                </Field>
+                <Field label="Hold exam roll slips for unpaid fees">
+                  <select
+                    className={inputClass}
+                    value={form.holdSlipsDues ? "yes" : "no"}
+                    onChange={(e) => setForm({ ...form, holdSlipsDues: e.target.value === "yes" })}
+                  >
+                    <option value="no">No — print every slip</option>
+                    <option value="yes">Yes — skip students with dues from before the exam</option>
+                  </select>
                 </Field>
                 <Field label="Student ID mode">
                   <select

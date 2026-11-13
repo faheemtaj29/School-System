@@ -12,15 +12,11 @@ import {
   AiTransaction,
   AiCorrection,
   AiAuditLog,
-  type AiDocumentType,
-  type AiDocumentStatus,
   type AiTransactionStatus,
-  type StockMovementType,
   type IAiDocument,
   type IAiTransaction,
 } from "@/backend/models/AiModels";
 import { accountingService } from "./accounting.service";
-import { taxService } from "./tax.service";
 import { partyService } from "./party.service";
 import { duplicateService, type DuplicateCheckResult } from "./duplicate.service";
 import { Settings } from "@/backend/models/Settings";
@@ -193,7 +189,7 @@ export const aiService = {
       await doc.save();
 
       if (extracted.confidence >= 50 && extracted.transaction) {
-        const transaction = await this.createTransactionFromExtraction(
+        await this.createTransactionFromExtraction(
           extracted.transaction,
           source,
           userId,

@@ -20,6 +20,7 @@ import { Notice } from "@/backend/models/Notice";
 import { WorkflowInstance } from "@/backend/models/Platform";
 import { Settings } from "@/backend/models/Settings";
 import { Admission } from "@/backend/models/Site";
+import { AdmissionApplicant } from "@/backend/models/AdmissionApplicant";
 import { Staff } from "@/backend/models/Staff";
 import { StockLedger, WhatsAppMessage } from "@/backend/models/AiModels";
 import { Student } from "@/backend/models/Student";
@@ -103,6 +104,7 @@ export const resetService = {
       count("student leave requests", (await StudentLeaveRequest.deleteMany({})).deletedCount);
       count("portal logins", (await User.deleteMany({ role: { $in: ["student", "parent"] } })).deletedCount);
       count("admission applications", (await Admission.deleteMany({})).deletedCount);
+      count("applicant accounts", (await AdmissionApplicant.deleteMany({})).deletedCount);
       count("exam marks", (await ExamMark.deleteMany({})).deletedCount);
       count("class tests", (await Exam.deleteMany({})).deletedCount);
       counters.push(settings?.admissionPrefix || "STD");

@@ -1,7 +1,9 @@
 "use client";
+import { askText } from "@/lib/dialog";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
+import { downloadCsv } from "@/lib/downloadCsv";
 import { MaterialsPanel, embedUrl } from "@/components/elearning/Materials";
 import { ContinueLearning, CourseCatalogue } from "@/components/elearning/Catalogue";
 import {
@@ -162,6 +164,8 @@ export default function DistanceLearningPage() {
   const [courses, setCourses] = useState<Course[]>([]);
   const [lectures, setLectures] = useState<Lecture[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [enrollmentCourse, setEnrollmentCourse] = useState("");
+  const [enrollmentStatus, setEnrollmentStatus] = useState("all");
   const [diplomas, setDiplomas] = useState<Diploma[]>([]);
   const [quizzes, setQuizzes] = useState<
     {
@@ -483,6 +487,11 @@ export default function DistanceLearningPage() {
     alert(`Project library ready: ${data.created} new · ${data.updated} updated`);
     load();
   }
+
+  const visibleEnrollments = enrollments.filter((en) =>
+    (!enrollmentCourse || idOf(en.courseId) === enrollmentCourse) &&
+    (enrollmentStatus === "all" || en.status === enrollmentStatus)
+  );
 
   return (
     <>
@@ -866,8 +875,18 @@ export default function DistanceLearningPage() {
       {tab === "enrollments" ? (
         <Panel
           title={isStudent ? "My Enrollments" : "Student Enrollments"}
-          meta={`${enrollments.length} RECORDS`}
+          meta={`${visibleEnrollments.length} OF ${enrollments.length} RECORDS`}
         >
+          <div className="toolbar" style={{ marginBottom: 18 }}>
+            <select className={inputClass} value={enrollmentCourse} onChange={(e) => setEnrollmentCourse(e.target.value)} aria-label="Filter enrollments by course" style={{ maxWidth: 280 }}>
+              <option value="">All courses</option>
+              {courses.map((course) => <option key={course._id} value={course._id}>{course.code} · {course.title}</option>)}
+            </select>
+            <select className={inputClass} value={enrollmentStatus} onChange={(e) => setEnrollmentStatus(e.target.value)} aria-label="Filter enrollments by status" style={{ maxWidth: 180 }}>
+              <option value="all">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
+            </select>
+            {!isStudent ? <button type="button" className="btn-ghost" disabled={!visibleEnrollments.length} onClick={() => downloadCsv("distance-enrollments.csv", ["Student", "Admission No", "Course", "Progress %", "Completed Lectures", "Fee Paid", "Status"], visibleEnrollments.map((en) => { const st = typeof en.studentId === "object" ? en.studentId : null; return [st ? fullName(st) : "", st?.admissionNo, courseLabel(en.courseId), en.progress, en.completedLectureIds?.length || 0, en.feePaid, en.status]; }))}>Export enrollments</button> : null}
+          </div>
           {!enrollments.length ? (
             <EmptyState
               message={
@@ -875,7 +894,7 @@ export default function DistanceLearningPage() {
               }
             />
           ) : (
-            <div className="table-scroll">
+            !visibleEnrollments.length ? <EmptyState message="No enrollments match these filters." /> : <div className="table-scroll">
               <table className="reg">
                 <thead>
                   <tr>
@@ -888,7 +907,7 @@ export default function DistanceLearningPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {enrollments.map((en) => {
+                  {visibleEnrollments.map((en) => {
                     const st = typeof en.studentId === "object" ? en.studentId : null;
                     return (
                       <tr key={en._id}>
@@ -1060,10 +1079,15 @@ export default function DistanceLearningPage() {
                               type="button"
                               className="link-btn"
                               onClick={async () => {
-                                const answers = (quiz.questions || []).map((q) => {
-                                  const pick = prompt(`${q.prompt}\n${q.options.map((o, i) => `${i}: ${o}`).join("\n")}`, "0");
-                                  return Number(pick || 0);
-                                });
+                                const answers: number[] = [];
+                                for (const q of quiz.questions || []) {
+                                  const pick = await askText(
+                                    `${q.prompt}\n${q.options.map((o, i) => `${i}: ${o}`).join("\n")}`,
+                                    { title: "Quiz question", defaultValue: "0", placeholder: "Option number" }
+                                  );
+                                  if (pick === null) return;
+                                  answers.push(Number(pick || 0));
+                                }
                                 const res = await fetch("/api/elearning?kind=quiz-attempt", {
                                   method: "POST",
                                   headers: { "Content-Type": "application/json" },

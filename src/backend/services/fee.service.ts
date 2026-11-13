@@ -26,11 +26,13 @@ function roundMoney(value: number) {
   return Math.round(value * 100) / 100;
 }
 
-function cleanLines(lines: { head: string; amount: number }[]) {
+function cleanLines(lines: { head: string; amount: number; taxCode?: string; taxAccount?: string }[]) {
   const cleaned = lines
     .map((line) => ({
       head: line.head.trim(),
       amount: roundMoney(Number(line.amount) || 0),
+      taxCode: line.taxCode,
+      taxAccount: line.taxAccount,
     }))
     .filter((line) => line.head);
   if (!cleaned.length) {
@@ -179,6 +181,12 @@ export async function syncFeeLedger(fee: {
   });
 }
 
+/** Register new fee heads in the COA when the challan is issued, even if unpaid. */
+async function ensureFeeLineAccounts(lines: { head: string; taxAccount?: string; taxCode?: string }[]) {
+  const heads = [...new Set(lines.filter((line) => !line.taxAccount && !line.taxCode).map((line) => line.head.trim()).filter(Boolean))];
+  if (heads.length) await accountingService.ensureFeeHeadAccounts(heads);
+}
+
 export const feeService = {
   async list(filters: {
     studentId?: string | null;
@@ -197,14 +205,15 @@ export const feeService = {
     return Fee.find(query).populate(studentPopulate).sort({ dueDate: -1 }).lean();
   },
 
-  async create(data: FeeInput) {
+  async create(data: FeeInput, options?: { preserveTaxSnapshot?: boolean }) {
     await dbConnect();
     const student = await Student.findById(data.studentId)
       .select("discountType discountPercent branchCode")
       .lean();
     if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
 
-    const lines = await taxService.withFeeTaxes(cleanLines(data.lines));
+    const lines = options?.preserveTaxSnapshot ? cleanLines(data.lines) : await taxService.withFeeTaxes(cleanLines(data.lines));
+    await ensureFeeLineAccounts(lines);
     const gross = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
     const priced = applyConcession(gross, student);
     if (data.paidAmount > priced.amount) {
@@ -223,6 +232,7 @@ export const feeService = {
         : data.notes;
 
     const item = await Fee.create({
+      sourceAdmissionId: data.sourceAdmissionId,
       ...toPayload({
         ...data,
         title,
@@ -239,10 +249,18 @@ export const feeService = {
 
   async update(id: string, data: FeeInput) {
     await dbConnect();
-    const lines = await taxService.withFeeTaxes(cleanLines(data.lines));
-    const gross = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
     const existing = await Fee.findById(id).lean();
     if (!existing) throw new ServiceError("NOT_FOUND", "Fee not found", 404);
+    const lines = existing.sourceAdmissionId ? cleanLines(existing.lines || []) : await taxService.withFeeTaxes(cleanLines(data.lines));
+    const gross = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
+
+    if (existing.sourceAdmissionId) {
+      const sameStudent = String(existing.studentId) === data.studentId;
+      const sameDueDate = new Date(existing.dueDate).getTime() === new Date(data.dueDate).getTime();
+      const sameLines = JSON.stringify((existing.lines || []).map((line: { head: string; amount: number }) => ({ head: line.head, amount: roundMoney(line.amount) }))) ===
+        JSON.stringify(cleanLines(data.lines).map((line) => ({ head: line.head, amount: roundMoney(line.amount) })));
+      if (!sameStudent || !sameDueDate || !sameLines) throw new ServiceError("CONFLICT", "This admission voucher is a snapshot of the application. Use an approved fee adjustment for changes.", 409);
+    }
 
     // Once money has been collected, protect the billed obligation from silent edits.
     // Payment status, amount received, method, date and notes can still be updated.
@@ -260,8 +278,8 @@ export const feeService = {
     let amount = gross;
     let originalAmount = gross;
     let discountAmount = 0;
-    let discountPercent = existing.discountPercent || 0;
-    let discountType = existing.discountType;
+    const discountPercent = existing.discountPercent || 0;
+    const discountType = existing.discountType;
     if ((existing.discountPercent || 0) > 0) {
       discountAmount = roundMoney((gross * (existing.discountPercent || 0)) / 100);
       amount = roundMoney(Math.max(0, gross - discountAmount));
@@ -285,6 +303,7 @@ export const feeService = {
       throw new ServiceError("VALIDATION", "A partial payment must be greater than zero and less than the net fee", 400);
     }
 
+    await ensureFeeLineAccounts(lines);
     const item = await Fee.findByIdAndUpdate(
       id,
       {
@@ -311,6 +330,7 @@ export const feeService = {
     await dbConnect();
     const item = await Fee.findById(id);
     if (!item) throw new ServiceError("NOT_FOUND", "Fee not found", 404);
+    if (item.sourceAdmissionId) throw new ServiceError("CONFLICT", "This voucher belongs to an admission application and cannot be deleted separately.", 409);
     if ((item.paidAmount || 0) > 0) {
       throw new ServiceError("CONFLICT", "This fee has recorded payments and cannot be deleted. Use an approved refund or adjustment workflow.", 409);
     }
@@ -327,6 +347,7 @@ export const feeService = {
     await dbConnect();
     const issueBatch = data.issueBatch || newBatch();
     const lines = await taxService.withFeeTaxes(cleanLines(data.lines));
+    await ensureFeeLineAccounts(lines);
     const gross = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
     const title = titleFromLines(lines, data.title);
 
@@ -404,6 +425,7 @@ export const feeService = {
     if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
 
     const lines = await taxService.withFeeTaxes(cleanLines(data.lines));
+    await ensureFeeLineAccounts(lines);
     const gross = roundMoney(lines.reduce((sum, line) => sum + line.amount, 0));
     const priced = applyConcession(gross, student);
     const n = data.installments;
@@ -453,38 +475,91 @@ export const feeService = {
     };
   },
 
-  /** Mark overdue vouchers and add late fee once per voucher. */
+  /**
+   * Adds late fees to overdue vouchers. Safe to run any number of times a day: each voucher
+   * gets exactly the charges it is owed (one, or one per further 30 days when Settings says
+   * "monthly"), never more than the cap, and never after an admin waived it.
+   */
   async applyLateFees() {
     await dbConnect();
     const settings = await Settings.findOne().lean();
     const grace = settings?.lateFeeGraceDays ?? 7;
     const percent = settings?.lateFeePercent ?? 5;
-    const cutoff = new Date();
-    cutoff.setDate(cutoff.getDate() - grace);
+    const repeat = settings?.lateFeeRepeat === "monthly" ? "monthly" : "once";
+    const maxPercent = settings?.lateFeeMaxPercent ?? 0;
+    const DAY = 86_400_000;
+    const now = Date.now();
 
-    const overdue = await Fee.find({
-      status: { $in: ["pending", "partial"] },
-      dueDate: { $lt: cutoff },
-      lateFeeApplied: { $ne: true },
+    const candidates = await Fee.find({
+      status: { $in: ["pending", "partial", "overdue"] },
+      dueDate: { $lt: new Date(now - grace * DAY) },
+      lateFeeWaived: { $ne: true },
     });
 
     let updated = 0;
-    for (const fee of overdue) {
-      const balance = Math.max(0, fee.amount - (fee.paidAmount || 0));
-      const late = roundMoney((balance * percent) / 100);
-      fee.lateFeeAmount = late;
+    let charged = 0;
+    for (const fee of candidates) {
+      const owed = repeat === "monthly"
+        ? Math.floor((now - (fee.dueDate.getTime() + grace * DAY)) / (30 * DAY)) + 1
+        : 1;
+      // Vouchers charged before the counter existed count as one charge.
+      const done = fee.lateFeeCount || (fee.lateFeeApplied ? 1 : 0);
+      if (owed <= done) continue;
+
+      const principal = Math.max(0, fee.amount - (fee.lateFeeAmount || 0));
+      const outstanding = Math.max(0, principal - (fee.paidAmount || 0));
+      let add = 0;
+      for (let i = done; i < owed; i += 1) add += roundMoney((outstanding * percent) / 100);
+      if (maxPercent > 0) {
+        const room = Math.max(0, roundMoney((principal * maxPercent) / 100) - (fee.lateFeeAmount || 0));
+        add = Math.min(add, room);
+      }
+      add = roundMoney(add);
+
+      fee.lateFeeCount = owed;
       fee.lateFeeApplied = true;
-      fee.amount = roundMoney(fee.amount + late);
+      if (add > 0) {
+        fee.lateFeeAmount = roundMoney((fee.lateFeeAmount || 0) + add);
+        fee.amount = roundMoney(fee.amount + add);
+        const lines = [...(fee.lines || [])];
+        const existing = lines.findIndex((l) => l.head === "Late Fee");
+        if (existing >= 0) lines[existing] = { ...lines[existing], amount: fee.lateFeeAmount };
+        else lines.push({ head: "Late Fee", amount: fee.lateFeeAmount });
+        fee.lines = lines;
+        fee.notes = `${fee.notes ? `${fee.notes} · ` : ""}Late fee ${percent}% applied (${new Date().toISOString().slice(0, 10)})`;
+        charged = roundMoney(charged + add);
+      }
       fee.status = "overdue";
-      fee.lines = [
-        ...(fee.lines || []),
-        ...(late > 0 ? [{ head: "Late Fee", amount: late }] : []),
-      ];
-      fee.notes = `${fee.notes ? `${fee.notes} · ` : ""}Late fee ${percent}% applied`;
       await fee.save();
       updated += 1;
     }
-    return { updated, percent, graceDays: grace };
+    return { updated, charged, percent, graceDays: grace, repeat, maxPercent };
+  },
+
+  /** Runs from the server clock (see instrumentation.ts) when Settings → automatic late fees is on. */
+  async applyLateFeesIfEnabled() {
+    await dbConnect();
+    const settings = await Settings.findOne().select("autoLateFees").lean();
+    if (!settings?.autoLateFees) return null;
+    return this.applyLateFees();
+  },
+
+  /** An administrator forgives the late fee on one voucher; it is removed and never charged again. */
+  async waiveLateFee(feeId: string, actor?: { name?: string }) {
+    await dbConnect();
+    const fee = await Fee.findById(feeId);
+    if (!fee) throw new ServiceError("NOT_FOUND", "Fee voucher not found", 404);
+    const late = fee.lateFeeAmount || 0;
+    if (late <= 0) throw new ServiceError("VALIDATION", "This voucher has no late fee to waive", 400);
+    fee.amount = roundMoney(Math.max(0, fee.amount - late));
+    fee.lateFeeAmount = 0;
+    fee.lateFeeWaived = true;
+    fee.lines = (fee.lines || []).filter((l: { head: string }) => l.head !== "Late Fee");
+    fee.notes = `${fee.notes ? `${fee.notes} · ` : ""}Late fee ${late} waived${actor?.name ? ` by ${actor.name}` : ""}`;
+    if (fee.paidAmount >= fee.amount) fee.status = "paid";
+    else if (fee.status === "overdue" && fee.dueDate.getTime() >= Date.now()) fee.status = fee.paidAmount ? "partial" : "pending";
+    await fee.save();
+    return { ok: true, waived: late };
   },
 
   /** Start FEE_WAIVER approval for a student concession change. */

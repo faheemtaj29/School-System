@@ -80,7 +80,7 @@ export function ImportStudents({ open, onClose, onDone }: { open: boolean; onClo
             <h2>Import students from Excel</h2>
             <div className="sub">Add a whole school in one go — nothing is saved until you press Import.</div>
           </div>
-          <button type="button" className="modal-close" onClick={onClose}>✕</button>
+          <button type="button" className="modal-close" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <div className="modal-body">
           {saved ? (

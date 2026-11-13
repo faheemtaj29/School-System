@@ -7,12 +7,12 @@ export type WorkflowInstance = {
   id: string;
   workflowId: string;
   state: string;
-  data?: Record<string, any>;
+  data?: Record<string, unknown>;
   history?: Array<{ state: string; at: string; by?: string }>;
 };
 
 export class WorkflowEngine {
-  async start(workflowId: string, payload?: Record<string, any>): Promise<WorkflowInstance> {
+  async start(workflowId: string, payload?: Record<string, unknown>): Promise<WorkflowInstance> {
     const inst: WorkflowInstance = {
       id: `wf_${Date.now()}`,
       workflowId,
@@ -24,6 +24,7 @@ export class WorkflowEngine {
   }
 
   async transition(instanceId: string, toState: string, by?: string): Promise<void> {
+    void [instanceId, toState, by];
     // load instance, validate transition rules, persist
     return;
   }

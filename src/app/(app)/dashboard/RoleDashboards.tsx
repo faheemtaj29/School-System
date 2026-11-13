@@ -104,6 +104,39 @@ export type StudentData = {
   notices: { _id: string; title: string; priority: string; publishDate: string }[];
 };
 
+export type StaffData = {
+  linked: boolean;
+  profile: { name: string; employeeId: string; department: string; designation: string; branchCode: string };
+};
+
+function QuickActions({ items }: { items: { href: string; title: string; detail: string }[] }) {
+  return <section className="role-quick-actions" aria-label="Quick actions">
+    {items.map((item) => <Link href={item.href} className="role-quick-action" key={item.href}>
+      <strong>{item.title}</strong><span>{item.detail}</span><b aria-hidden="true">↗</b>
+    </Link>)}
+  </section>;
+}
+
+export function StaffDashboard({ data }: { data: StaffData }) {
+  const { profile } = data;
+  return <>
+    <div className="hero role-dashboard-hero"><div className="hero-text">
+      <span className="role-eyebrow">Campus operations</span>
+      <h1>{greeting()}, {profile.name.split(" ")[0]}</h1>
+      <div className="sub">{profile.designation} · {profile.department} · {profile.employeeId}<span className="live">{profile.branchCode}</span></div>
+    </div><div className="role-hero-actions"><Link href="/fees" className="btn-primary">Open fees</Link><Link href="/inventory" className="btn-ghost">Open inventory</Link></div></div>
+    <QuickActions items={[
+      { href: "/fees", title: "Fee desk", detail: "Vouchers and receipts" },
+      { href: "/inventory", title: "Inventory", detail: "Stock and vouchers" },
+      { href: "/approvals", title: "Approvals", detail: "Pending requests" },
+      { href: "/campus", title: "Campus operations", detail: "Daily campus work" },
+      { href: "/messages", title: "Messages", detail: "Family communication" },
+      { href: "/notices", title: "Notices", detail: "School updates" },
+    ]} />
+    <Panel title="Your workspace"><p className="role-dashboard-note">Your staff login is connected to {profile.name}. Use the cards above for the workflows available to your role.</p></Panel>
+  </>;
+}
+
 function greeting() {
   const hour = new Date().getHours();
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
@@ -120,7 +153,7 @@ function Progress({ value, tone }: { value: number; tone?: string }) {
 export function UnlinkedNotice({ role }: { role: string }) {
   return (
     <>
-      <div className="hero">
+      <div className="hero role-dashboard-hero">
         <div className="hero-text">
           <h1>Welcome</h1>
           <div className="sub">Your account is not linked to a {role} record yet</div>
@@ -139,7 +172,7 @@ export function TeacherDashboard({ data }: { data: TeacherData }) {
   const { profile, stats } = data;
   return (
     <>
-      <div className="hero">
+      <div className="hero role-dashboard-hero">
         <div className="hero-text">
           <h1>
             {greeting()}, {profile.name.split(" ")[0]}
@@ -160,6 +193,15 @@ export function TeacherDashboard({ data }: { data: TeacherData }) {
           </Link>
         </div>
       </div>
+
+      <QuickActions items={[
+        { href: "/attendance", title: "Attendance", detail: `${stats.pendingAttendance} register${stats.pendingAttendance === 1 ? "" : "s"} pending today` },
+        { href: "/homework", title: "Homework", detail: "Assignments and submissions" },
+        { href: "/exams", title: "Exams", detail: "Marks and results" },
+        { href: "/distance-learning", title: "Online classes", detail: "Lectures and materials" },
+        { href: "/hr", title: "My HR", detail: "Leave and payslips" },
+        { href: "/messages", title: "Messages", detail: "Contact families" },
+      ]} />
 
       <div className="kpi-row four colorful">
         <Link href="/classes" className="kpi c1">
@@ -357,7 +399,7 @@ export function StudentDashboard({ data }: { data: StudentData }) {
           ))}
         </div>
       ) : null}
-      <div className="hero">
+      <div className="hero role-dashboard-hero">
         <div className="hero-text">
           <h1>
             {greeting()}, {isParent ? data.viewer?.name || "" : profile.name.split(" ")[0]}
@@ -384,6 +426,15 @@ export function StudentDashboard({ data }: { data: StudentData }) {
           </Link>
         </div>
       </div>
+
+      <QuickActions items={[
+        { href: data.studentId ? `/portal?child=${data.studentId}` : "/portal", title: isParent ? "Child record" : "My record", detail: "Profile and attendance" },
+        { href: "/homework", title: "Homework", detail: "Assignments and diary" },
+        { href: "/distance-learning", title: "Online classes", detail: "Courses and recordings" },
+        { href: "/fees", title: "Fee vouchers", detail: `${formatNumber(stats.due)} due` },
+        { href: "/reports", title: "Results", detail: "Reports and print" },
+        { href: "/notices", title: "Notices", detail: "School announcements" },
+      ]} />
 
       <div className="kpi-row four colorful">
         <div className="kpi c1">

@@ -57,6 +57,7 @@ export type SubjectItem = {
   description?: string;
   credits: number;
   stage?: string;
+  markComponents?: { key: string; label: string; maxMarks: number }[];
 };
 
 export type TeacherItem = {

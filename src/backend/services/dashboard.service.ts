@@ -2,7 +2,7 @@
  * Dashboard aggregates — one admin overview plus personal views for
  * teachers and students, each scoped to the records they own.
  */
-import { resolveChildren } from "@/backend/lib/portal";
+import { resolveChildren, resolveStaff, resolveTeacher } from "@/backend/lib/portal";
 import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
 import { Student } from "@/backend/models/Student";
@@ -15,7 +15,7 @@ import { Course, Diploma, Enrollment, Lecture } from "@/backend/models/ELearning
 import { LeaveRequest, Payslip } from "@/backend/models/HR";
 import { InventoryItem } from "@/backend/models/Inventory";
 import { WorkflowInstance } from "@/backend/models/Platform";
-import { Notice } from "@/backend/models/Notice";
+import { noticeService } from "@/backend/services/notice.service";
 import type { SessionUser } from "@/backend/types";
 
 function todayRange() {
@@ -328,9 +328,9 @@ export const dashboardService = {
   /** Everything a teacher needs for their own classes, courses and payslips. */
   async getTeacherOverview(session: SessionUser) {
     await dbConnect();
-    const teacher = await Teacher.findOne({
-      $or: [{ user: session.id }, { email: session.email.toLowerCase() }],
-    })
+    const linkedTeacher = await resolveTeacher(session);
+    if (!linkedTeacher) return { role: "teacher" as const, linked: false };
+    const teacher = await Teacher.findById(linkedTeacher._id)
       .populate("classes", "name section room")
       .populate("subjects", "name code")
       .lean();
@@ -380,7 +380,7 @@ export const dashboardService = {
         .lean(),
       Payslip.find({ teacherId: teacher._id }).sort({ createdAt: -1 }).limit(4).lean(),
       LeaveRequest.find({ teacherId: teacher._id }).sort({ createdAt: -1 }).limit(4).lean(),
-      Notice.find().sort({ createdAt: -1 }).limit(4).lean(),
+      noticeService.list(session, 4),
     ]);
 
     const markedClassIds = new Set(todaySheets.map((s) => String(s.classId?._id ?? s.classId)));
@@ -453,13 +453,13 @@ export const dashboardService = {
       ? await Student.findById(kids[0]._id).populate("classId", "name section room").lean()
       : null;
 
-    if (!student) return { role: "student" as const, linked: false };
+    if (!student) return { role: session.role as "student" | "parent", linked: false };
 
     const { start, end } = todayRange();
     const monthAgo = new Date(start);
     monthAgo.setDate(monthAgo.getDate() - 29);
 
-    const [sheets, fees, exams, enrollments, diplomas, notices] = await Promise.all([
+    const [sheets, fees, feeTotals, exams, enrollments, diplomas, notices] = await Promise.all([
       Attendance.find({
         classId: student.classId?._id ?? student.classId,
         date: { $gte: monthAgo, $lt: end },
@@ -467,6 +467,15 @@ export const dashboardService = {
         .sort({ date: -1 })
         .lean(),
       Fee.find({ studentId: student._id }).sort({ dueDate: -1 }).limit(8).lean(),
+      Fee.aggregate([
+        { $match: { studentId: student._id } },
+        { $group: {
+          _id: null,
+          billed: { $sum: "$amount" },
+          paid: { $sum: "$paidAmount" },
+          overdue: { $sum: { $cond: [{ $eq: ["$status", "overdue"] }, { $subtract: ["$amount", "$paidAmount"] }, 0] } },
+        } },
+      ]),
       Exam.find({ "results.studentId": student._id })
         .sort({ date: -1 })
         .limit(6)
@@ -480,7 +489,7 @@ export const dashboardService = {
         .sort({ issueDate: -1 })
         .populate("courseId", "code title")
         .lean(),
-      Notice.find().sort({ createdAt: -1 }).limit(4).lean(),
+      noticeService.list(session, 4),
     ]);
 
     let present = 0;
@@ -498,11 +507,9 @@ export const dashboardService = {
       if (history.length < 10) history.push({ date: sheet.date, status: mine.status });
     }
 
-    const billed = fees.reduce((sum, f) => sum + f.amount, 0);
-    const paid = fees.reduce((sum, f) => sum + f.paidAmount, 0);
-    const overdue = fees
-      .filter((f) => f.status === "overdue")
-      .reduce((sum, f) => sum + (f.amount - f.paidAmount), 0);
+    const billed = feeTotals[0]?.billed ?? 0;
+    const paid = feeTotals[0]?.paid ?? 0;
+    const overdue = feeTotals[0]?.overdue ?? 0;
 
     const results = exams.map((exam) => {
       const mine = (exam.results ?? []).find(
@@ -578,15 +585,25 @@ export const dashboardService = {
   },
 
   async forSession(session: SessionUser) {
+    if (session.accessRoleKey) return { role: "access" as const, linked: true, name: session.name,
+      accessRoleKey: session.accessRoleKey, permissions: session.permissions || [] };
     if (session.role === "teacher") return this.getTeacherOverview(session);
     if (session.role === "student" || session.role === "parent") {
       return this.getStudentOverview(session);
     }
     if (session.role === "staff") {
+      const staff = await resolveStaff(session);
+      if (!staff) return { role: "staff" as const, linked: false };
       return {
         role: "staff" as const,
         linked: true,
-        ...(await this.getOverview()),
+        profile: {
+          name: `${staff.firstName} ${staff.lastName}`,
+          employeeId: staff.employeeId,
+          department: staff.department,
+          designation: staff.designation,
+          branchCode: staff.branchCode || "MAIN",
+        },
       };
     }
     return { role: "admin" as const, linked: true, ...(await this.getOverview()) };

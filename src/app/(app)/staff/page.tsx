@@ -19,6 +19,7 @@ import { PersonPhoto, savePickedPhoto } from "@/components/PersonPhoto";
 import { formatCnic } from "@/components/forms/PeopleForms";
 import { DEDUCTION_HEADS, EARNING_HEADS, SalaryLines, cleanLines, lineTotal, type PayLine } from "@/components/hr/SalaryLines";
 import { formatNumber, fullName, photoSrc } from "@/lib/types";
+import { downloadCsv } from "@/lib/downloadCsv";
 
 type StaffItem = {
   _id: string;
@@ -74,14 +75,16 @@ export default function StaffPage() {
   const [form, setForm] = useState(blank);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [pickedPhoto, setPickedPhoto] = useState<string | null>(null);
 
   const filtered = useMemo(() =>
-    !search ? staff : staff.filter((s) =>
-      fullName(s).toLowerCase().includes(search.toLowerCase()) ||
+    staff.filter((s) =>
+      (statusFilter === "all" || s.status === statusFilter) &&
+      (!search || fullName(s).toLowerCase().includes(search.toLowerCase()) ||
       s.employeeId.toLowerCase().includes(search.toLowerCase()) ||
-      s.department.toLowerCase().includes(search.toLowerCase())
-    ), [staff, search]);
+      s.department.toLowerCase().includes(search.toLowerCase()))
+    ), [staff, search, statusFilter]);
   const pagination = usePaginatedList(filtered);
 
   const load = useCallback(async () => {
@@ -180,9 +183,8 @@ export default function StaffPage() {
           setOpen(true);
         }}
         extra={
-          <button type="button" className="btn-hero" onClick={() => window.open("/print/id-cards?kind=staff", "_blank")}>
-            Print ID cards
-          </button>
+          <><button type="button" className="btn-hero" disabled={!filtered.length} onClick={() => downloadCsv("staff-register.csv", ["Employee ID", "Name", "Department", "Designation", "Campus", "Status"], filtered.map((s) => [s.employeeId, fullName(s), s.department, s.designation, s.branchCode, s.status]))}>Export register</button>
+          <button type="button" className="btn-hero" onClick={() => window.open("/print/id-cards?kind=staff", "_blank")}>Print ID cards</button></>
         }
       />
 
@@ -196,6 +198,7 @@ export default function StaffPage() {
             onChange={(e) => setSearch(e.target.value)}
             style={{ maxWidth: 260 }}
           />
+          <select className={inputClass} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter staff by status" style={{ maxWidth: 170 }}><option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option></select>
         </div>
       ) : null}
 

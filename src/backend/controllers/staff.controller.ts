@@ -1,3 +1,4 @@
+import { nameOf, recordAudit } from "@/backend/lib/audit";
 /**
  * Staff HTTP handlers.
  */
@@ -26,36 +27,42 @@ export const staffController = {
   },
 
   async create(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const parsed = staffSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ staff: await staffService.create(parsed.data) }, 201);
+      const staff = await staffService.create(parsed.data);
+      await recordAudit({ module: "staff", action: "created", entity: "staff", entityId: String((staff as { _id?: unknown })._id), summary: `Added staff member ${nameOf(parsed.data)}`, actor: session });
+      return jsonOk({ staff }, 201);
     } catch (e) {
       return fromServiceError(e);
     }
   },
 
   async update(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
       const parsed = staffSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ staff: await staffService.update(id, parsed.data) });
+      const staff = await staffService.update(id, parsed.data);
+      await recordAudit({ module: "staff", action: "updated", entity: "staff", entityId: id, summary: `Edited staff member ${nameOf(parsed.data)}`, actor: session });
+      return jsonOk({ staff });
     } catch (e) {
       return fromServiceError(e);
     }
   },
 
   async remove(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
-      return jsonOk(await staffService.remove(id));
+      const removed = await staffService.remove(id);
+      await recordAudit({ module: "staff", action: "deleted", entity: "staff", entityId: id, summary: "Deleted staff record", actor: session });
+      return jsonOk(removed);
     } catch (e) {
       return fromServiceError(e);
     }

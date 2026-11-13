@@ -15,6 +15,7 @@ import {
   dateSheetPlanSchema,
   dateSheetSaveSchema,
   marksSaveSchema,
+  paperHeadsSchema,
   rollNumberSchema,
   studentMarksSaveSchema,
 } from "@/backend/validators/examWorkflow.validator";
@@ -113,12 +114,26 @@ export const examCenterController = {
   },
 
   async slips(req: Request) {
-    const { error } = await requireAuth(["admin", "teacher", "staff"]);
+    const { error, session } = await requireAuth(["admin", "teacher", "staff"]);
     if (error) return error;
     const { termId, classIds } = query(req);
     if (!needIds(termId) || !classIds.length) return jsonError("Select a term and classes");
     try {
-      return jsonOk(await examCenterService.rollSlips(termId, classIds));
+      // Only an administrator can print slips that the attendance / dues rules are holding.
+      const ignoreHolds = session!.role === "admin" && new URL(req.url).searchParams.get("ignoreHolds") === "1";
+      return jsonOk(await examCenterService.rollSlips(termId, classIds, { ignoreHolds }));
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  async savePaperHeads(req: Request) {
+    const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      const parsed = paperHeadsSchema.safeParse(await req.json());
+      if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+      return jsonOk(await examCenterService.savePaperHeads(parsed.data));
     } catch (e) {
       return fromServiceError(e);
     }
@@ -134,6 +149,18 @@ export const examCenterController = {
         return jsonError("This paper belongs to another teacher", 403);
       }
       return jsonOk(await examCenterService.marksSheet(termId, classId, subjectId));
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  async resultRegister(req: Request) {
+    const { error, session } = await requireAuth(["admin", "teacher"]);
+    if (error) return error;
+    const { termId, classId } = query(req);
+    if (!needIds(termId, classId)) return jsonError("Select an exam term and class");
+    try {
+      return jsonOk(await examCenterService.resultRegister(termId, classId, await markScopeFor(session!)));
     } catch (e) {
       return fromServiceError(e);
     }
@@ -224,6 +251,27 @@ export const examCenterController = {
         return jsonOk({ ...data, batches: data.batches.map((b) => ({ ...b, cards: b.cards.filter((c) => c.student._id === student) })) });
       }
       return jsonOk(await examCenterService.resultCards(termId, classIds));
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  /** GET ?year&classId[&student] — final result of the academic year, terms combined by weight. */
+  async finalResult(req: Request) {
+    const { session, error } = await requireAuth(["admin", "teacher", "staff", "student", "parent"]);
+    if (error) return error;
+    const params = new URL(req.url).searchParams;
+    const year = params.get("year") || "";
+    const classId = params.get("classId") || "";
+    if (!year || !needIds(classId)) return jsonError("Select an academic year and a class");
+    try {
+      const data = await examCenterService.finalResult(year, classId);
+      if (session!.role === "student" || session!.role === "parent") {
+        const student = params.get("student") || "";
+        if (!(await canSeeStudent(session!, student))) return jsonError("Forbidden", 403);
+        return jsonOk({ ...data, cards: data.cards.filter((c) => c.student._id === student) });
+      }
+      return jsonOk(data);
     } catch (e) {
       return fromServiceError(e);
     }

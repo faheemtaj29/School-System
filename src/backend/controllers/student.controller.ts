@@ -9,6 +9,7 @@ import {
   requireAuth,
 } from "@/backend/lib/http";
 import { studentService } from "@/backend/services/student.service";
+import { studentLifecycleSchema, studentUpdateSchema } from "@/backend/validators/student.validator";
 import { cascadeService } from "@/backend/services/cascade.service";
 import { isValidObjectId } from "mongoose";
 import { resolveTeacher } from "@/backend/lib/portal";
@@ -20,6 +21,7 @@ type PortalSession = { role: string; id: string; email: string };
 
 async function canAccessClass(session: PortalSession, classId: string) {
   if (session.role === "admin") return true;
+  if ("accessRoleKey" in session && session.accessRoleKey && "permissions" in session && Array.isArray(session.permissions) && session.permissions.includes("students.write")) return true;
   if (session.role !== "teacher") return false;
   const teacher = await resolveTeacher(session as never);
   if (!teacher) return false;
@@ -36,7 +38,7 @@ function classIdOf(value: unknown) {
 
 export const studentController = {
   async list(req: Request) {
-    const { session, error } = await requireAuth(["admin", "teacher", "staff"]);
+    const { session, error } = await requireAuth(["admin", "teacher", "staff"], "students.read");
     if (error) return error;
     try {
       const url = new URL(req.url);
@@ -66,7 +68,7 @@ export const studentController = {
   },
 
   async get(_: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin", "teacher", "staff"]);
+    const { session, error } = await requireAuth(["admin", "teacher", "staff"], "students.read");
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -81,7 +83,7 @@ export const studentController = {
   },
 
   async create(req: Request) {
-    const { session, error } = await requireAuth(["admin", "teacher"]);
+    const { session, error } = await requireAuth(["admin", "teacher"], "students.write");
     if (error) return error;
     try {
       const body = await req.json();
@@ -110,7 +112,7 @@ export const studentController = {
   },
 
   async update(req: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin", "teacher"]);
+    const { session, error } = await requireAuth(["admin", "teacher"], "students.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -121,7 +123,13 @@ export const studentController = {
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
         return jsonOk({ student: await studentService.issueTc(id, parsed.data) });
       }
-      const parsed = studentSchema.safeParse(body);
+      if (body.kind === "lifecycle") {
+        if (session!.role !== "admin") return jsonError("Only an administrator can change enrollment status", 403);
+        const parsed = studentLifecycleSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ student: await studentService.lifecycle(id, parsed.data, session!) });
+      }
+      const parsed = studentUpdateSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
 
       if (session!.role === "teacher") {

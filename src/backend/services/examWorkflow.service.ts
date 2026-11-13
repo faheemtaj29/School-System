@@ -43,6 +43,15 @@ export function validateRows(rows: ExamScheduleInput["rows"], term: { startDate:
     if (row.passingMarks > row.totalMarks) {
       throw new ServiceError("VALIDATION", "Passing marks cannot exceed total marks", 400);
     }
+    if (row.components.length) {
+      const keys = row.components.map((part) => part.key);
+      if (new Set(keys).size !== keys.length || row.components.some((part) => !part.label.trim())) {
+        throw new ServiceError("VALIDATION", "Marks heads need unique keys and names", 400);
+      }
+      if (row.components.reduce((sum, part) => sum + part.maxMarks, 0) !== row.totalMarks) {
+        throw new ServiceError("VALIDATION", "Marks heads must add up to total marks", 400);
+      }
+    }
 
     if (row.examDate) {
       const examDate = parseDate(row.examDate, "examDate");

@@ -53,9 +53,18 @@ npm run dev
 
 5. Open [http://localhost:3000](http://localhost:3000)
 
-6. Go to **Initial setup** and create the first admin (example):
-   - Email: `admin@school.local`
-   - Password: `admin123`
+6. Go to **Initial setup** and create the first admin with a unique strong password.
+
+## Fast local use
+
+`npm run dev` compiles each page and API route when it is first opened, so the first click after starting it or changing code can take several seconds. For normal school use, build the optimized app once and then start it:
+
+```bash
+npm run local:build
+npm run local:start
+```
+
+Open [http://127.0.0.1:3002](http://127.0.0.1:3002). Keep the server terminal open. Run `local:build` again after changing the application code, then restart `local:start`. This preview binds to the same computer only; school network access should be configured separately with TLS and access controls.
 
 ## Suggested data order
 

@@ -13,6 +13,7 @@ export type Branch = {
 export class BranchService {
   // In real implementation this would query DB / cache
   async getBranch(id: string): Promise<Branch | null> {
+    void id;
     return null;
   }
 
@@ -29,6 +30,7 @@ export class BranchService {
 
   // Resolve branch from request headers, host, or token
   resolveBranchFromHost(host: string): string | null {
+    void host;
     // placeholder logic
     return null;
   }

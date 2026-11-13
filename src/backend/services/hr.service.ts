@@ -48,8 +48,10 @@ async function syncPayslipLedger(slip: {
   employeeModel?: string;
 }) {
   const id = String(slip._id);
-  await accountingService.removeBySource("payslip", id);
-  if (slip.status !== "paid" || slip.net <= 0) return;
+  if (slip.status !== "paid") {
+    await accountingService.removeBySource("payslip", id);
+    return;
+  }
   const gross = Math.round((slip.basic + slip.allowances) * 100) / 100;
   const cash = slip.paymentMethod === "cash";
   const [expense, bank, taxPayable, deductions] = await Promise.all([

@@ -15,6 +15,7 @@ export interface IMessageLog {
   channel: "sms" | "whatsapp" | "manual";
   status: "sent" | "failed" | "opened";
   error?: string;
+  attachmentName?: string;
   sentBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -30,6 +31,7 @@ const MessageLogSchema = new Schema<IMessageLog>(
     channel: { type: String, enum: ["sms", "whatsapp", "manual"], required: true },
     status: { type: String, enum: ["sent", "failed", "opened"], required: true },
     error: String,
+    attachmentName: String,
     sentBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }

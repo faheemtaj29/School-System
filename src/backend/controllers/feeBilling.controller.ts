@@ -34,7 +34,7 @@ async function ownFees(session: SessionUser, ids: string[]) {
 
 export const feeBillingController = {
   async structure() {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "fees.read");
     if (error) return error;
     try {
       return jsonOk(await feeBillingService.structure());
@@ -69,7 +69,7 @@ export const feeBillingController = {
   },
 
   async challans(req: Request) {
-    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"]);
+    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"], "fees.read");
     if (error) return error;
     try {
       const url = new URL(req.url);
@@ -92,7 +92,7 @@ export const feeBillingController = {
 
   /** GET /api/fees/defaulters?classId=&minMonths=&overdue=1&branch= */
   async defaulters(req: Request) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "fees.read");
     if (error) return error;
     try {
       const q = new URL(req.url).searchParams;
@@ -109,7 +109,7 @@ export const feeBillingController = {
 
   /** GET /api/fees/collections?from=YYYY-MM-DD&to=…&method=&classId=&branch= */
   async collections(req: Request) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "fees.read");
     if (error) return error;
     try {
       const q = new URL(req.url).searchParams;
@@ -138,7 +138,7 @@ export const feeBillingController = {
   },
 
   async collect(req: Request, ctx: { params: Promise<{ id: string }> }) {
-    const { session, error } = await requireAuth(["admin", "staff"]);
+    const { session, error } = await requireAuth(["admin", "staff"], "fees.write");
     if (error) return error;
     try {
       const parsed = collectFeeSchema.safeParse(await req.json());
@@ -162,7 +162,7 @@ export const feeBillingController = {
   },
 
   async receipt(req: Request, ctx: { params: Promise<{ id: string }> }) {
-    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"]);
+    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"], "fees.read");
     if (error) return error;
     try {
       const { id } = await ctx.params;

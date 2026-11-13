@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { Panel, EmptyState } from "@/components/ui";
 import {
@@ -18,9 +18,11 @@ import { canOpenPage } from "@/lib/access";
 import {
   StudentDashboard,
   TeacherDashboard,
+  StaffDashboard,
   UnlinkedNotice,
   type StudentData,
   type TeacherData,
+  type StaffData,
 } from "./RoleDashboards";
 
 type Stats = {
@@ -242,6 +244,7 @@ type UpcomingExam = {
 type RoleData =
   | ({ role: "teacher"; linked: boolean } & Partial<TeacherData>)
   | ({ role: "student" | "parent"; linked: boolean } & Partial<StudentData>)
+  | { role: "access"; linked: boolean; name: string; accessRoleKey: string; permissions: string[] }
   | { role: "admin" | "staff"; linked: boolean };
 
 export default function DashboardPage() {
@@ -259,26 +262,59 @@ export default function DashboardPage() {
   const [attention, setAttention] = useState<Attention | null>(null);
   const [recentStudents, setRecentStudents] = useState<RecentStudent[]>([]);
   const [upcomingExams, setUpcomingExams] = useState<UpcomingExam[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+
+  const loadDashboard = useCallback(async () => {
+    try {
+      const response = await fetch("/api/dashboard", { cache: "no-store" });
+      if (!response.ok) throw new Error("Dashboard data could not be loaded.");
+      const data = await response.json();
+      setRole(data);
+      setStats(data.stats ?? null);
+      setCharts(data.charts ?? null);
+      setAttention(data.attention ?? null);
+      setRecentStudents(data.recentStudents ?? []);
+      setUpcomingExams(data.upcomingExams ?? []);
+      setUpdatedAt(new Date());
+    } catch {
+      setError("Dashboard data could not be loaded. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const refreshDashboard = async () => {
+    setLoading(true);
+    setError("");
+    await loadDashboard();
+  };
 
   useEffect(() => {
-    fetch("/api/dashboard")
-      .then((r) => r.json())
-      .then((d) => {
-        setRole(d);
-        setStats(d.stats ?? null);
-        setCharts(d.charts ?? null);
-        setAttention(d.attention ?? null);
-        setRecentStudents(d.recentStudents ?? []);
-        setUpcomingExams(d.upcomingExams ?? []);
+    fetch("/api/dashboard", { cache: "no-store" })
+      .then((response) => {
+        if (!response.ok) throw new Error("Dashboard data could not be loaded.");
+        return response.json();
       })
-      .catch(() => undefined);
+      .then((data) => {
+        setRole(data);
+        setStats(data.stats ?? null);
+        setCharts(data.charts ?? null);
+        setAttention(data.attention ?? null);
+        setRecentStudents(data.recentStudents ?? []);
+        setUpcomingExams(data.upcomingExams ?? []);
+        setUpdatedAt(new Date());
+      })
+      .catch(() => setError("Dashboard data could not be loaded. Please try again."))
+      .finally(() => setLoading(false));
   }, []);
 
   const fees = stats?.fees;
   const collectedPct =
     fees && fees.billed > 0 ? Math.round((fees.collected / fees.billed) * 100) : 0;
   const pendingPct =
-    fees && fees.billed > 0 ? Math.round((fees.pending / fees.billed) * 100) : 0;
+    fees && fees.billed > 0 ? Math.round((Math.max(0, fees.pending - fees.overdue) / fees.billed) * 100) : 0;
   const overduePct =
     fees && fees.billed > 0 ? Math.round((fees.overdue / fees.billed) * 100) : 0;
 
@@ -304,6 +340,9 @@ export default function DashboardPage() {
     [stats, fees, charts, collectedPct]
   );
 
+  if (!role && loading) return <Panel title="Loading dashboard"><p className="dashboard-state">Loading current school data…</p></Panel>;
+  if (!role && error) return <Panel title="Dashboard unavailable"><p className="dashboard-state">{error}</p><button type="button" className="btn-primary" onClick={() => refreshDashboard()}>Try again</button></Panel>;
+
   if (role?.role === "teacher") {
     if (!role.linked) return <UnlinkedNotice role="teacher" />;
     return <TeacherDashboard data={role as unknown as TeacherData} />;
@@ -312,34 +351,36 @@ export default function DashboardPage() {
     if (!role.linked) return <UnlinkedNotice role={role.role} />;
     return <StudentDashboard data={role as unknown as StudentData} />;
   }
+  if (role?.role === "staff") {
+    if (!role.linked) return <UnlinkedNotice role="staff" />;
+    return <StaffDashboard data={role as unknown as StaffData} />;
+  }
+  if (role?.role === "access") {
+    const modules = [
+      { permission: "accounting.read", href: "/accounting", label: "Accounting", detail: "Vouchers, ledgers and statements" },
+      { permission: "admissions.read", href: "/website?tab=leads", label: "Admissions", detail: "Applications and applicant verification" },
+      { permission: "students.read", href: "/students", label: "Students", detail: "Student register and profiles" },
+      { permission: "fees.read", href: "/fees", label: "Fees", detail: "Challans and collections" },
+    ].filter((item) => role.permissions.includes(item.permission));
+    return <>
+      <div className="hero page-hero"><div><h1>{greeting}, {role.name}</h1><p>{role.accessRoleKey.replace(/_/g, " ")} workspace</p></div></div>
+      <div className="grid-2">
+        {modules.map((item) => <Panel key={item.href} title={item.label}><p className="muted">{item.detail}</p><Link className="btn-dark" href={item.href}>Open {item.label}</Link></Panel>)}
+      </div>
+    </>;
+  }
 
   return (
     <>
-      <div className="hero">
+      <div className="hero dashboard-hero">
         <div className="hero-text">
           <h1>{greeting}</h1>
           <div className="sub">
-            {role?.role === "staff"
-              ? "Campus operations — fees, store and daily workflows"
-              : "All-in-one campus command center"}
+            All-in-one campus command center
             {sessionName ? <span className="live">SESSION {sessionName}</span> : null}
           </div>
         </div>
-        <div style={{ display: "flex", gap: 10, position: "relative", zIndex: 1, flexWrap: "wrap" }}>
-          {role?.role === "staff" ? (
-            <>
-              <Link href="/fees" className="btn-primary">
-                Fee Vouchers
-              </Link>
-              <Link
-                href="/inventory"
-                className="btn-primary"
-                style={{ background: "rgba(255,255,255,.18)", color: "#fff", boxShadow: "none" }}
-              >
-                Inventory
-              </Link>
-            </>
-          ) : (
+        <div className="dashboard-actions">
             <>
               <Link href="/students" className="btn-primary">
                 New Admission
@@ -366,9 +407,31 @@ export default function DashboardPage() {
                 ? Help Guide
               </Link>
             </>
-          )}
+          <button type="button" className="dashboard-refresh" onClick={() => refreshDashboard()} disabled={loading}>
+            {loading ? "Refreshing…" : "Refresh data"}
+          </button>
         </div>
       </div>
+
+      {error ? <div className="alert err" role="alert">{error} <button type="button" className="link-btn" onClick={() => refreshDashboard()}>Retry</button></div> : null}
+      {updatedAt ? <p className="dashboard-updated">Updated {updatedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</p> : null}
+
+      {role?.role === "admin" ? (
+        <section className="dashboard-workspaces" aria-label="Admin workspaces">
+          {[
+            { href: "/fees", title: "Fees", detail: "Billing and receipts" },
+            { href: "/exams", title: "Exams", detail: "Date sheets and marks" },
+            { href: "/inventory", title: "Inventory", detail: "Products and stock" },
+            { href: "/hr", title: "Payroll", detail: "Staff and payslips" },
+            { href: "/accounting", title: "Accounting", detail: "Vouchers and reports" },
+          ].map((workspace) => (
+            <Link key={workspace.href} href={workspace.href} className="dashboard-workspace">
+              <strong>{workspace.title}</strong>
+              <span>{workspace.detail}</span>
+            </Link>
+          ))}
+        </section>
+      ) : null}
 
       <div className="kpi-row colorful">
         {kpis.map((k) => (

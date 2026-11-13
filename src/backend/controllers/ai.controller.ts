@@ -2,14 +2,12 @@
  * AI HTTP handlers.
  */
 import {
-  firstZodError,
   fromServiceError,
   jsonError,
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";
 import { aiService } from "@/backend/services/ai.service";
-import type { SessionUser } from "@/backend/types";
 
 export const aiController = {
   async list(req: Request) {

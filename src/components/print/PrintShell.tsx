@@ -1,6 +1,7 @@
 "use client";
 
 import QRCode from "qrcode";
+import { code128Svg } from "@/lib/barcode";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { DocumentSignatureUrls } from "@/lib/documentSignatures";
 
@@ -71,6 +72,27 @@ export function PrintShell({
   useEffect(() => {
     document.documentElement.classList.toggle("print-embedded", window.self !== window.top);
   }, []);
+  // Some embedded viewers (VS Code preview, other webviews) silently ignore print(). A real print
+  // dialog always fires "beforeprint", so if it did not, say so instead of doing nothing.
+  const [printBlocked, setPrintBlocked] = useState(false);
+  function startPrint() {
+    setPrintBlocked(false);
+    let fired = false;
+    const mark = () => {
+      fired = true;
+    };
+    window.addEventListener("beforeprint", mark, { once: true });
+    try {
+      window.print();
+    } catch {
+      setPrintBlocked(true);
+      return;
+    }
+    window.setTimeout(() => {
+      window.removeEventListener("beforeprint", mark);
+      if (!fired) setPrintBlocked(true);
+    }, 1500);
+  }
   // On a phone the A4 page is shrunk to fit the screen; printing uses the real size.
   const pagesRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -103,7 +125,7 @@ export function PrintShell({
           {info ? <span>{info}</span> : null}
         </div>
         <div>
-          <button type="button" className="btn-dark" disabled={loading || !!error} onClick={() => window.print()}>
+          <button type="button" className="btn-dark" disabled={loading || !!error} onClick={startPrint}>
             Print / Save PDF
           </button>
           {closable ? (
@@ -113,6 +135,13 @@ export function PrintShell({
           ) : null}
         </div>
       </div>
+      {printBlocked ? (
+        <div className="alert err print-msg no-print">
+          <b>Printing was blocked by this viewer.</b> Open this page in Chrome or Edge to print or save as PDF:
+          <br />
+          <code style={{ userSelect: "all", wordBreak: "break-all" }}>{typeof window !== "undefined" ? window.location.href : ""}</code>
+        </div>
+      ) : null}
       {error ? <div className="alert err print-msg">{error}</div> : null}
       {loading && !error ? <div className="print-msg">Preparing…</div> : null}
       <div ref={pagesRef} className={`print-pages${landscape ? " landscape" : ""}`}>{children}</div>
@@ -202,9 +231,9 @@ export function QbLetterhead({
         <b>{school.name}</b>
         {school.campus ? <span>{school.campus}</span> : null}
         {school.address ? <span>{school.address}</span> : null}
-        {school.phone ? <span>{school.phone}</span> : null}
-        {school.email ? <span>{school.email}</span> : null}
-        {school.website ? <span>{school.website}</span> : null}
+        {school.phone || school.email || school.website ? (
+          <span>{[school.phone ? `Ph: ${school.phone}` : "", school.email, school.website].filter(Boolean).join("  ·  ")}</span>
+        ) : null}
         {extra ? <span>{extra}</span> : null}
       </div>
       <span className="qbp-spacer" aria-hidden="true" />
@@ -236,6 +265,46 @@ export function DocumentSigns({
       ))}
     </div>
   );
+}
+
+/**
+ * Footer for every printed document: school contact line, a "computer-generated" note and the
+ * print date. Slips and challans that carry their own footer skip it.
+ */
+export function DocFoot({ school, note = "Computer-generated document", code }: { school: SchoolHeader; note?: string; code?: string }) {
+  const contact = [school.address, school.phone ? `Ph: ${school.phone}` : "", school.email, school.website].filter(Boolean);
+  // The document's own number when it has one, else a short code taken from its address; the QR
+  // opens the document itself (for people who are signed in).
+  const [href, setHref] = useState("");
+  useEffect(() => setHref(window.location.href), []);
+  const shown = code || (href ? "DOC-" + shortHash(href) : "");
+  const qr = useQr(code ? `${code} · ${href}`.trim() : href);
+  return (
+    <footer className="doc-foot">
+      <div className="doc-foot-codes" aria-label="Document codes">
+        {qr ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={qr} alt="" />
+        ) : null}
+        {shown ? (
+          <div className="doc-foot-bar">
+            <span dangerouslySetInnerHTML={{ __html: code128Svg(shown, { height: 24, module: 1.1 }) }} />
+            <b>{shown}</b>
+          </div>
+        ) : null}
+      </div>
+      <div className="doc-foot-text">
+        <span>{[school.name, ...contact].join("  ·  ")}</span>
+        <span>{note} · Printed {fmtDate(new Date().toISOString())}</span>
+      </div>
+    </footer>
+  );
+}
+
+function shortHash(text: string) {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h * 33) ^ text.charCodeAt(i)) >>> 0;
+  return h.toString(36).toUpperCase().padStart(7, "0").slice(0, 8);
 }
 
 /** A QR code (as an image URL) for the given text — challan links, ID card details. */

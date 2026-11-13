@@ -62,6 +62,7 @@ const MODULES: ModuleConfig[] = [
     hint: "Vehicles, routes & drivers",
     register: "Fleet Register",
     primary: { label: "Add Vehicle", modal: "vehicle" },
+    secondary: { label: "Assign Student", modal: "rider" },
   },
   {
     key: "hostel",
@@ -120,6 +121,8 @@ const MODAL_TITLES: Record<string, string> = {
   book: "Add Book to Catalogue",
   issue: "Issue Book",
   vehicle: "Register Vehicle",
+  rider: "Assign Student to Route",
+  "transport-bill": "Bill Transport Fee",
   room: "Add Hostel Room",
   allocate: "Allocate Bed",
   visit: "Log Clinic Visit",
@@ -181,8 +184,11 @@ type Vehicle = {
   routeName?: string;
   stops: string[];
   gpsReady: boolean;
+  monthlyFee?: number;
   status: string;
 };
+
+type Rider = { _id: string; vehicleId: string; studentId: string; studentName: string; stop?: string; monthlyFee: number };
 
 type Room = {
   _id: string;
@@ -283,6 +289,8 @@ export default function CampusOpsPage() {
   const [modal, setModal] = useState("timetable");
   const [form, setForm] = useState<Record<string, string>>({});
   const [search, setSearch] = useState("");
+  const [editId, setEditId] = useState<string | null>(null);
+  const [riders, setRiders] = useState<Rider[]>([]);
 
   const [slots, setSlots] = useState<Slot[]>([]);
   const [books, setBooks] = useState<Book[]>([]);
@@ -354,7 +362,10 @@ export default function CampusOpsPage() {
       setBooks(d.books || []);
       setLoans(d.loans || []);
     }
-    if (active === "transport") setVehicles(d.vehicles || []);
+    if (active === "transport") {
+      setVehicles(d.vehicles || []);
+      setRiders(d.riders || []);
+    }
     if (active === "hostel") {
       setRooms(d.rooms || []);
       setAllocations(d.allocations || []);
@@ -379,7 +390,16 @@ export default function CampusOpsPage() {
     load();
   }, [load]);
 
+  function openEdit(kind: string, values: Record<string, string>, id: string) {
+    setModal(kind);
+    setForm(values);
+    setEditId(id);
+    setErr("");
+    setOpen(true);
+  }
+
   function openModal(modalKey: string) {
+    setEditId(null);
     setModal(modalKey);
     setForm(
       modalKey === "timetable"
@@ -392,7 +412,9 @@ export default function CampusOpsPage() {
               ? { aiKind: "insight" }
               : modalKey === "cafe-sale"
                 ? { qty: "1", buyerType: "student" }
-                : {}
+                : modalKey === "transport-bill"
+                  ? { month: new Date().toISOString().slice(0, 7), dueDate: toDateInput(new Date(Date.now() + 10 * 864e5)) }
+                  : {}
     );
     setErr("");
     setOpen(true);
@@ -401,8 +423,8 @@ export default function CampusOpsPage() {
   async function post(body: Record<string, unknown>) {
     setErr("");
     setMsg("");
-    const res = await fetch("/api/campus", {
-      method: "POST",
+    const res = await fetch(editId ? `/api/campus/${editId}` : "/api/campus", {
+      method: editId ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
@@ -412,9 +434,15 @@ export default function CampusOpsPage() {
       return false;
     }
     setOpen(false);
-    setMsg("Saved successfully.");
+    setEditId(null);
+    setMsg(typeof data.created === "number" ? `Transport vouchers created: ${data.created}, already billed: ${data.skipped}.` : "Saved successfully.");
     await Promise.all([load(), loadCounts()]);
     return true;
+  }
+
+  async function endRide(riderId: string) {
+    if (!confirm("End this student's transport assignment?")) return;
+    await post({ module: "rider-end", riderId });
   }
 
   async function remove(id: string, kind: string) {
@@ -469,11 +497,20 @@ export default function CampusOpsPage() {
         driverPhone: form.driverPhone,
         driverStaffId: form.driverStaffId || undefined,
         routeName: form.routeName,
+        monthlyFee: Number(form.monthlyFee || 0),
         stops: form.stops
           ? form.stops.split(",").map((s) => s.trim()).filter(Boolean)
           : [],
         gpsReady: form.gpsReady === "yes",
       },
+      rider: {
+        module: "rider",
+        vehicleId: form.vehicleId,
+        studentId: form.studentId,
+        stop: form.stop || undefined,
+        monthlyFee: form.monthlyFee ? Number(form.monthlyFee) : undefined,
+      },
+      "transport-bill": { module: "transport-bill", month: form.month, dueDate: form.dueDate },
       room: {
         module: "room",
         hostelName: form.hostelName,
@@ -805,6 +842,13 @@ export default function CampusOpsPage() {
                         <div className="row-actions">
                           <button
                             type="button"
+                            className="link-btn"
+                            onClick={() => openEdit("timetable", { day: s.day, period: String(s.period), startTime: s.startTime || "", endTime: s.endTime || "", classId: s.classId?._id || "", subjectId: s.subjectId?._id || "", teacherId: s.teacherId?._id || "", room: s.room || "", slotKind: s.kind }, s._id)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
                             className="link-btn danger"
                             onClick={() => remove(s._id, "timetable")}
                           >
@@ -877,6 +921,13 @@ export default function CampusOpsPage() {
                               Issue
                             </button>
                             <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => openEdit("book", { title: b.title, author: b.author || "", isbn: b.isbn || "", category: b.category || "", copies: String(b.copies) }, b._id)}
+                          >
+                            Edit
+                          </button>
+                          <button
                               type="button"
                               className="link-btn danger"
                               onClick={() => remove(b._id, "book")}
@@ -1006,6 +1057,13 @@ export default function CampusOpsPage() {
                         <div className="row-actions">
                           <button
                             type="button"
+                            className="link-btn"
+                            onClick={() => openEdit("vehicle", { code: v.code, plateNo: v.plateNo, type: v.type, capacity: String(v.capacity), driverName: v.driverName || "", driverPhone: v.driverPhone || "", routeName: v.routeName || "", stops: (v.stops || []).join(", "), gpsReady: v.gpsReady ? "yes" : "no", monthlyFee: String(v.monthlyFee || 0) }, v._id)}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
                             className="link-btn danger"
                             onClick={() => remove(v._id, "vehicle")}
                           >
@@ -1015,6 +1073,55 @@ export default function CampusOpsPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      ) : null}
+
+      {active === "transport" ? (
+        <Panel title="Students on routes" meta={`${riders.length} RIDERS`}>
+          {riders.length ? (
+            <div style={{ marginBottom: 10 }}>
+              <button type="button" className="btn-dark" onClick={() => openModal("transport-bill")}>
+                Bill transport fee
+              </button>
+            </div>
+          ) : null}
+          {!riders.length ? (
+            <EmptyState message="No student is assigned to a route yet. Use Assign Student to start." />
+          ) : (
+            <div className="table-scroll">
+              <table className="reg">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Route</th>
+                    <th>Stop</th>
+                    <th className="right">Monthly fare</th>
+                    <th className="right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {riders.map((r) => {
+                    const v = vehicles.find((x) => x._id === r.vehicleId);
+                    return (
+                      <tr key={r._id}>
+                        <td>{r.studentName}</td>
+                        <td>{v ? `${v.routeName || v.code} · ${v.plateNo}` : "—"}</td>
+                        <td>{r.stop || "—"}</td>
+                        <td className="num">{cur} {r.monthlyFee.toLocaleString()}</td>
+                        <td>
+                          <div className="row-actions">
+                            <button type="button" className="link-btn danger" onClick={() => endRide(r._id)}>
+                              End
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1075,6 +1182,13 @@ export default function CampusOpsPage() {
                               Allocate
                             </button>
                             <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => openEdit("room", { hostelName: r.hostelName, building: r.building || "", roomNo: r.roomNo, beds: String(r.beds), gender: r.gender, monthlyFee: String(r.monthlyFee || 0) }, r._id)}
+                          >
+                            Edit
+                          </button>
+                          <button
                               type="button"
                               className="link-btn danger"
                               onClick={() => remove(r._id, "room")}
@@ -1181,6 +1295,13 @@ export default function CampusOpsPage() {
                       </td>
                       <td>
                         <div className="row-actions">
+                          <button
+                            type="button"
+                            className="link-btn"
+                            onClick={() => openEdit("visit", { visitDate: v.visitDate.slice(0, 10), complaint: v.complaint, diagnosis: v.diagnosis || "", prescription: v.prescription || "", doctor: v.doctor || "", severity: v.severity }, v._id)}
+                          >
+                            Edit
+                          </button>
                           <button
                             type="button"
                             className="link-btn danger"
@@ -1481,9 +1602,12 @@ export default function CampusOpsPage() {
 
       <ModalForm
         open={open}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          setEditId(null);
+        }}
         onSubmit={submit}
-        title={MODAL_TITLES[modal] || "Add Record"}
+        title={editId ? "Edit record" : MODAL_TITLES[modal] || "Add Record"}
         submitLabel="Save"
       >
         {err ? <div className="alert err">{err}</div> : null}
@@ -1759,6 +1883,15 @@ export default function CampusOpsPage() {
                 onChange={(e) => setForm({ ...form, routeName: e.target.value })}
               />
             </Field>
+            <Field label="Monthly fare per student">
+              <input
+                type="number"
+                min={0}
+                className={inputClass}
+                value={form.monthlyFee || ""}
+                onChange={(e) => setForm({ ...form, monthlyFee: e.target.value })}
+              />
+            </Field>
             <Field label="Stops (comma separated)">
               <input
                 className={inputClass}
@@ -1865,6 +1998,82 @@ export default function CampusOpsPage() {
           </div>
         ) : null}
 
+        {modal === "rider" ? (
+          <div className="form-grid">
+            <Field label="Vehicle / route" required>
+              <select
+                className={inputClass}
+                value={form.vehicleId || ""}
+                onChange={(e) => {
+                  const v = vehicles.find((x) => x._id === e.target.value);
+                  setForm({ ...form, vehicleId: e.target.value, monthlyFee: v?.monthlyFee ? String(v.monthlyFee) : form.monthlyFee || "", stop: "" });
+                }}
+                required
+              >
+                <option value="">Select a route…</option>
+                {vehicles
+                  .filter((v) => v.status === "active")
+                  .map((v) => (
+                    <option key={v._id} value={v._id}>
+                      {v.routeName || v.code} · {v.plateNo} ({v.capacity - riders.filter((r) => r.vehicleId === v._id).length} seats free)
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Student" required>
+              <select
+                className={inputClass}
+                value={form.studentId || ""}
+                onChange={(e) => setForm({ ...form, studentId: e.target.value })}
+                required
+              >
+                <option value="">Select student…</option>
+                {directory.students
+                  .filter((s) => !riders.some((r) => r.studentId === s._id))
+                  .map((s) => (
+                    <option key={s._id} value={s._id}>
+                      {s.label}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+            <Field label="Pick-up stop">
+              <select className={inputClass} value={form.stop || ""} onChange={(e) => setForm({ ...form, stop: e.target.value })}>
+                <option value="">—</option>
+                {(vehicles.find((v) => v._id === form.vehicleId)?.stops || []).map((st) => (
+                  <option key={st} value={st}>
+                    {st}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field label="Monthly fare">
+              <input
+                type="number"
+                min={0}
+                className={inputClass}
+                value={form.monthlyFee || ""}
+                onChange={(e) => setForm({ ...form, monthlyFee: e.target.value })}
+                placeholder="Defaults to the route fare"
+              />
+            </Field>
+          </div>
+        ) : null}
+
+        {modal === "transport-bill" ? (
+          <div className="form-grid">
+            <Field label="Billing month" required>
+              <input type="month" className={inputClass} value={form.month || ""} onChange={(e) => setForm({ ...form, month: e.target.value })} required />
+            </Field>
+            <Field label="Due date" required>
+              <input type="date" className={inputClass} value={form.dueDate || ""} onChange={(e) => setForm({ ...form, dueDate: e.target.value })} required />
+            </Field>
+            <p className="muted" style={{ gridColumn: "1 / -1" }}>
+              One fee voucher is created for each student on a route. Students already billed for this month are skipped.
+            </p>
+          </div>
+        ) : null}
+
         {modal === "allocate" ? (
           <div className="form-grid">
             <Field label="Room" required>
@@ -1931,7 +2140,7 @@ export default function CampusOpsPage() {
                 className={inputClass}
                 value={form.personId || ""}
                 onChange={(e) => setForm({ ...form, personId: e.target.value })}
-                required
+                required={!editId}
               >
                 <option value="">Select…</option>
                 {(form.personType === "teacher"

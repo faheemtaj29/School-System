@@ -1,4 +1,4 @@
-import mongoose, { Schema, models, model } from "mongoose";
+import { Schema, models, model } from "mongoose";
 
 export type UserRole = "admin" | "teacher" | "student" | "parent" | "staff";
 
@@ -7,6 +7,8 @@ export interface IUser {
   email: string;
   password: string;
   role: UserRole;
+  accessRoleKey?: string;
+  isOwner?: boolean;
   phone?: string;
   isActive: boolean;
   createdAt: Date;
@@ -23,6 +25,8 @@ const UserSchema = new Schema<IUser>(
       enum: ["admin", "teacher", "student", "parent", "staff"],
       default: "admin",
     },
+    accessRoleKey: { type: String, trim: true, lowercase: true },
+    isOwner: { type: Boolean, default: false },
     phone: String,
     isActive: { type: Boolean, default: true },
   },

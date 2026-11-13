@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionToken, COOKIE_NAME } from "@/backend/lib/session";
 import { canOpenPage } from "@/lib/access";
+import { liveAccess } from "@/backend/services/accessRole.service";
 
 /** Public marketing website + auth screens. */
 const publicPaths = [
@@ -23,10 +24,6 @@ const publicPaths = [
 /** Public read/submit endpoints for the website. */
 const publicApi = ["/api/auth", "/api/site", "/api/settings/logo", "/api/public"];
 
-function matches(pathname: string, paths: string[]) {
-  return paths.some((p) => pathname === p || pathname.startsWith(`${p}/`));
-}
-
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
@@ -40,7 +37,8 @@ export async function proxy(req: NextRequest) {
   }
 
   const token = req.cookies.get(COOKIE_NAME)?.value;
-  const session = token ? await verifySessionToken(token) : null;
+  const cookieSession = token ? await verifySessionToken(token) : null;
+  const session = cookieSession ? await liveAccess(cookieSession) : null;
   const isPublic = publicPaths.some((p) =>
     p === "/" ? pathname === "/" : pathname === p || pathname.startsWith(`${p}/`)
   );
@@ -56,7 +54,7 @@ export async function proxy(req: NextRequest) {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 
-  if (session && !pathname.startsWith("/api/") && !canOpenPage(session.role, pathname)) {
+  if (session && !pathname.startsWith("/api/") && !canOpenPage(session.role, pathname, session.permissions, session.accessRoleKey)) {
     return NextResponse.redirect(new URL("/dashboard", req.url));
   }
 

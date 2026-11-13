@@ -145,6 +145,14 @@ export const studentDocsService = {
       .populate({ path: "classId", select: "name section academicYear classTeacher branchCode", populate: { path: "classTeacher", select: "firstName lastName" } })
       .lean();
     if (!s) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    // A studying (bonafide) certificate states the student is on the roll today.
+    if (type === "studying" && s.status !== "active") {
+      throw new ServiceError(
+        "VALIDATION",
+        `This student is ${s.status === "graduated" ? "graduated" : "no longer on the roll"}, so a studying certificate cannot be issued. Use the leaving or character certificate instead`,
+        400
+      );
+    }
     if (type === "leaving" && !s.tcNo) {
       throw new ServiceError("VALIDATION", "Issue the leaving certificate first: Students → More → Documents & ID card", 400);
     }

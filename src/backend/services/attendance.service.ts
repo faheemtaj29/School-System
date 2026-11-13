@@ -7,6 +7,7 @@ import { Student } from "@/backend/models/Student";
 import { ClassModel } from "@/backend/models/Class";
 import { ServiceError } from "@/backend/types";
 import type { AttendanceInput } from "@/backend/validators/attendance.validator";
+import type { IAttendance } from "@/backend/models/Attendance";
 
 function calendarDate(value: string) {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
@@ -58,20 +59,29 @@ export const attendanceService = {
     if (studentIds.length !== data.records.length) {
       throw new ServiceError("VALIDATION", "A student can appear only once on an attendance sheet", 400);
     }
-    if (studentIds.length) {
-      const validCount = await Student.countDocuments({ _id: { $in: studentIds }, classId: data.classId });
-      if (validCount !== studentIds.length) {
-        throw new ServiceError("VALIDATION", "Attendance contains a student who is not enrolled in the selected class", 400);
+    const date = calendarDate(data.date);
+    const existing = await Attendance.findOne({ classId: data.classId, date }).lean<IAttendance>();
+    const eligible = await Student.find({ classId: data.classId, status: "active" }).select("_id").lean();
+    const eligibleIds = new Set(eligible.map(student => String(student._id)));
+    // Keep historical rows even if the learner has since left or changed class.
+    const retained = (existing?.records || []).filter(record => !eligibleIds.has(String(record.studentId)));
+    const retainedById = new Map(retained.map(record => [String(record.studentId), record]));
+    for (const record of data.records) {
+      if (eligibleIds.has(record.studentId)) continue;
+      const previous = retainedById.get(record.studentId);
+      if (!previous) {
+        throw new ServiceError("VALIDATION", "New attendance can only be recorded for active students in this class", 400);
+      }
+      if (previous.status !== record.status || (previous.note || "") !== (record.note || "")) {
+        throw new ServiceError("VALIDATION", "Historical attendance for inactive or transferred students is read-only", 409);
       }
     }
-
-    const date = calendarDate(data.date);
     return Attendance.findOneAndUpdate(
       { classId: data.classId, date },
       {
         classId: data.classId,
         date,
-        records: data.records,
+        records: [...data.records.filter(record => eligibleIds.has(record.studentId)), ...retained],
         takenBy: takenBy || undefined,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }

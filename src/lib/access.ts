@@ -10,7 +10,7 @@ export const ADMIN_PAGES = [
 ];
 
 /** Finance / ops — admin + campus staff */
-export const OPS_PAGES = ["/fees", "/inventory", "/hr", "/campus", "/approvals"];
+export const OPS_PAGES = ["/fees", "/inventory", "/hr", "/campus", "/approvals", "/frontdesk", "/chat"];
 
 /** Teaching academics — admin + teacher */
 export const ACADEMIC_PAGES = [
@@ -18,6 +18,7 @@ export const ACADEMIC_PAGES = [
   "/classes",
   "/subjects",
   "/attendance",
+  "/homework",
   "/exams",
   "/reports",
   "/campus",
@@ -27,7 +28,22 @@ export const ACADEMIC_PAGES = [
 /** Everyone signed in */
 export const SHARED_PAGES = ["/dashboard", "/distance-learning", "/notices", "/print", "/challan", "/share", "/account"];
 
-export function canOpenPage(role: string, pathname: string) {
+export function canOpenPage(role: string, pathname: string, permissions?: string[], accessRoleKey?: string) {
+  pathname = pathname.split("?")[0];
+  if (accessRoleKey) {
+    const granted = new Set(permissions || []);
+    if (["/dashboard", "/account", "/help"].includes(pathname)) return true;
+    if (pathname === "/accounting" || pathname.startsWith("/accounting/")) return granted.has("accounting.read");
+    if (pathname === "/website" || pathname.startsWith("/website/")) return granted.has("admissions.read");
+    if (pathname === "/students" || pathname.startsWith("/students/") || pathname === "/classes") return granted.has("students.read");
+    if (pathname === "/fees" || pathname.startsWith("/fees/")) return granted.has("fees.read");
+    if (pathname.startsWith("/print/")) {
+      if (["/print/accounting-statement", "/print/general-ledger", "/print/ledger", "/print/voucher"].includes(pathname)) return granted.has("accounting.read");
+      if (["/print/fee-challans", "/print/fee-collections", "/print/fee-receipt", "/print/family-ledger"].includes(pathname)) return granted.has("fees.read");
+      if (pathname === "/print/student-ledger") return granted.has("students.read");
+    }
+    return false;
+  }
   const normalizedRole = (role || "").toLowerCase();
   const hit = (paths: string[]) =>
     paths.some((p) => pathname === p || pathname.startsWith(`${p}/`));
@@ -56,6 +72,7 @@ export function canOpenPage(role: string, pathname: string) {
 
   if (normalizedRole === "student" || normalizedRole === "parent") {
     if (pathname === "/portal" || pathname.startsWith("/portal/")) return true;
+    if (pathname === "/homework") return true;
     if (pathname === "/fees" || pathname.startsWith("/fees/")) return true;
     if (pathname === "/reports" || pathname.startsWith("/reports/")) return true;
     return false;

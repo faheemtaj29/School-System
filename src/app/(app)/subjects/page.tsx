@@ -215,6 +215,7 @@ export default function SubjectsPage() {
                   <tr>
                     <th>Subject</th>
                     <th>Code</th>
+                    <th>Marks heads</th>
                     <th>Teacher</th>
                     <th className="right">Periods / Credits</th>
                     <th className="right">Classes</th>
@@ -231,6 +232,13 @@ export default function SubjectsPage() {
                           {twinsOf(s).length ? <span className="badge warn" style={{ marginLeft: 8 }}>duplicate</span> : null}
                         </td>
                         <td className="num">{s.code}</td>
+                        <td>
+                          {s.markComponents?.length ? (
+                            <span title={s.markComponents.map((part) => `${part.label}: ${part.maxMarks}`).join(" · ")}>
+                              {s.markComponents.map((part) => `${part.label} ${part.maxMarks}`).join(" · ")}
+                            </span>
+                          ) : <span style={{ color: "var(--text-dim)" }}>Set in subject or exam</span>}
+                        </td>
                         <td>
                           <div className="sub-teachers">
                             {mapped.map((t) => (

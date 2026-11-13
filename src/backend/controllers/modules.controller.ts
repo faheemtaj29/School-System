@@ -1,3 +1,4 @@
+import { recordAudit } from "@/backend/lib/audit";
 import { z } from "zod";
 import { isValidObjectId } from "mongoose";
 import {
@@ -47,10 +48,15 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export const settingsController = {
   async get() {
-    const { error } = await requireAuth();
+    const { session, error } = await requireAuth(undefined, "workspace.read");
     if (error) return error;
     try {
-      return jsonOk({ settings: await settingsService.get() });
+      const settings = await settingsService.get();
+      if (session?.role === "admin" && !session.accessRoleKey) return jsonOk({ settings });
+      const visible = { ...settings };
+      delete visible.messaging;
+      delete visible.branchLogos;
+      return jsonOk({ settings: visible });
     } catch (e) {
       return fromServiceError(e);
     }
@@ -83,7 +89,7 @@ export const settingsController = {
 
 export const sessionController = {
   async list() {
-    const { error } = await requireAuth();
+    const { error } = await requireAuth(undefined, "workspace.read");
     if (error) return error;
     try {
       return jsonOk({
@@ -134,7 +140,7 @@ export const sessionController = {
 
 export const accountingController = {
   async list(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "accounting.read");
     if (error) return error;
     try {
       const url = new URL(req.url);
@@ -246,7 +252,7 @@ export const accountingController = {
     }
   },
   async create(req: Request) {
-    const { session, error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const body = await req.json();
@@ -308,7 +314,7 @@ export const accountingController = {
     }
   },
   async update(req: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -374,7 +380,7 @@ export const accountingController = {
     }
   },
   async remove(req: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -549,38 +555,42 @@ export const hrController = {
       if (!statusResult.success) {
         return jsonError("Status must be pending, approved, or rejected.");
       }
-      return jsonOk({
-        leave: await hrService.updateLeaveStatus(id, statusResult.data, session!.id),
-      });
+      const leave = await hrService.updateLeaveStatus(id, statusResult.data, session!.id);
+      await recordAudit({ module: "hr", action: `leave-${statusResult.data}`, entity: "leave", entityId: id, summary: `Leave request marked ${statusResult.data}`, after: { status: statusResult.data }, actor: session });
+      return jsonOk({ leave });
     } catch (e) {
       return fromServiceError(e);
     }
   },
   async removeLeave(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
       if (!isValidObjectId(id)) return jsonError("Invalid record ID.", 400);
-      return jsonOk(await hrService.removeLeave(id));
+      const removed = await hrService.removeLeave(id);
+      await recordAudit({ module: "hr", action: "leave-deleted", entity: "leave", entityId: id, summary: "Deleted leave request", actor: session });
+      return jsonOk(removed);
     } catch (e) {
       return fromServiceError(e);
     }
   },
   async createPayslip(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const body = await req.json();
       const parsed = payslipSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ payslip: await hrService.createPayslip(parsed.data) }, 201);
+      const payslip = await hrService.createPayslip(parsed.data);
+      await recordAudit({ module: "hr", action: "payslip-created", entity: "payslip", entityId: String((payslip as { _id?: unknown })._id), summary: "Created payslip", after: { month: (parsed.data as { month?: string }).month }, actor: session });
+      return jsonOk({ payslip }, 201);
     } catch (e) {
       return fromServiceError(e);
     }
   },
   async updatePayslip(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -588,20 +598,24 @@ export const hrController = {
       const body = await req.json();
       const parsed = payslipSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ payslip: await hrService.updatePayslip(id, parsed.data) });
+      const payslip = await hrService.updatePayslip(id, parsed.data);
+      await recordAudit({ module: "hr", action: "payslip-updated", entity: "payslip", entityId: id, summary: "Edited payslip (salary figures)", after: parsed.data as Record<string, unknown>, actor: session });
+      return jsonOk({ payslip });
     } catch (e) {
       return fromServiceError(e);
     }
   },
   /** POST { month: "YYYY-MM", branchCode? } — this month's payslips for all active staff. */
   async generatePayroll(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const body = await req.json().catch(() => ({}));
       const month = String(body?.month || "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonError("Month must use YYYY-MM format.");
-      return jsonOk(await hrService.generateMonth(month, body?.branchCode || null));
+      const result = await hrService.generateMonth(month, body?.branchCode || null);
+      await recordAudit({ module: "hr", action: "payroll-generated", entity: "payroll", summary: `Generated payroll for ${month}`, after: { month, result: JSON.stringify(result) }, actor: session });
+      return jsonOk(result);
     } catch (e) {
       return fromServiceError(e);
     }
@@ -625,12 +639,14 @@ export const hrController = {
     }
   },
   async removePayslip(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
       if (!isValidObjectId(id)) return jsonError("Invalid record ID.", 400);
-      return jsonOk(await hrService.removePayslip(id));
+      const removed = await hrService.removePayslip(id);
+      await recordAudit({ module: "hr", action: "payslip-deleted", entity: "payslip", entityId: id, summary: "Deleted payslip", actor: session });
+      return jsonOk(removed);
     } catch (e) {
       return fromServiceError(e);
     }
@@ -1093,18 +1109,33 @@ export const siteController = {
   /** Public application form submit. */
   async apply(req: Request) {
     try {
+      const { currentApplicant } = await import("@/backend/services/admissionApplicant.service");
+      const applicant = await currentApplicant();
+      if (!applicant) return jsonError("Verify your applicant account before opening the form.", 401);
       const body = await req.json();
       const parsed = admissionSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      await siteService.apply(parsed.data);
-      return jsonOk({ ok: true, message: "Application received" }, 201);
+      const application = await siteService.apply({ ...parsed.data, email: applicant.email }, String(applicant._id));
+      return jsonOk({ ok: true, applicationId: application._id, challan: application.challan }, 201);
     } catch (e) {
       return fromServiceError(e);
     }
   },
 
+  async ownAdmission() {
+    try {
+      const { currentApplicant } = await import("@/backend/services/admissionApplicant.service");
+      const applicant = await currentApplicant();
+      if (!applicant) return jsonError("Verify your applicant account first.", 401);
+      const application = await siteService.ownApplication(String(applicant._id));
+      const feeId = application?.challan?.feeId;
+      const officialChallanUrl = feeId ? `/challan/${(await import("@/backend/lib/challanLink")).challanToken(String(feeId))}` : null;
+      return jsonOk({ application, officialChallanUrl });
+    } catch (error) { return fromServiceError(error); }
+  },
+
   async listAdmissions(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "admissions.read");
     if (error) return error;
     try {
       const url = new URL(req.url);
@@ -1120,7 +1151,7 @@ export const siteController = {
   },
 
   async updateAdmission(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "admissions.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;

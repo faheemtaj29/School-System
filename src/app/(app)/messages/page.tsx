@@ -12,6 +12,8 @@ type Config = {
   provider: "none" | "twilio" | "http";
   channel: "sms" | "whatsapp";
   countryCode: string;
+  schoolPhone: string;
+  pdfReady: boolean;
   twilioSid?: string;
   twilioFrom?: string;
   httpMethod?: "GET" | "POST";
@@ -30,6 +32,7 @@ type LogRow = {
   channel: string;
   status: string;
   error?: string;
+  attachmentName?: string;
   studentId?: { firstName: string; lastName: string } | null;
   sentBy?: { name: string } | null;
 };
@@ -84,6 +87,7 @@ export default function MessagesPage() {
   const [done, setDone] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [pdf, setPdf] = useState<File | null>(null);
   const [log, setLog] = useState<LogRow[]>([]);
   const rowsPagination = usePaginatedList(rows || []);
   const logPagination = usePaginatedList(log);
@@ -207,7 +211,18 @@ export default function MessagesPage() {
     if (!confirm(`Send ${picked.size} message(s) now?`)) return;
     setBusy(true);
     try {
-      const d = await call({ action: "send", studentIds: [...picked] }, preparedFilters || undefined);
+      let attachmentToken: string | undefined;
+      if (pdf) {
+        if (config?.provider !== "twilio" || config.channel !== "whatsapp") throw new Error("Automatic PDF attachments need a Twilio WhatsApp sender. In manual mode, attach the selected file in WhatsApp yourself.");
+        if (!config.pdfReady) throw new Error("PDF sending needs the school's public HTTPS address in PUBLIC_BASE_URL. Localhost cannot serve attachments to Twilio.");
+        const form = new FormData();
+        form.set("file", pdf);
+        const uploaded = await fetch("/api/messages/attachment", { method: "POST", body: form });
+        const attachment = await uploaded.json();
+        if (!uploaded.ok) throw new Error(attachment.error || "Could not upload PDF");
+        attachmentToken = attachment.token;
+      }
+      const d = await call({ action: "send", studentIds: [...picked], ...(attachmentToken ? { attachmentToken } : {}) }, preparedFilters || undefined);
       setDone(Object.fromEntries(d.results.map((r: { studentId: string; status: string }) => [r.studentId, r.status])));
       setMsg({ ok: !d.failed, text: `Sent ${d.sent}${d.failed ? ` · ${d.failed} failed (see Sent log)` : ""}.` });
     } catch (e) {
@@ -221,6 +236,7 @@ export default function MessagesPage() {
   async function openWhatsApp(r: Row) {
     if (!r.waLink) return;
     window.open(r.waLink, "_blank", "noopener");
+    if (pdf) setMsg({ ok: true, text: `Attach ${pdf.name} from your device in the opened WhatsApp chat. Click-to-chat cannot attach a file automatically.` });
     setDone((d) => ({ ...d, [r.studentId]: "opened" }));
     call({ action: "send", studentIds: [r.studentId], manual: true }, preparedFilters || undefined)
       .catch((e: Error) => setMsg({ ok: false, text: e.message || "Could not record this message." }));
@@ -360,6 +376,15 @@ export default function MessagesPage() {
 
           {rows && rows.length ? (
             <>
+              {role !== "teacher" ? <div className="alert" style={{ margin: "12px 0" }}>
+                <label htmlFor="message-pdf"><b>Attach a PDF (optional, up to 5 MB)</b></label>{" "}
+                <input id="message-pdf" type="file" accept="application/pdf,.pdf" onChange={(event) => {
+                  const file = event.target.files?.[0] || null;
+                  if (file && file.size > 5 * 1024 * 1024) { setMsg({ ok: false, text: "PDF must be 5 MB or smaller." }); setPdf(null); return; }
+                  setPdf(file);
+                }} />
+                <p className="muted small">Twilio WhatsApp sends the PDF after the message{config?.provider === "twilio" && !config.pdfReady ? " once a public HTTPS address is configured" : ""}. In manual WhatsApp, choose the file in the opened chat.</p>
+              </div> : null}
               <div className="chips" style={{ margin: "12px 0", alignItems: "center" }}>
                 <button type="button" className="filter-chip" onClick={() => setPicked(new Set(rows.filter((r) => r.phone).map((r) => r.studentId)))}>Select all</button>
                 <button type="button" className="filter-chip" onClick={() => setPicked(new Set())}>Select none</button>
@@ -416,7 +441,7 @@ export default function MessagesPage() {
                           {done[r.studentId] ? (
                             <StatusBadge status={done[r.studentId] === "failed" ? "overdue" : "paid"} />
                           ) : r.waLink ? (
-                            <button type="button" className="wa-btn" onClick={() => openWhatsApp(r)}>Send on WhatsApp</button>
+                            <button type="button" className="wa-btn" onClick={() => openWhatsApp(r)}>{pdf ? "Open chat · attach PDF" : "Send on WhatsApp"}</button>
                           ) : null}
                         </td>
                       </tr>
@@ -459,7 +484,7 @@ export default function MessagesPage() {
                       <td>{l.studentId ? `${l.studentId.firstName} ${l.studentId.lastName}` : "—"}</td>
                       <td>{l.to !== "-" ? `+${l.to}` : "—"}<small className="msg-sub">{l.recipientName}</small></td>
                       <td>{l.channel === "manual" ? "WhatsApp (by hand)" : l.channel.toUpperCase()}<small className="msg-sub">{l.sentBy?.name}</small></td>
-                      <td className="msg-preview">{l.text}{l.error ? <small className="msg-err">{l.error}</small> : null}</td>
+                      <td className="msg-preview">{l.text}{l.attachmentName ? <small className="msg-sub">PDF: {l.attachmentName}</small> : null}{l.error ? <small className="msg-err">{l.error}</small> : null}</td>
                       <td className="right"><span className={`sp-res sp-res-${l.status === "failed" ? "fail" : "pass"}`}>{l.status.toUpperCase()}</span></td>
                     </tr>
                   ))}
@@ -521,7 +546,8 @@ function MessagingSettings({ config, onSave }: { config: Config; onSave: (patch:
                 <span>Auth Token {config.hasTwilioToken ? "(saved — leave empty to keep)" : ""}</span>
                 <input type="password" className={inputClass} value={f.twilioToken} onChange={set("twilioToken")} autoComplete="new-password" />
               </label>
-              <label><span>From number</span><input className={inputClass} value={f.twilioFrom} onChange={set("twilioFrom")} placeholder="+1415…" /></label>
+              {f.channel === "whatsapp" ? <div className="af-wide coa-hint">WhatsApp sender: <b>{config.schoolPhone || "School phone not set"}</b>. Set the school&apos;s mobile number once in Settings → School Profile, then register that same number as a Twilio WhatsApp sender. Click-to-send uses the staff member&apos;s WhatsApp account.</div>
+                : <label><span>SMS From number</span><input className={inputClass} value={f.twilioFrom} onChange={set("twilioFrom")} placeholder="+1415…" /></label>}
             </>
           ) : null}
           {f.provider === "http" ? (

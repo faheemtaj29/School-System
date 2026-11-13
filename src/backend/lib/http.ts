@@ -4,6 +4,7 @@
 import { NextResponse } from "next/server";
 import { getSession } from "@/backend/lib/cookies";
 import { ServiceError, statusForCode, type SessionUser } from "@/backend/types";
+import { liveAccess } from "@/backend/services/accessRole.service";
 
 export function jsonOk<T>(data: T, status = 200) {
   return NextResponse.json(data, { status });
@@ -25,12 +26,17 @@ export function fromServiceError(error: unknown) {
   return jsonError("An unexpected server error occurred.", 500);
 }
 
-export async function requireAuth(roles?: SessionUser["role"][]) {
-  const session = await getSession();
+export async function requireAuth(roles?: SessionUser["role"][], permission?: string) {
+  const cookieSession = await getSession();
+  const session = cookieSession ? await liveAccess(cookieSession) : null;
   if (!session) {
     return { session: null as SessionUser | null, error: jsonError("Unauthorized", 401) };
   }
-  if (roles && !roles.includes(session.role)) {
+  if (session.accessRoleKey) {
+    if (!permission || !session.permissions?.includes(permission)) {
+      return { session: null as SessionUser | null, error: jsonError("Forbidden", 403) };
+    }
+  } else if (roles && !roles.includes(session.role)) {
     return { session: null as SessionUser | null, error: jsonError("Forbidden", 403) };
   }
   return { session, error: null };

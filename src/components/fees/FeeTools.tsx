@@ -1,9 +1,11 @@
 "use client";
+import { askText } from "@/lib/dialog";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { BatchActions } from "@/components/fees/BatchActions";
 import { EmptyState, Field, Panel, inputClass } from "@/components/ui";
 import { formatNumber } from "@/lib/types";
+import { SendDocument } from "@/components/SendDocument";
 
 type Line = { head: string; amount: number };
 
@@ -17,6 +19,8 @@ type Structure = {
     lastAutoFeeMonth: string | null;
     currency: string;
     feeHeads: string[];
+    admissionLines: Line[];
+    admissionDueDays: number;
   };
   classes: StructureClass[];
 };
@@ -44,6 +48,8 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
   const [batch, setBatch] = useState<{ batch: string; count: number } | null>(null);
   const [data, setData] = useState<Structure | null>(null);
   const [rows, setRows] = useState<StructureClass[]>([]);
+  const [admissionLines, setAdmissionLines] = useState<Line[]>([]);
+  const [admissionDueDays, setAdmissionDueDays] = useState(7);
   const [auto, setAuto] = useState({ autoMonthlyFees: false, feeGenerateDay: 1, feeDueDay: 10 });
   const [month, setMonth] = useState(monthKey());
   const [msg, setMsg] = useState("");
@@ -57,6 +63,8 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
     if (!res.ok) return setErr(d.error || "Could not load fee structure");
     setData(d);
     setRows(d.classes);
+    setAdmissionLines(d.settings.admissionLines || []);
+    setAdmissionDueDays(d.settings.admissionDueDays ?? 7);
     setAuto({
       autoMonthlyFees: d.settings.autoMonthlyFees,
       feeGenerateDay: d.settings.feeGenerateDay,
@@ -70,7 +78,7 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
   }, [load]);
 
   const heads = Array.from(
-    new Set([...(data?.settings.feeHeads || []), ...rows.flatMap((r) => r.lines.map((l) => l.head))])
+    new Set([...(data?.settings.feeHeads || []), ...rows.flatMap((r) => r.lines.map((l) => l.head)), ...admissionLines.map((line) => line.head)])
   );
   // Columns: every head already used by some class (Tuition Fee to start with).
   const [columns, setColumns] = useState<string[]>([]);
@@ -114,6 +122,8 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...auto,
+          admissionLines: admissionLines.filter((line) => line.head && Number(line.amount) > 0),
+          admissionDueDays,
           classes: rows.map((r) => ({
             classId: r._id,
             lines: r.lines.filter((l) => columns.includes(l.head) && Number(l.amount) > 0),
@@ -124,6 +134,8 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
       if (!res.ok) throw new Error(d.error || "Save failed");
       setData(d);
       setRows(d.classes);
+      setAdmissionLines(d.settings.admissionLines || []);
+      setAdmissionDueDays(d.settings.admissionDueDays ?? 7);
       setMsg(
         auto.autoMonthlyFees
           ? `Saved. Challans will be raised automatically on the ${ordinal(auto.feeGenerateDay)} of every month (due on the ${ordinal(auto.feeDueDay)}). If that day has already passed this month, this month is billed on the next check.`
@@ -170,6 +182,22 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
       {err ? <div className="alert err">{err}</div> : null}
       {msg ? <div className="alert ok">{msg}</div> : null}
       {batch ? <BatchActions batch={batch.batch} count={batch.count} /> : null}
+
+      <Panel title="One-time admission fees" meta="PUBLIC APPLICATION CHALLAN">
+        <p style={hint}>These heads are charged once when an applicant completes the website form. Class monthly fees are added separately from the table below.</p>
+        {rows.some((row) => row.lines.some((line) => /admission|registration/i.test(line.head))) ? <div className="alert">A class monthly fee structure contains an admission or registration head. Move one-time charges here so monthly billing does not repeat them.</div> : null}
+        <Field label="Admission challan due after (days)"><input className={inputClass} style={{ maxWidth: 140 }} type="number" min={1} max={90} value={admissionDueDays} onChange={(event) => setAdmissionDueDays(Number(event.target.value))} /></Field>
+        <div className="form-grid ec-grid-4">
+          {admissionLines.map((line, index) => <Field key={`${line.head}-${index}`} label={`${line.head} (${data.settings.currency})`}>
+            <div style={{ display: "flex", gap: 6 }}><input className={inputClass} type="number" min={0} step="0.01" value={line.amount} onChange={(event) => setAdmissionLines((current) => current.map((item, i) => i === index ? { ...item, amount: Number(event.target.value) } : item))} /><button type="button" className="link-btn danger" onClick={() => setAdmissionLines((current) => current.filter((_, i) => i !== index))}>Remove</button></div>
+          </Field>)}
+        </div>
+        <select className={inputClass} style={{ maxWidth: 260, marginTop: 12 }} value="" onChange={async (event) => {
+          const value = event.target.value === "__new" ? (await askText("New admission fee head", { title: "Admission fee head" }))?.trim() : event.target.value;
+          if (value && !admissionLines.some((line) => line.head === value)) setAdmissionLines((current) => [...current, { head: value, amount: 0 }]);
+        }}><option value="">+ Add one-time fee head…</option>{heads.filter((head) => !admissionLines.some((line) => line.head === head)).map((head) => <option key={head} value={head}>{head}</option>)}<option value="__new">Other…</option></select>
+        <div className="form-actions"><button type="button" className="btn-dark" disabled={busy} onClick={() => save()}>Save admission fees</button></div>
+      </Panel>
 
       <Panel title="Monthly billing" meta={data.settings.lastAutoFeeMonth ? `LAST AUTO RUN ${monthName(data.settings.lastAutoFeeMonth).toUpperCase()}` : "NOT RUN YET"}>
         <div className="form-grid ec-grid-4">
@@ -223,8 +251,8 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
               className={inputClass}
               style={{ width: 200 }}
               value=""
-              onChange={(e) => {
-                const v = e.target.value === "__new" ? prompt("New fee head name")?.trim() : e.target.value;
+              onChange={async (e) => {
+                const v = e.target.value === "__new" ? (await askText("New fee head name", { title: "New fee head" }))?.trim() : e.target.value;
                 if (v && !columns.includes(v)) setColumns([...columns, v]);
               }}
             >
@@ -396,6 +424,7 @@ export function CollectModal({
         >
           View this challan
         </button>
+        <SendDocument className="link-btn" label="Send challan (WhatsApp / email)" path={`/print/fee-challans?ids=${fee._id}`} filename={`Fee-Challan-${fee._id.slice(-6)}`} text="Assalam o Alaikum. Please find the fee challan attached." />
         <div className="ec-stats">
           <span>Voucher <b>{currency} {formatNumber(fee.amount)}</b></span>
           <span>Paid <b>{currency} {formatNumber(fee.paidAmount)}</b></span>

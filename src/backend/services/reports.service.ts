@@ -12,7 +12,9 @@ import { LedgerEntry } from "@/backend/models/Ledger";
 import { InventoryItem } from "@/backend/models/Inventory";
 import { Payslip } from "@/backend/models/HR";
 import { ServiceError } from "@/backend/types";
-import { gpaPoints, gradeOf } from "@/backend/lib/grading";
+import { Settings } from "@/backend/models/Settings";
+import { photoUrl } from "@/backend/lib/images";
+import { isBoardClass, gpaPoints, gradeOf, supplyEligible } from "@/backend/lib/grading";
 
 export const reportsService = {
   async studentsByClass() {
@@ -168,14 +170,12 @@ export const reportsService = {
 
     const examQuery: Record<string, unknown> = { classId };
     if (examType) examQuery.examType = examType;
-    const [students, exams] = await Promise.all([
-      Student.find({ classId, status: "active" })
-        .sort({ rollNumber: 1, firstName: 1 })
-        .lean(),
-      Exam.find(examQuery).populate("subjectId", "name code credits").sort({ date: 1 }).lean(),
-    ]);
+    const exams = await Exam.find(examQuery).populate("subjectId", "name code credits").sort({ date: 1 }).lean();
+    const historicalIds = exams.flatMap((exam) => (exam.results || []).map((result: { studentId: unknown }) => result.studentId));
+    const students = await Student.find({ $or: [{ classId, status: "active" }, { _id: { $in: historicalIds } }] })
+      .sort({ rollNumber: 1, firstName: 1 }).lean();
 
-    const cards = buildResultCards(students, exams);
+    const cards = buildResultCards(students, exams, await passPercent(), isBoardClass(cls), await supplyMaxSubjects());
 
     return {
       class: {
@@ -214,12 +214,10 @@ export const reportsService = {
     const examQuery: Record<string, unknown> = { classId: { $in: classIds } };
     if (opts.examType) examQuery.examType = opts.examType;
 
-    const [students, exams] = await Promise.all([
-      Student.find({ classId: { $in: classIds }, status: "active" })
-        .sort({ rollNumber: 1, firstName: 1 })
-        .lean(),
-      Exam.find(examQuery).populate("subjectId", "name code credits").sort({ date: 1 }).lean(),
-    ]);
+    const exams = await Exam.find(examQuery).populate("subjectId", "name code credits").sort({ date: 1 }).lean();
+    const historicalIds = exams.flatMap((exam) => (exam.results || []).map((result: { studentId: unknown }) => result.studentId));
+    const students = await Student.find({ $or: [{ classId: { $in: classIds }, status: "active" }, { _id: { $in: historicalIds } }] })
+      .sort({ rollNumber: 1, firstName: 1 }).lean();
 
     const examsByClass = new Map<string, typeof exams>();
     for (const exam of exams) {
@@ -233,11 +231,13 @@ export const reportsService = {
     const batches = [];
     let totalCards = 0;
 
+    const passMark = await passPercent();
     for (const cls of classes) {
-      const classStudents = students.filter((s) => String(s.classId) === String(cls._id));
-      if (!classStudents.length) continue;
       const classExams = examsByClass.get(String(cls._id)) || [];
-      const cards = buildResultCards(classStudents, classExams);
+      const classHistory = new Set(classExams.flatMap((exam) => (exam.results || []).map((result: { studentId: unknown }) => String(result.studentId))));
+      const classStudents = students.filter((s) => (String(s.classId) === String(cls._id) && s.status === "active") || classHistory.has(String(s._id)));
+      if (!classStudents.length) continue;
+      const cards = buildResultCards(classStudents, classExams, passMark, isBoardClass(cls), await supplyMaxSubjects());
       totalCards += cards.length;
       batches.push({
         class: {
@@ -282,6 +282,7 @@ export const reportsService = {
       .populate("classId", "name section academicYear")
       .lean();
     if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    const passMark = await passPercent();
 
     const exams = await Exam.find({ "results.studentId": student._id })
       .populate("subjectId", "name code credits")
@@ -333,8 +334,8 @@ export const reportsService = {
         maxMarks: max,
         obtained,
         percent: Math.round(percent),
-        grade: gradeOf(percent),
-        points: gpaPoints(percent),
+        grade: gradeOf(percent, passMark),
+        points: gpaPoints(percent, passMark),
       });
       terms.set(termKey, term);
     }
@@ -358,9 +359,14 @@ export const reportsService = {
         _id: String(student._id),
         name: `${student.firstName} ${student.lastName}`,
         admissionNo: student.admissionNo,
+        rollNumber: student.rollNumber || "",
+        parentName: student.parentName || "",
+        dateOfBirth: student.dateOfBirth ? new Date(student.dateOfBirth).toISOString().slice(0, 10) : "",
+        photoUrl: photoUrl("student", student._id, student.photoUpdatedAt),
         class: student.classId,
       },
       terms: termSheets,
+      passMark,
       cgpa,
       totalCredits: allCredits,
     };
@@ -386,7 +392,22 @@ type ExamDoc = {
   results?: { studentId: unknown; marks?: number }[];
 };
 
-function buildResultCards(students: StudentDoc[], exams: ExamDoc[]) {
+/** The school pass mark (% of a subject) from Settings; 40 when not set. */
+async function supplyMaxSubjects() {
+  const settings = await Settings.findOne().select("supplyMaxSubjects").lean<{ supplyMaxSubjects?: number }>();
+  return settings?.supplyMaxSubjects ?? 2;
+}
+
+async function passPercent() {
+  const settings = await Settings.findOne().select("passPercent").lean<{ passPercent?: number }>();
+  return settings?.passPercent ?? 40;
+}
+
+/**
+ * One card per student. A student passes only when every subject is graded and passed:
+ * failing (or missing) a single subject is never hidden by a good overall percentage.
+ */
+function buildResultCards(students: StudentDoc[], exams: ExamDoc[], passMark = 40, boardClass = false, supplyMax = 2) {
   const cards = students.map((student) => {
     const subjects = new Map<
       string,
@@ -429,17 +450,20 @@ function buildResultCards(students: StudentDoc[], exams: ExamDoc[]) {
     const rows = [...subjects.values()]
       .filter((row) => row.maxMarks > 0)
       .map((row) => {
-        const percent =
-          row.graded && row.maxMarks ? Math.round((row.obtained / row.maxMarks) * 100) : 0;
+        const exact = row.graded && row.maxMarks ? (row.obtained / row.maxMarks) * 100 : 0;
+        // One decimal everywhere: what is printed is what was judged (39.6% is never shown as 40%).
+        const percent = Math.round(exact * 10) / 10;
+        const status: "pass" | "fail" | "pending" = !row.graded ? "pending" : percent >= passMark ? "pass" : "fail";
         return {
+          status,
           name: row.name,
           code: row.code,
           credits: row.credits,
           maxMarks: row.maxMarks,
           obtained: row.graded ? row.obtained : null,
           percent,
-          grade: row.graded ? gradeOf(percent) : "—",
-          points: row.graded ? gpaPoints(percent) : 0,
+          grade: row.graded ? gradeOf(exact, passMark) : "—",
+          points: row.graded ? gpaPoints(exact, passMark) : 0,
         };
       });
 
@@ -452,6 +476,10 @@ function buildResultCards(students: StudentDoc[], exams: ExamDoc[]) {
       0
     );
     const gpa = creditSum ? Math.round((pointSum / creditSum) * 100) / 100 : 0;
+    const failedSubjects = rows.filter((row) => row.status === "fail").length;
+    const pendingSubjects = rows.filter((row) => row.status === "pending").length;
+    const result =
+      pendingSubjects === rows.length ? "PENDING" : failedSubjects ? "FAIL" : pendingSubjects ? "INCOMPLETE" : "PASS";
 
     return {
       student: {
@@ -468,13 +496,20 @@ function buildResultCards(students: StudentDoc[], exams: ExamDoc[]) {
       totalObtained,
       percentage,
       gpa,
-      grade: gradeOf(percentage),
-      result: percentage >= 40 ? "PASS" : "FAIL",
+      grade: failedSubjects ? "F" : gradeOf(percentage, passMark),
+      failedSubjects,
+      pendingSubjects,
+      supply: supplyEligible(failedSubjects, supplyMax),
+      passMark,
+      /** Internal assessment only: the final result of this class comes from the Board. */
+      boardClass,
+      result,
       position: 0,
     };
   });
 
-  const ranked = [...cards].sort((a, b) => b.percentage - a.percentage);
+  // Merit positions go to students who passed; a failed or incomplete result has none.
+  const ranked = cards.filter((c) => c.result === "PASS").sort((a, b) => b.percentage - a.percentage);
   ranked.forEach((card, index) => {
     card.position = index + 1;
   });

@@ -1,4 +1,4 @@
-import mongoose, { Schema, models, model, Types } from "mongoose";
+import { Schema, models, model, Types } from "mongoose";
 import { SetupRevisionSchema, type ISetupRevision } from "./SetupRevision";
 
 export type AcademicStage =

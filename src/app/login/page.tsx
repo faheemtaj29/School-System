@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 import { Field, inputClass } from "@/components/ui";
 
-type Portal = "admin" | "teacher" | "staff" | "student";
+type Portal = "admin" | "teacher" | "staff" | "student" | "parent" | "accounts" | "admissions" | "front_desk";
 
 const PORTALS: {
   key: Portal;
@@ -32,11 +32,20 @@ const PORTALS: {
     blurb: "Fees, store and day-to-day campus operations",
     placeholder: "staff@school.local",
   },
+  { key: "accounts", label: "Accounts", blurb: "Vouchers, ledgers and financial statements", placeholder: "accounts@school.local" },
+  { key: "admissions", label: "Admissions", blurb: "Applications, verification and enrollment", placeholder: "admissions@school.local" },
+  { key: "front_desk", label: "Front Desk", blurb: "Student register, challans and fee collection", placeholder: "frontdesk@school.local" },
   {
     key: "student",
     label: "Student",
     blurb: "Courses, fees, results, lectures and certificates",
     placeholder: "student@school.local",
+  },
+  {
+    key: "parent",
+    label: "Parent",
+    blurb: "Children's attendance, fees, results and school notices",
+    placeholder: "parent@school.local",
   },
 ];
 

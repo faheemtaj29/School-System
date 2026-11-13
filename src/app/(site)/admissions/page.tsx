@@ -1,11 +1,13 @@
 "use client";
 
-import { FormEvent, Suspense, useEffect, useState } from "react";
+import { ChangeEvent, FormEvent, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import Image from "next/image";
 
 type Branch = { code: string; name: string };
 type Course = { _id: string; code: string; title: string };
-type ClassOption = { name: string; label: string; stage?: string; stream?: string };
+type ClassOption = { name: string; label: string; stage?: string; stream?: string; branchCode?: string };
+type FeeQuote = { academicYear: string; lines: { head: string; amount: number }[]; amount: number; dueDays: number };
 
 const PROVINCES = [
   "Punjab",
@@ -31,6 +33,8 @@ const blank = {
   previousSchool: "",
   previousClass: "",
   lastResult: "",
+  hasPreviousEducation: false,
+  photoData: "",
   guardianName: "",
   guardianRelation: "father" as "father" | "mother" | "guardian" | "other",
   guardianCnic: "",
@@ -93,6 +97,33 @@ function AdmissionForm() {
   const [err, setErr] = useState("");
   const [done, setDone] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [access, setAccess] = useState<"checking" | "signup" | "verify" | "login" | "ready">("checking");
+  const [account, setAccount] = useState({ email: "", phone: "", password: "", code: "" });
+  const [codeDelivery, setCodeDelivery] = useState<"sent" | "office">("sent");
+  const [application, setApplication] = useState<{ applicantName: string; status: string; challan?: { number: string; amount: number; status: string } } | null>(null);
+  const [feePreview, setFeePreview] = useState<{ key: string; quote?: FeeQuote; error?: string } | null>(null);
+  const feeKey = [form.branchCode, form.interest, form.classApplied, form.courseId].join("|");
+
+  useEffect(() => {
+    if (access !== "ready" || !form.branchCode || !(form.interest === "school" ? form.classApplied : form.courseId)) return;
+    const controller = new AbortController();
+    const query = new URLSearchParams({ branchCode: form.branchCode, interest: form.interest, classApplied: form.classApplied, courseId: form.courseId });
+    fetch(`/api/site/admission-quote?${query}`, { signal: controller.signal })
+      .then(async (response) => { const data = await response.json(); if (!response.ok) throw new Error(data.error || "Fee details unavailable"); return data as FeeQuote; })
+      .then((quote) => setFeePreview({ key: feeKey, quote }))
+      .catch((error) => { if (!controller.signal.aborted) setFeePreview({ key: feeKey, error: (error as Error).message }); });
+    return () => controller.abort();
+  }, [access, feeKey, form.branchCode, form.classApplied, form.courseId, form.interest]);
+
+  useEffect(() => {
+    fetch("/api/site/applicant").then((response) => response.json()).then(async (data) => {
+      if (!data.applicant) { setAccess("signup"); return; }
+      setAccount((current) => ({ ...current, email: data.applicant.email, phone: data.applicant.phone }));
+      const result = await fetch("/api/site/my-admission").then((response) => response.json());
+      setApplication(result.application || null);
+      setAccess("ready");
+    }).catch(() => { setErr("Could not check applicant access. Please refresh."); setAccess("signup"); });
+  }, []);
 
   useEffect(() => {
     fetch("/api/site")
@@ -120,6 +151,45 @@ function AdmissionForm() {
     setForm((f) => ({ ...f, [key]: value }));
   }
 
+  async function accountSubmit(event: FormEvent) {
+    event.preventDefault();
+    setErr("");
+    setLoading(true);
+    try {
+      const response = await fetch("/api/site/applicant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: access, ...account }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not continue");
+      if (access === "signup") { setCodeDelivery(data.delivery === "office" ? "office" : "sent"); setAccess("verify"); }
+      else { setAccess("ready"); setForm((current) => ({ ...current, email: account.email })); const result = await fetch("/api/site/my-admission").then((r) => r.json()); setApplication(result.application || null); }
+    } catch (error) { setErr((error as Error).message); }
+    finally { setLoading(false); }
+  }
+
+  function photoPicked(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 500_000) { setErr("Choose a JPG, PNG or WebP photo under 500 KB."); return; }
+    const reader = new FileReader();
+    reader.onload = () => { set("photoData", String(reader.result || "")); setErr(""); };
+    reader.readAsDataURL(file);
+  }
+
+  async function resendCode() {
+    setLoading(true); setErr("");
+    try {
+      const response = await fetch("/api/site/applicant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "signup", ...account }) });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not resend code");
+      setCodeDelivery(data.delivery === "office" ? "office" : "sent");
+    } catch (error) { setErr((error as Error).message); }
+    finally { setLoading(false); }
+  }
+
+  async function signOut() {
+    await fetch("/api/site/applicant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "logout" }) });
+    setApplication(null); setDone(false); setAccess("login"); setAccount({ email: "", phone: "", password: "", code: "" });
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setErr("");
@@ -127,12 +197,14 @@ function AdmissionForm() {
       setErr("Please accept the declaration before submitting.");
       return;
     }
+    if (!form.photoData) { setErr("Please upload the student's photo before submitting."); return; }
     setLoading(true);
     try {
       const payload = {
         ...form,
         gender: form.gender || undefined,
         courseId: form.courseId || null,
+        photoData: form.photoData || undefined,
       };
       const res = await fetch("/api/site/admissions", {
         method: "POST",
@@ -145,44 +217,57 @@ function AdmissionForm() {
         return;
       }
       setDone(true);
-      setForm({ ...blank, branchCode: form.branchCode, academicYear: form.academicYear });
-    } finally {
+      setApplication({ applicantName: form.applicantName, status: "new", challan: data.challan });
+    } catch (error) { setErr((error as Error).message || "Could not submit application"); }
+    finally {
       setLoading(false);
     }
   }
 
-  if (done) {
+  if (access === "checking") return <section className="site-section"><p>Checking your applicant account…</p></section>;
+
+  if (access !== "ready") return <section className="site-section site-page-section"><div className="site-page-intro"><span className="site-section-eyebrow">Admissions</span><h2>{access === "verify" ? "Verify your number" : access === "login" ? "Applicant sign in" : "Create an applicant account"}</h2><p className="site-lead">{access === "verify" ? "Enter your six-digit verification code. The admission form opens after verification." : "Create an account first, then complete the admission application."}</p></div><form className="site-form site-applicant-auth" onSubmit={accountSubmit}>
+    {err ? <div className="alert err">{err}</div> : null}
+    {access !== "verify" ? <><label>Email *<input type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>{access === "signup" ? <label>Mobile number for verification *<input required type="tel" value={account.phone} onChange={(event) => setAccount({ ...account, phone: event.target.value })} /></label> : null}<label>Password *<input type="password" minLength={access === "signup" ? 8 : 1} required value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label></> : <><p>{codeDelivery === "sent" ? `Code sent to ${account.phone}.` : "Messaging is unavailable. Please contact the school office for your verification code."}</p><label>Verification code *<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={account.code} onChange={(event) => setAccount({ ...account, code: event.target.value })} /></label></>}
+    <button className="site-btn" disabled={loading}>{loading ? "Please wait…" : access === "signup" ? "Send verification code" : access === "verify" ? "Verify & open form" : "Sign in & open form"}</button>
+    {access === "verify" && codeDelivery === "sent" ? <button type="button" className="site-btn site-btn-outline" disabled={loading} onClick={resendCode}>Resend code</button> : null}
+    <button type="button" className="site-btn site-btn-outline" onClick={() => { setErr(""); setAccess(access === "login" ? "signup" : "login"); }}>{access === "login" ? "Create an account" : "Already registered? Sign in"}</button>
+  </form></section>;
+
+  if (done || application) {
     return (
       <section className="site-section">
         <div className="site-card" style={{ maxWidth: 560 }}>
           <span className="site-tag">Application received</span>
-          <h2>Thank you!</h2>
+          <h2>{application?.applicantName || "Thank you"}</h2>
           <p>
-            Your admission application has been submitted. Our office will contact you on the
-            phone number you provided, usually within two working days.
+            Your application is saved. Status: <b>{application?.status || "new"}</b>. Our office will review it.
           </p>
-          <button type="button" className="site-btn" onClick={() => setDone(false)}>
-            Submit another application
-          </button>
+          {application?.challan ? <p>Challan <b>{application.challan.number}</b> · {application.challan.amount > 0 ? `PKR ${application.challan.amount.toLocaleString("en-PK")}` : "Fee setup pending"}</p> : null}
+          <a className="site-btn" href="/admissions/challan" target="_blank" rel="noreferrer">View & print application and challan</a>
+          <button type="button" className="site-btn site-btn-outline" onClick={signOut}>Sign out</button>
         </div>
       </section>
     );
   }
 
   return (
-    <section className="site-section">
-      <span className="site-kicker">{content.tagline}</span>
-      <h2>{content.admissionsTitle}</h2>
-      <p className="site-lead">{content.admissionsBody}</p>
+    <section className="site-section site-page-section">
+      <div className="site-page-intro"><span className="site-section-eyebrow">{content.tagline}</span>
+        <h2>{content.admissionsTitle}</h2>
+        <p className="site-lead">{content.admissionsBody}</p>
+      </div>
       {form.academicYear ? (
         <p className="site-session-note">Applying for session <b>{form.academicYear}</b></p>
       ) : null}
+      <button type="button" className="site-btn site-btn-outline" onClick={signOut}>Applicant sign out</button>
 
       <form className="site-form site-form-admission" onSubmit={onSubmit}>
         {err ? <div className="alert err">{err}</div> : null}
 
         <div className="site-form-section">
           <h3>1. Student details</h3>
+          <div className="site-admission-photo"><label>Student photo * (JPG, PNG or WebP, under 500 KB)<input type="file" accept="image/jpeg,image/png,image/webp" required={!form.photoData} onChange={photoPicked} /></label>{form.photoData ? <Image src={form.photoData} alt="Student photo preview" width={100} height={120} unoptimized /> : <span>Photo preview</span>}</div>
           <div className="site-form-grid">
             <label>
               Full name (as on Form-B / CNIC) *
@@ -260,12 +345,15 @@ function AdmissionForm() {
 
         <div className="site-form-section">
           <h3>2. Previous education</h3>
+          <label className="site-declare"><input type="checkbox" checked={form.hasPreviousEducation} onChange={(event) => { set("hasPreviousEducation", event.target.checked); if (!event.target.checked) setForm((current) => ({ ...current, previousSchool: "", previousClass: "", lastResult: "" })); }} /><span>Student attended a school or college before</span></label>
+          {form.hasPreviousEducation ? (
           <div className="site-form-grid">
             <label>
               Previous school / college
               <input
                 value={form.previousSchool}
                 onChange={(e) => set("previousSchool", e.target.value)}
+                required={form.hasPreviousEducation}
               />
             </label>
             <label>
@@ -273,6 +361,7 @@ function AdmissionForm() {
               <input
                 value={form.previousClass}
                 onChange={(e) => set("previousClass", e.target.value)}
+                required={form.hasPreviousEducation}
                 placeholder="e.g. Class 5"
               />
             </label>
@@ -284,7 +373,7 @@ function AdmissionForm() {
                 placeholder="e.g. 82% / A grade"
               />
             </label>
-          </div>
+          </div>) : <p>First admission? No previous school details needed.</p>}
         </div>
 
         <div className="site-form-section">
@@ -406,11 +495,7 @@ function AdmissionForm() {
             </label>
             <label>
               Email
-              <input
-                type="email"
-                value={form.email}
-                onChange={(e) => set("email", e.target.value)}
-              />
+              <input type="email" value={account.email} readOnly />
             </label>
             <label>
               City *
@@ -484,7 +569,7 @@ function AdmissionForm() {
               Campus / branch *
               <select
                 value={form.branchCode}
-                onChange={(e) => set("branchCode", e.target.value)}
+                onChange={(e) => setForm((current) => ({ ...current, branchCode: e.target.value, classApplied: "" }))}
                 required
               >
                 {branches.map((b) => (
@@ -513,7 +598,7 @@ function AdmissionForm() {
                   required={form.interest === "school"}
                 >
                   <option value="">Select class</option>
-                  {classOptions.map((c) => (
+                  {classOptions.filter((c) => !c.branchCode || c.branchCode === form.branchCode).map((c) => (
                     <option key={c.label} value={c.label}>
                       {c.label}
                     </option>
@@ -579,6 +664,15 @@ function AdmissionForm() {
               onChange={(e) => set("message", e.target.value)}
             />
           </label>
+        </div>
+
+        <div className="site-form-section site-fee-preview" aria-live="polite">
+          <h3>8. Estimated admission fee</h3>
+          {!form.branchCode || !(form.interest === "school" ? form.classApplied : form.courseId) ? <p>Select a class or course to see its fee heads.</p> : feePreview?.key !== feeKey ? <p>Loading fee details…</p> : feePreview.error ? <p className="alert err">{feePreview.error}</p> : feePreview.quote ? <>
+            {feePreview.quote.lines.length ? <div className="site-fee-lines">{feePreview.quote.lines.map((line, index) => <div key={`${line.head}-${index}`}><span>{line.head}</span><strong>PKR {line.amount.toLocaleString("en-PK")}</strong></div>)}</div> : <p>Fee setup is pending for this class or course.</p>}
+            <div className="site-fee-total"><span>Estimated total</span><strong>PKR {feePreview.quote.amount.toLocaleString("en-PK")}</strong></div>
+            <p>Your application and printable challan are generated when you submit. The final amount is saved from the school&apos;s current fee settings.</p>
+          </> : null}
         </div>
 
         <label className="site-declare">

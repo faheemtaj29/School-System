@@ -7,6 +7,9 @@ import { dbConnect } from "@/backend/config/database";
 import { AcademicSession } from "@/backend/models/AcademicSession";
 import { ClassModel } from "@/backend/models/Class";
 import { Settings } from "@/backend/models/Settings";
+import { ExamSchedule, ExamTerm } from "@/backend/models/ExamWorkflow";
+import { SemesterRegistration } from "@/backend/models/SemesterRegistration";
+import { Admission } from "@/backend/models/Site";
 import { ServiceError } from "@/backend/types";
 import { parseOptionalDate } from "@/backend/lib/http";
 import type { z } from "zod";
@@ -229,11 +232,21 @@ export const sessionService = {
     if (session.status === "active") {
       throw new ServiceError("VALIDATION", "Close or switch away from the active session first", 400);
     }
-    const classes = await ClassModel.countDocuments({ academicYear: session.name });
-    if (classes > 0) {
+    const [classes, terms, schedules, registrations, admissions] = await Promise.all([
+      ClassModel.countDocuments({ academicYear: session.name }),
+      ExamTerm.countDocuments({ academicYear: session.name }),
+      ExamSchedule.countDocuments({ academicYear: session.name }),
+      SemesterRegistration.countDocuments({ academicYear: session.name }),
+      Admission.countDocuments({ academicYear: session.name }),
+    ]);
+    const records = [
+      [classes, "classes"], [terms, "exam terms"], [schedules, "date sheets"],
+      [registrations, "semester registrations"], [admissions, "admissions"],
+    ].filter(([count]) => Number(count) > 0).map(([count, label]) => `${count} ${label}`);
+    if (records.length) {
       throw new ServiceError(
         "CONFLICT",
-        `${classes} class section(s) still use this session. Remove or move them first.`,
+        `This session contains ${records.join(", ")}. Keep it for historical records.`,
         409
       );
     }

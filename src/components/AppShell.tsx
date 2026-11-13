@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { canOpenPage } from "@/lib/access";
 import { ReactNode, useEffect, useState } from "react";
+import { AssistantPanel } from "@/components/AssistantPanel";
 import {
   ApprovalIcon,
   MessageIcon,
@@ -54,6 +56,7 @@ const navGroups: NavGroup[] = [
     label: "Overview",
     items: [
       { href: "/dashboard", label: "Dashboard", Icon: DashboardIcon },
+      { href: "/history", label: "Activity History", Icon: ReportsIcon, roles: ["admin"] },
       { href: "/portal", label: "My Children", Icon: StudentsIcon, roles: ["parent"] },
       { href: "/portal", label: "My Profile", Icon: StudentsIcon, roles: ["student"] },
       { href: "/reports", label: "Reports & Print", Icon: ReportsIcon, roles: ["admin", "teacher", "student", "parent"] },
@@ -67,7 +70,9 @@ const navGroups: NavGroup[] = [
       { href: "/students", label: "Students", Icon: StudentsIcon, roles: ["admin", "teacher"] },
       { href: "/classes", label: "Classes & Sections", Icon: ClassesIcon, roles: ["admin", "teacher"] },
       { href: "/subjects", label: "Subjects", Icon: SubjectsIcon, roles: ["admin", "teacher"] },
+      { href: "/programs", label: "Programs", Icon: SubjectsIcon, roles: ["admin"] },
       { href: "/attendance", label: "Attendance", Icon: AttendanceIcon, roles: ["admin", "teacher"] },
+      { href: "/homework", label: "Homework & Diary", Icon: SubjectsIcon, roles: ["admin", "teacher", "student", "parent"] },
       { href: "/exams", label: "Exams & Results", Icon: ExamsIcon, roles: ["admin", "teacher"] },
       { href: "/distance-learning", label: "Distance Learning", Icon: DistanceIcon },
     ],
@@ -178,6 +183,8 @@ const navGroups: NavGroup[] = [
         },
       },
       { href: "/campus", label: "Campus Ops", Icon: CampusIcon, roles: ["admin", "staff", "teacher"] },
+      { href: "/frontdesk", label: "Front Desk", Icon: CampusIcon, roles: ["admin", "staff"] },
+      { href: "/chat", label: "Live Chat", Icon: CampusIcon, roles: ["admin", "staff"] },
     ],
   },
   {
@@ -186,6 +193,7 @@ const navGroups: NavGroup[] = [
       { href: "/website", label: "Website & Admissions", Icon: GlobeIcon, roles: ["admin"] },
       { href: "/notices", label: "Notices & Events", Icon: NoticeIcon },
       { href: "/settings", label: "Settings", Icon: SettingsIcon, roles: ["admin"] },
+      { href: "/roles", label: "Roles & Logins", Icon: PersonIcon, roles: ["admin"] },
       { href: "/help", label: "Help & Guide", Icon: HelpIcon },
     ],
   },
@@ -205,12 +213,13 @@ export function AppShell({
   user,
 }: {
   children: ReactNode;
-  user: { name: string; email: string; role: string };
+  user: { name: string; email: string; role: string; accessRoleKey?: string; permissions?: string[] };
 }) {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
   const [open, setOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
   const [branches, setBranches] = useState<{ code: string; name: string }[]>([
     { code: "MAIN", name: "Main Campus" },
   ]);
@@ -226,11 +235,23 @@ export function AppShell({
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter(
-        (item) => !item.roles || item.roles.some((role) => role.toLowerCase() === currentRole)
-      ),
+      items: group.items.filter((item) => user.accessRoleKey
+        ? canOpenPage(user.role, item.href, user.permissions, user.accessRoleKey)
+        : !item.roles || item.roles.some((role) => role.toLowerCase() === currentRole)
+      ).map((item) => user.accessRoleKey && item.href === "/website"
+        ? { ...item, href: "/website?tab=leads", label: "Admissions Desk" }
+        : item),
     }))
     .filter((group) => group.items.length);
+  const searchResults = visibleGroups
+    .flatMap((group) => group.items.flatMap((item) => [
+      { href: item.href, label: item.label, group: group.label },
+      ...(item.tree?.sections.flatMap((section) => section.items.map((sub) => ({
+        href: sub.href, label: sub.label, group: section.label,
+      }))) || []),
+    ]))
+    .filter((item) => `${item.label} ${item.group}`.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+    .slice(0, 8);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -331,7 +352,7 @@ export function AppShell({
   }
 
   return (
-    <div className="app">
+    <div className="app" data-section={pathname.split("/")[1] || "dashboard"}>
       <aside className={`sidebar${open ? " open" : ""}`}>
         <div className="brand">
           <div className={`brand-badge${school.logoUrl ? " has-logo" : ""}`}>
@@ -351,10 +372,10 @@ export function AppShell({
         <div className="nav-scroll">
           {visibleGroups.map((group) => (
             <div className="nav-group" key={group.label}>
-              <div className="nav-label">{group.label}</div>
+              <h2 className="nav-label">{group.label}</h2>
               {group.items.map((item) => {
                 if (item.tree) return renderTree(item);
-                const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+                const active = hrefActive(item.href);
                 return (
                   <Link
                     key={item.href}
@@ -363,7 +384,7 @@ export function AppShell({
                     onClick={() => setOpen(false)}
                   >
                     <item.Icon />
-                    {item.label}
+                    <span className="nav-item-text">{item.label}</span>
                   </Link>
                 );
               })}
@@ -375,7 +396,7 @@ export function AppShell({
           <div className="avatar">{initials(user.name)}</div>
           <Link href="/account" className="who-link" title="My account · change password">
             <div className="who">{user.name}</div>
-            <div className="role">{user.role} · my account</div>
+            <div className="role">{user.accessRoleKey?.replace(/_/g, " ") || user.role} · my account</div>
           </Link>
           <button type="button" className="logout-btn" onClick={logout} title="Sign out">
             <LogoutIcon />
@@ -395,16 +416,38 @@ export function AppShell({
             >
               <MenuIcon />
             </button>
-            <div className="search">
+            <div className="search admin-search">
               <SearchIcon />
-              Search students, roll no, class, fees…
+              <input
+                aria-label="Find a page"
+                placeholder="Find a page…"
+                value={searchQuery}
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setSearchQuery("");
+                  if (event.key === "Enter" && searchResults.length) {
+                    router.push(searchResults[0].href);
+                    setSearchQuery("");
+                  }
+                }}
+              />
+              {searchQuery.trim() ? (
+                <div className="admin-search-results">
+                  {searchResults.length ? searchResults.map((result) => (
+                    <Link key={result.href} href={result.href} onClick={() => setSearchQuery("")}>
+                      <span>{result.label}</span><small>{result.group}</small>
+                    </Link>
+                  )) : <div className="admin-search-empty">No matching page</div>}
+                </div>
+              ) : null}
             </div>
           </div>
           <div className="topbar-right">
-            <div className="icon-btn">
-              <BellIcon />
-              <span className="dot" />
-            </div>
+            {!user.accessRoleKey && ["admin", "staff", "teacher"].includes(currentRole) ? (
+              <Link href="/approvals" className="icon-btn" aria-label="Open approvals" title="Approvals">
+                <BellIcon />
+              </Link>
+            ) : null}
             <div className="term-pill">
               SESSION <b>{academicYear || "—"}</b>
             </div>
@@ -437,6 +480,7 @@ export function AppShell({
 
         <div className="content">{children}</div>
       </div>
+      {["admin", "staff", "teacher"].includes(currentRole) ? <AssistantPanel role={currentRole} /> : null}
 
       <div
         className={`sidebar-overlay${open ? " open" : ""}`}

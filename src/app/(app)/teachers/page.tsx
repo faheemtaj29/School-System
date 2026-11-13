@@ -16,6 +16,7 @@ import {
 } from "@/components/ui";
 import { TeacherForm } from "@/components/forms/PeopleForms";
 import { ClassItem, SubjectItem, TeacherItem, fullName, photoSrc } from "@/lib/types";
+import { downloadCsv } from "@/lib/downloadCsv";
 
 export default function TeachersPage() {
   const [teachers, setTeachers] = useState<TeacherItem[]>([]);
@@ -85,9 +86,8 @@ export default function TeachersPage() {
           setOpen(true);
         }}
         extra={
-          <button type="button" className="btn-hero" onClick={() => window.open("/print/id-cards?kind=teacher", "_blank")}>
-            Print ID cards
-          </button>
+          <><button type="button" className="btn-hero" disabled={!visible.length} onClick={() => downloadCsv("teachers-register.csv", ["Employee ID", "Name", "Designation", "Subjects", "Classes", "Status"], visible.map((t) => [t.employeeId, fullName(t), t.designation, (t.subjects as SubjectItem[]).map((s) => s.code || s.name).join("; "), (t.classes as ClassItem[]).map((c) => `${c.name}-${c.section}`).join("; "), t.status]))}>Export register</button>
+          <button type="button" className="btn-hero" onClick={() => window.open("/print/id-cards?kind=teacher", "_blank")}>Print ID cards</button></>
         }
       />
 
@@ -108,16 +108,16 @@ export default function TeachersPage() {
               className={`filter-chip${filter === f ? " active" : ""}`}
               onClick={() => setFilter(f)}
             >
-              {f === "all" ? "All Staff" : f === "active" ? "Active" : "Inactive"}
+              {f === "all" ? "All Teachers" : f === "active" ? "Active" : "Inactive"}
             </button>
           ))}
         </div>
       </div>
 
       {!visible.length ? (
-        <EmptyState message="No staff found. Add subjects and classes first, then create staff." />
+        <EmptyState message="No teachers found. Add subjects and classes first, then create a teacher." />
       ) : (
-        <Panel title="Staff Directory" meta={`${visible.length} RECORDS`}>
+        <Panel title="Teacher Directory" meta={`${visible.length} RECORDS`}>
           <div className="table-scroll">
             <table className="reg">
               <thead>

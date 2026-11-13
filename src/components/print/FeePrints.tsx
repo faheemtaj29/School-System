@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, SchoolHead, fmtDate, usePrintData, useQr, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, SchoolHead, fmtDate, usePrintData, useQr, type SchoolHeader, DocFoot } from "./PrintShell";
 
 type School = SchoolHeader & {
   currency: string;
@@ -312,6 +312,7 @@ export function FeeReceiptPrint({ id, receiptNo }: { id: string; receiptNo: stri
                 { label: `Received by${data.receipt.receivedBy ? `: ${data.receipt.receivedBy}` : ""}`, role: "receiver" },
                 { label: "Stamp" },
               ]} />
+              <DocFoot school={data.school} code={data.receipt.receiptNo} />
             </article>
           ))}
         </section>
@@ -386,6 +387,7 @@ export function FeeCollectionsPrint({ query }: { query: string }) {
             { label: "Checked by (accounts)", role: "accountant" },
             { label: "Approved by (principal)", role: "principal" },
           ]} />
+          <DocFoot school={data.school} />
         </section>
       ) : null}
     </PrintShell>

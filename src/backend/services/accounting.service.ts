@@ -1048,6 +1048,7 @@ export const accountingService = {
    * e.g. a stock purchase. Re-posting the same source updates the same voucher.
    */
   async postLinkedJournal(post: {
+    validateOnly?: boolean;
     sourceType: LedgerSource;
     sourceId: string;
     date: Date;
@@ -1063,10 +1064,12 @@ export const accountingService = {
     await dbConnect();
     const lines = post.lines.filter((l) => round(l.debit) > 0 || round(l.credit) > 0);
     if (lines.length < 2) {
+      if (post.validateOnly) return null;
       await this.removeBySource(post.sourceType, post.sourceId);
       return null;
     }
     const checked = await enrichAndValidateLines(lines, "journal");
+    if (post.validateOnly) return null;
     const settings = await loadFinanceSettings();
     const branchCode = post.branchCode.toUpperCase();
     const payload = {
@@ -1547,6 +1550,7 @@ export const accountingService = {
       periodCredit: sum("periodCredit"),
       totalDebit: sum("debit"),
       totalCredit: sum("credit"),
+      school: await letterhead(range.branchCode),
     };
   },
 
@@ -1623,6 +1627,7 @@ export const accountingService = {
       grossProfit: round(income.total - cogs.total),
       surplus,
       distribution: await this.profitDistribution(surplus),
+      school: await letterhead(range.branchCode),
     };
   },
 
@@ -1891,6 +1896,7 @@ export const accountingService = {
       totalAssets: assets.total,
       totalLiabilitiesEquity: round(liabilities.total + equityTotal),
       balanced: Math.abs(assets.total - (liabilities.total + equityTotal)) < 0.01,
+      school: await letterhead(range.branchCode),
     };
   },
 
@@ -1983,6 +1989,7 @@ export const accountingService = {
       openingCash: opening,
       closingCash: closing,
       reconciled: Math.abs(opening + netChange - closing) < 0.01,
+      school: await letterhead(range.branchCode),
     };
   },
 

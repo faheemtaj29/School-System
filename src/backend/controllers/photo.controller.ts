@@ -19,7 +19,7 @@ const MODEL = { student: Student, teacher: Teacher, staff: Staff };
 /** Who may change a photo: office staff and teachers for students; admin or the teacher themself. */
 async function canEdit(kind: Kind, id: string, session: SessionUser) {
   if (session.role === "admin") return true;
-  if (kind === "student") return session.role === "staff" || session.role === "teacher";
+  if (kind === "student") return session.accessRoleKey ? Boolean(session.permissions?.includes("students.write")) : session.role === "staff" || session.role === "teacher";
   if (kind === "staff") {
     const me = await Staff.findById(id).select("user").lean();
     return Boolean(me?.user && String(me.user) === session.id);
@@ -33,7 +33,7 @@ function handlers(kind: Kind) {
   const Model = MODEL[kind];
   return {
     async get(_: Request, ctx: Ctx) {
-      const { session, error } = await requireAuth();
+      const { session, error } = await requireAuth(undefined, kind === "student" ? "students.read" : undefined);
       if (error) return error;
       try {
         const { id } = await ctx.params;
@@ -48,7 +48,7 @@ function handlers(kind: Kind) {
     },
 
     async put(req: Request, ctx: Ctx) {
-      const { session, error } = await requireAuth();
+      const { session, error } = await requireAuth(undefined, kind === "student" ? "students.write" : undefined);
       if (error) return error;
       try {
         const { id } = await ctx.params;
@@ -68,7 +68,7 @@ function handlers(kind: Kind) {
     },
 
     async remove(_: Request, ctx: Ctx) {
-      const { session, error } = await requireAuth();
+      const { session, error } = await requireAuth(undefined, kind === "student" ? "students.write" : undefined);
       if (error) return error;
       try {
         const { id } = await ctx.params;

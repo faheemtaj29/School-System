@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader, DocFoot } from "./PrintShell";
 
 type School = SchoolHeader & { currency: string };
 
@@ -189,6 +189,7 @@ export function LedgerStatementPrintPage({ query }: { query: string }) {
             { label: "Accountant", role: "accountant" },
             { label: "Party's confirmation" },
           ]} />
+          <DocFoot school={data.school} />
         </section>
       ) : null}
     </PrintShell>
@@ -288,6 +289,7 @@ export function StockLedgerPrintPage({ query }: { query: string }) {
             { label: "Accountant", role: "accountant" },
             { label: "Approved by", role: "approvedBy" },
           ]} />
+          <DocFoot school={data.school} />
         </section>
       ) : null}
     </PrintShell>
@@ -464,6 +466,7 @@ export function StudentLedgerPrintPage({ query }: { query: string }) {
             { label: "Principal", role: "principal" },
             { label: "Parent's signature" },
           ]} />
+          <DocFoot school={data.school} />
         </section>
       ) : null}
     </PrintShell>

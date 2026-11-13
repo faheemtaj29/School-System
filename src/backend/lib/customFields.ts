@@ -20,7 +20,7 @@ export class CustomFieldService {
       entity: def.entity || "",
       name: def.name || "",
       key: def.key || `key_${Date.now()}`,
-      type: (def.type as any) || "string",
+      type: def.type || "string",
       required: def.required || false,
       options: def.options || [],
       createdAt: new Date().toISOString(),
@@ -29,11 +29,13 @@ export class CustomFieldService {
   }
 
   async getDefinitionsForEntity(entity: string): Promise<CustomFieldDefinition[]> {
+    void entity;
     return [];
   }
 
   // Save custom data payload for an entity instance (entityId)
-  async setCustomData(entity: string, entityId: string, payload: Record<string, any>): Promise<void> {
+  async setCustomData(entity: string, entityId: string, payload: Record<string, unknown>): Promise<void> {
+    void [entity, entityId, payload];
     // store as JSONB / separate collection as needed
     return;
   }

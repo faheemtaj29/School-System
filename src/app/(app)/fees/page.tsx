@@ -15,6 +15,7 @@ import {
 } from "@/components/ui";
 import { FeeForm } from "@/components/forms/SchoolForms";
 import { Defaulters } from "@/components/fees/Defaulters";
+import { FamilyPaymentModal } from "@/components/fees/FamilyPayment";
 import { FeeCollections } from "@/components/fees/FeeCollections";
 import { BatchActions } from "@/components/fees/BatchActions";
 import { AdvanceFeeModal, CollectModal, FeeStructurePanel, monthName, type CollectTarget } from "@/components/fees/FeeTools";
@@ -36,8 +37,10 @@ export default function FeesPage() {
   const [fees, setFees] = useState<FeeItem[]>([]);
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [classes, setClasses] = useState<{ _id: string; name: string; section: string }[]>([]);
-  const [role, setRole] = useState("admin");
-  const canEdit = role === "admin" || role === "staff";
+  const [role, setRole] = useState("");
+  const [permissions, setPermissions] = useState<string[] | null>(null);
+  const canEdit = permissions ? permissions.includes("fees.write") : role === "admin" || role === "staff";
+  const canViewReports = permissions ? permissions.includes("fees.read") : canEdit;
   const { currency: cur } = useSchoolProfile();
 
   // Main tab
@@ -68,6 +71,7 @@ export default function FeesPage() {
   // Single voucher edit
   const [editOpen, setEditOpen] = useState(false);
   const [editFee, setEditFee] = useState<FeeItem | null>(null);
+  const [familyOpen, setFamilyOpen] = useState(false);
 
   // Counter collection (opens the 2-copy receipt)
   const [collecting, setCollecting] = useState<CollectTarget | null>(null);
@@ -83,11 +87,14 @@ export default function FeesPage() {
 
   const load = useCallback(async () => {
     const me = await fetch("/api/auth/me").then((r) => r.json()).catch(() => ({}));
-    const myRole = me.user?.role || "admin";
+    const myRole = me.user?.role || "";
     setRole(myRole);
+    const access = me.user?.accessRoleKey ? (me.user.permissions || []) as string[] : null;
+    setPermissions(access);
+    if (access && !access.includes("fees.write")) setTab("pending");
     const f = await fetch("/api/fees").then((r) => r.json());
     setFees(f.fees || []);
-    if (myRole === "admin" || myRole === "staff") {
+    if (!access || access.includes("students.read")) {
       const [s, c] = await Promise.all([
         fetch("/api/students").then((r) => r.json()),
         fetch("/api/classes").then((r) => r.json()),
@@ -271,6 +278,22 @@ export default function FeesPage() {
                     </button>
                   ) : null}
                   <button type="button" className="link-btn" onClick={() => { setEditFee(fee); setEditOpen(true); }}>Edit</button>
+                  {role === "admin" && (fee.lateFeeAmount || 0) > 0 ? (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      title="Remove the late fee from this voucher; it will not be charged again"
+                      onClick={async () => {
+                        if (!confirm(`Waive the late fee of ${fee.lateFeeAmount} on this voucher?`)) return;
+                        const res = await fetch("/api/fees", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "waive-late-fee", feeId: fee._id }) });
+                        const d = await res.json().catch(() => ({}));
+                        setSysMsg(res.ok ? "Late fee waived" : d.error || "Could not waive the late fee");
+                        load();
+                      }}
+                    >
+                      Waive fine
+                    </button>
+                  ) : null}
                 </>
               ) : null}
             </div>
@@ -316,6 +339,7 @@ export default function FeesPage() {
           <option value="">All Months</option>
           {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
         </select>
+        {canEdit ? <button type="button" className="btn-dark" onClick={() => setFamilyOpen(true)}>Family payment</button> : null}
         {canEdit && tab !== "received" ? (
           <>
             <button type="button" className="btn-dark" onClick={printChallans}>Print challans</button>
@@ -340,6 +364,8 @@ export default function FeesPage() {
         actionLabel={canEdit ? "Single Voucher" : undefined}
         onAction={canEdit ? () => { setEditFee(null); setEditOpen(true); } : undefined}
       />
+
+      {familyOpen ? <FamilyPaymentModal students={students} currency={cur} onClose={() => setFamilyOpen(false)} onDone={load} /> : null}
 
       {/* ── Stats bar ──────────────────────────────────────────────────── */}
         <div className="pay-stat-row">
@@ -373,11 +399,11 @@ export default function FeesPage() {
       <div className="chips fee-tabs">
         {[
           { key: "generate", label: "Generate Fees" },
-          ...(canEdit ? [{ key: "structure", label: "Fee Structure & Monthly Billing" }] : []),
+          ...(role === "admin" ? [{ key: "structure", label: "Fee Structure & Monthly Billing" }] : []),
           { key: "pending",  label: `Pending (${stats.pending})` },
           { key: "received", label: `Received (${stats.paid})` },
           { key: "all",      label: "All Vouchers" },
-          ...(canEdit ? [{ key: "defaulters", label: "Defaulters" }, { key: "collections", label: "Collections Report" }] : []),
+          ...(canViewReports ? [{ key: "defaulters", label: "Defaulters" }, { key: "collections", label: "Collections Report" }] : []),
         ].map(({ key, label }) => (
           <button key={key} type="button"
             className={`filter-chip${tab === key ? " active" : ""}`}
@@ -509,11 +535,11 @@ export default function FeesPage() {
         </Panel>
       ) : null}
 
-      {tab === "structure" && canEdit ? <FeeStructurePanel onGenerated={load} /> : null}
+      {tab === "structure" && role === "admin" ? <FeeStructurePanel onGenerated={load} /> : null}
 
-      {tab === "collections" && canEdit ? <FeeCollections classes={classes} /> : null}
+      {tab === "collections" && canViewReports ? <FeeCollections classes={classes} /> : null}
 
-      {tab === "defaulters" && canEdit ? <Defaulters /> : null}
+      {tab === "defaulters" && canViewReports ? <Defaulters /> : null}
 
       {advanceOpen ? (
         <AdvanceFeeModal

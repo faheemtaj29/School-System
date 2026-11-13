@@ -1,4 +1,6 @@
 "use client";
+import { printSection } from "@/lib/print";
+import { askText } from "@/lib/dialog";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
@@ -16,7 +18,7 @@ import {
   usePaginatedList,
 } from "@/components/ui";
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
-import { DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
+import { DocFoot, DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
 import { PartyLedger } from "@/components/accounting/PartyLedger";
 import { CoaSetup, type CoaAccount } from "@/components/accounting/CoaSetup";
 import { AdjustedTrialBalance, AgingReport, BudgetReport, EquityStatement, FullLedgerReport, ProfitDistribution, type Distribution } from "@/components/accounting/Reports";
@@ -1079,7 +1081,7 @@ export default function AccountingPage() {
   async function voucherAction(voucher: Voucher, action: "post" | "void" | "approve" | "reject" | "cancel" | "reverse") {
     let reason = "";
     if (["void", "reject", "cancel", "reverse"].includes(action)) {
-      reason = prompt(`Reason for ${action}ing this voucher:`) || "";
+      reason = await askText(`Reason for ${action}ing this voucher:`) || "";
       if (action !== "void" && !reason.trim()) return;
     }
     const res = await fetch(`/api/accounting/${voucher._id}`, {
@@ -1106,7 +1108,7 @@ export default function AccountingPage() {
     if (voucher.status === "draft" || voucher.status === "pending_approval") {
       if (!confirm(`Delete this draft voucher?\n\n${details}`)) return;
     } else {
-      reason = prompt(
+      reason = await askText(
         `This voucher is ${voucher.status}. Deleting it will reverse its accounting effect.\n\n${details}\n\nEnter a reason for deletion:`
       ) || "";
       if (!reason.trim()) return;
@@ -1325,7 +1327,17 @@ export default function AccountingPage() {
           >
             All time
           </button>
-          <button type="button" className="btn-dark" onClick={() => window.print()}>
+          <button type="button" className="btn-dark" onClick={() => {
+            if (activeTab === "pnl" || activeTab === "balance" || activeTab === "cashflow" || (activeTab === "trial" && !adjustedTb)) {
+              const params = new URLSearchParams({ type: activeTab === "pnl" ? "pnl" : activeTab });
+              if (branch) params.set("branch", branch);
+              if (from) params.set("from", from);
+              if (to) params.set("to", to);
+              window.open(`/print/accounting-statement?${params}`, "_blank");
+              return;
+            }
+            printSection(".content", { title: reportHeadingTitle, hide: [".accounting-toolbar", ".period-bar"] });
+          }}>
             Print report
           </button>
         </div>
@@ -2402,6 +2414,7 @@ function VoucherPrint({ voucher, branches }: { voucher: Voucher; branches: Branc
           { label: "Received by", role: "receiver" },
         ]}
       />
+      <DocFoot school={school} />
     </div>
   );
 }

@@ -1,3 +1,4 @@
+import { nameOf, recordAudit } from "@/backend/lib/audit";
 /**
  * Teacher HTTP handlers.
  */
@@ -40,13 +41,14 @@ export const teacherController = {
   },
 
   async create(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const body = await req.json();
       const parsed = teacherSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       const teacher = await teacherService.create(parsed.data);
+      await recordAudit({ module: "teachers", action: "created", entity: "teacher", entityId: String((teacher as { _id?: unknown })._id), summary: `Added teacher ${nameOf(parsed.data)}`, actor: session });
       return jsonOk({ teacher }, 201);
     } catch (e) {
       return fromServiceError(e);
@@ -54,7 +56,7 @@ export const teacherController = {
   },
 
   async update(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -62,6 +64,7 @@ export const teacherController = {
       const parsed = teacherSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       const teacher = await teacherService.update(id, parsed.data);
+      await recordAudit({ module: "teachers", action: "updated", entity: "teacher", entityId: id, summary: `Edited teacher ${nameOf(parsed.data)}`, actor: session });
       return jsonOk({ teacher });
     } catch (e) {
       return fromServiceError(e);
@@ -81,11 +84,13 @@ export const teacherController = {
     }
   },
   async remove(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
-      return jsonOk(await teacherService.remove(id));
+      const removed = await teacherService.remove(id);
+      await recordAudit({ module: "teachers", action: "deleted", entity: "teacher", entityId: id, summary: "Deleted teacher record", actor: session });
+      return jsonOk(removed);
     } catch (e) {
       return fromServiceError(e);
     }

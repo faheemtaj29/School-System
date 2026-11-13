@@ -9,7 +9,9 @@ import {
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";
+import { clientIp, hitRateLimit, resetRateLimit } from "@/backend/lib/rateLimit";
 import { authService } from "@/backend/services/auth.service";
+import { liveAccess } from "@/backend/services/accessRole.service";
 import {
   loginSchema,
   portalAccessSchema,
@@ -23,7 +25,16 @@ export const authController = {
       const body = await req.json();
       const parsed = loginSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+      // Slow down password guessing: 10 attempts per 15 minutes per IP + email.
+      const limitKey = `login:${clientIp(req)}:${parsed.data.email.toLowerCase()}`;
+      const limit = hitRateLimit(limitKey, 10, 15 * 60 * 1000);
+      if (!limit.allowed) {
+        const res = jsonError("Too many login attempts. Please try again later.", 429);
+        res.headers.set("Retry-After", String(limit.retryAfter));
+        return res;
+      }
       const data = await authService.login(parsed.data);
+      resetRateLimit(limitKey);
       return jsonOk(data);
     } catch (e) {
       return fromServiceError(e);
@@ -60,7 +71,8 @@ export const authController = {
   },
 
   async me() {
-    const session = await getSession();
+    const cookieSession = await getSession();
+    const session = cookieSession ? await liveAccess(cookieSession) : null;
     if (!session) return jsonError("Unauthorized", 401);
     return jsonOk({ user: session });
   },

@@ -1,4 +1,4 @@
-import mongoose, { Schema, models, model, Types } from "mongoose";
+import { Schema, models, model, Types } from "mongoose";
 
 export interface IFeeLine {
   head: string;
@@ -18,6 +18,7 @@ export interface IFeePayment {
 }
 
 export interface IFee {
+  sourceAdmissionId?: Types.ObjectId;
   studentId: Types.ObjectId;
   title: string;
   /** Fee heads billed on this challan — one row per head. */
@@ -41,6 +42,10 @@ export interface IFee {
   installmentTotal?: number;
   lateFeeAmount?: number;
   lateFeeApplied?: boolean;
+  /** How many late-fee charges have been added (repeats monthly when enabled in Settings). */
+  lateFeeCount?: number;
+  /** Admin waived the late fee; the engine never charges this voucher again. */
+  lateFeeWaived?: boolean;
   /** Month key (YYYY-MM) for generated monthly challans. */
   billingMonth?: string;
   receiptNo?: string;
@@ -75,6 +80,7 @@ const FeeLineSchema = new Schema<IFeeLine>(
 
 const FeeSchema = new Schema<IFee>(
   {
+    sourceAdmissionId: { type: Schema.Types.ObjectId, ref: "Admission", unique: true, sparse: true },
     studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
     title: { type: String, required: true, trim: true },
     lines: { type: [FeeLineSchema], default: [] },
@@ -99,6 +105,8 @@ const FeeSchema = new Schema<IFee>(
     installmentTotal: { type: Number, min: 1 },
     lateFeeAmount: { type: Number, default: 0, min: 0 },
     lateFeeApplied: { type: Boolean, default: false },
+    lateFeeCount: { type: Number, default: 0, min: 0 },
+    lateFeeWaived: { type: Boolean, default: false },
     billingMonth: { type: String, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
     receiptNo: { type: String, trim: true },
     payments: { type: [FeePaymentSchema], default: [] },

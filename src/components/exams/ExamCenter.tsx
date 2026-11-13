@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { EmptyState, Field, PaginationControls, Panel, inputClass, usePaginatedList } from "@/components/ui";
 import { SetupHistory } from "@/components/SetupHistory";
+import { ResultRegister } from "@/components/exams/ResultRegister";
 
 /* ---------- shared types ---------- */
 
@@ -365,6 +366,9 @@ function DateSheetStep({
                 const next = { ...r, ...patch };
                 next.day = dayName(next.examDate);
                 next.totalMarks = next.components.reduce((s, c) => s + (Number(c.maxMarks) || 0), 0);
+                if (patch.components && patch.passingMarks == null && next.totalMarks > 0) {
+                  next.passingMarks = Math.max(1, Math.ceil(next.totalMarks * (r.totalMarks ? r.passingMarks / r.totalMarks : opts.passPercent / 100)));
+                }
                 return next;
               }),
             }
@@ -397,11 +401,11 @@ function DateSheetStep({
             components: r.components.filter((c) => Number(c.maxMarks) > 0),
           })),
         }));
-      const data = await call<{ saved: number }>("/api/exams/center/datesheets", {
+      const data = await call<{ saved: number; rollsIssued: number }>("/api/exams/center/datesheets", {
         method: "POST",
         body: JSON.stringify({ termId, status: "published", schedules }),
       });
-      setMsg(`Date sheet saved for ${data.saved} class(es). Next: issue roll numbers and print slips.`);
+      setMsg(`Date sheet saved for ${data.saved} class(es); ${data.rollsIssued} new roll number(s) generated. You can now print slips.`);
       setPlans(null);
       onSaved();
     } catch (e) {
@@ -577,7 +581,7 @@ function DateSheetStep({
             <input type="number" min={1} max={100} className={inputClass} style={{ width: 110 }} value={opts.passPercent} onChange={(e) => setOpts({ ...opts, passPercent: Number(e.target.value) })} />
           </Field>
           <div style={hint}>
-            You can change marks per subject in the preview — e.g. set Practical to 0 for subjects without a practical.
+            Subjects with saved marks heads use their own pattern. Other subjects use this fallback. You can edit each subject in the preview.
           </div>
         </div>
         <div className="form-actions">
@@ -611,9 +615,7 @@ function DateSheetStep({
                       <th>Day</th>
                       <th>Start</th>
                       <th>End</th>
-                      {p.rows[0]?.components.map((c) => (
-                        <th key={c.key}>{c.label}</th>
-                      ))}
+                      <th>Marks heads</th>
                       <th>Total</th>
                       <th>Pass</th>
                       <th />
@@ -637,23 +639,18 @@ function DateSheetStep({
                         <td>
                           <input type="time" className={inputClass} value={r.endTime} onChange={(e) => updateRow(ci, ri, { endTime: e.target.value })} />
                         </td>
-                        {r.components.map((c, k) => (
-                          <td key={c.key}>
-                            <input
-                              type="number"
-                              min={0}
-                              className={`${inputClass} ec-num`}
-                              value={c.maxMarks}
-                              onChange={(e) =>
-                                updateRow(ci, ri, {
-                                  components: r.components.map((x, m) =>
-                                    m === k ? { ...x, maxMarks: Number(e.target.value) } : x
-                                  ),
-                                })
-                              }
-                            />
-                          </td>
-                        ))}
+                        <td>
+                          <div style={{ display: "grid", gap: 6, minWidth: 210 }}>
+                            {r.components.map((c, k) => (
+                              <div key={c.key} style={{ display: "flex", gap: 5 }}>
+                                <input aria-label={`Head ${k + 1} for ${r.subjectName}`} className={inputClass} style={{ minWidth: 90, width: 130 }} value={c.label} maxLength={40} onChange={(e) => updateRow(ci, ri, { components: r.components.map((x, m) => m === k ? { ...x, label: e.target.value } : x) })} />
+                                <input aria-label={`${c.label} maximum marks`} type="number" min={1} max={1000} className={`${inputClass} ec-num`} value={c.maxMarks} onChange={(e) => updateRow(ci, ri, { components: r.components.map((x, m) => m === k ? { ...x, maxMarks: Number(e.target.value) } : x) })} />
+                                <button type="button" className="ec-x" aria-label={`Remove ${c.label}`} disabled={r.components.length === 1} onClick={() => updateRow(ci, ri, { components: r.components.filter((_, m) => m !== k) })}>×</button>
+                              </div>
+                            ))}
+                            <button type="button" className="link-btn" disabled={r.components.length >= 10} onClick={() => updateRow(ci, ri, { components: [...r.components, { key: keyFor("Part", r.components.map((c) => c.key)), label: "Part", maxMarks: 10 }] })}>+ Add head</button>
+                          </div>
+                        </td>
                         <td className="mono">{r.totalMarks}</td>
                         <td>
                           <input type="number" min={0} className={`${inputClass} ec-num`} value={r.passingMarks} onChange={(e) => updateRow(ci, ri, { passingMarks: Number(e.target.value) })} />
@@ -838,12 +835,15 @@ function gradeOf(percent: number) {
   return "F";
 }
 
-/** Marks entry two ways: a whole class in one paper, or one student in every paper. */
-function MarksStep({ termId, overview, reload }: { termId: string; overview: Overview | null; reload: () => void }) {
-  const [by, setBy] = useState<"subject" | "student">("subject");
+/** Marks entry by class register, paper or student. */
+function MarksStep({ termId, overview, isAdmin, reload }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void }) {
+  const [by, setBy] = useState<"register" | "subject" | "student">("register");
   return (
     <div className="stack-lg">
       <div className="chips">
+        <button type="button" className={`filter-chip${by === "register" ? " active" : ""}`} onClick={() => setBy("register")}>
+          Class result register
+        </button>
         <button type="button" className={`filter-chip${by === "subject" ? " active" : ""}`} onClick={() => setBy("subject")}>
           By subject — whole class in one paper
         </button>
@@ -857,8 +857,10 @@ function MarksStep({ termId, overview, reload }: { termId: string; overview: Ove
           class result; all marks compile into the same result cards.
         </div>
       ) : null}
-      {by === "subject" ? (
-        <SubjectMarks termId={termId} overview={overview} reload={reload} />
+      {by === "register" ? (
+        <ResultRegister key={termId} termId={termId} classes={overview?.classes || []} reload={reload} />
+      ) : by === "subject" ? (
+        <SubjectMarks termId={termId} overview={overview} isAdmin={isAdmin} reload={reload} />
       ) : (
         <StudentMarks termId={termId} overview={overview} reload={reload} />
       )}
@@ -1159,12 +1161,14 @@ function StudentMarks({ termId, overview, reload }: { termId: string; overview: 
   );
 }
 
-function SubjectMarks({ termId, overview, reload }: { termId: string; overview: Overview | null; reload: () => void }) {
+function SubjectMarks({ termId, overview, isAdmin, reload }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void }) {
   const classes = overview?.classes || [];
   const [reason, setReason] = useState("");
   const [classId, setClassId] = useState("");
   const [subjectId, setSubjectId] = useState("");
   const [sheet, setSheet] = useState<MarksSheet | null>(null);
+  const [editingHeads, setEditingHeads] = useState(false);
+  const [headDraft, setHeadDraft] = useState<Component[]>([]);
   const [rows, setRows] = useState<SheetStudent[]>([]);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -1182,6 +1186,8 @@ function SubjectMarks({ termId, overview, reload }: { termId: string; overview: 
         `/api/exams/center/marks?termId=${termId}&classId=${classId}&subjectId=${subjectId}`
       );
       setSheet(data);
+      setHeadDraft(data.components);
+      setEditingHeads(false);
       setRows(data.students);
       setDirty(false);
     } catch (e) {
@@ -1197,6 +1203,7 @@ function SubjectMarks({ termId, overview, reload }: { termId: string; overview: 
   function pick(nextClass: string, nextSubject: string) {
     if (dirty && !confirm("You have unsaved marks. Discard them?")) return;
     setSheet(null);
+    setEditingHeads(false);
     setRows([]);
     setClassId(nextClass);
     setSubjectId(nextSubject);
@@ -1213,6 +1220,29 @@ function SubjectMarks({ termId, overview, reload }: { termId: string; overview: 
         return { ...r, marks };
       })
     );
+  }
+
+  async function saveHeads() {
+    if (!sheet || dirty) return;
+    if (!headDraft.length || headDraft.some((part) => !part.label.trim() || part.maxMarks < 1)) {
+      setErr("Every marks head needs a name and maximum marks greater than zero.");
+      return;
+    }
+    setBusy(true);
+    setErr("");
+    try {
+      await call("/api/exams/center/marks/components", {
+        method: "PUT",
+        body: JSON.stringify({ termId, classId, subjectId, components: headDraft }),
+      });
+      await load();
+      reload();
+      setMsg("Marks heads updated here and in the subject setup.");
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
   }
 
   /** Enter / ↓ moves down the same column, ↑ moves up — fast keyboard entry. */
@@ -1335,6 +1365,30 @@ function SubjectMarks({ termId, overview, reload }: { termId: string; overview: 
           title={`${sheet.subject.name} — ${sheet.classLabel}`}
           meta={`MAX ${sheet.totalMarks} · PASS ${sheet.passingMarks}`}
         >
+          {isAdmin && !sheet.final && !rows.some((row) => row.saved) ? (
+            <div style={{ marginBottom: 14 }}>
+              <button type="button" className="btn-ghost" onClick={() => setEditingHeads(!editingHeads)}>
+                {editingHeads ? "Close marks heads" : "Edit marks heads"}
+              </button>
+              {editingHeads ? (
+                <div className="stack-lg" style={{ marginTop: 12 }}>
+                  <p style={hint}>Changes also update the subject default. Set heads before entering student marks.</p>
+                  {headDraft.map((part, index) => (
+                    <div key={part.key} style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      <input aria-label={`Head ${index + 1}`} className={inputClass} style={{ width: 190 }} value={part.label} maxLength={40} onChange={(e) => setHeadDraft(headDraft.map((item, i) => i === index ? { ...item, label: e.target.value } : item))} />
+                      <input aria-label={`${part.label} maximum marks`} type="number" min={1} max={1000} className={inputClass} style={{ width: 100 }} value={part.maxMarks} onChange={(e) => setHeadDraft(headDraft.map((item, i) => i === index ? { ...item, maxMarks: Number(e.target.value) } : item))} />
+                      <button type="button" className="btn-ghost" disabled={headDraft.length === 1} onClick={() => setHeadDraft(headDraft.filter((_, i) => i !== index))}>Remove</button>
+                    </div>
+                  ))}
+                  <div className="form-actions">
+                    <button type="button" className="btn-ghost" disabled={headDraft.length >= 10} onClick={() => setHeadDraft([...headDraft, { key: keyFor("Part", headDraft.map((item) => item.key)), label: "Part", maxMarks: 10 }])}>+ Add head</button>
+                    <strong>Total: {headDraft.reduce((sum, part) => sum + (Number(part.maxMarks) || 0), 0)}</strong>
+                    <button type="button" className="btn-dark" disabled={busy || dirty} onClick={saveHeads}>Save heads</button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           {stats ? (
             <div className="ec-stats">
               <span>Entered <b>{stats.entered}/{rows.length}</b></span>
@@ -1797,7 +1851,7 @@ export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s:
       <div className="ec-steps">
         {visibleSteps.map((s, i) => (
           <Fragment key={s.key}>
-            <button type="button" className={`ec-step${step === s.key ? " on" : ""}`} onClick={() => onStep(s.key)}>
+            <button type="button" aria-pressed={step === s.key} className={`ec-step${step === s.key ? " on" : ""}`} onClick={() => onStep(s.key)}>
               <span className="ec-step-n">{i + 1}</span>
               <span>
                 <b>{s.label}</b>
@@ -1822,7 +1876,7 @@ export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s:
         <DateSheetStep termId={termId} term={term} historyClasses={overview?.classes || []} onSaved={loadOverview} />
       ) : null}
       {step === "slips" ? <SlipsStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
-      {step === "marks" ? <MarksStep termId={termId} overview={overview} reload={loadOverview} /> : null}
+      {step === "marks" ? <MarksStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
       {step === "results" ? <ResultsStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
     </div>
   );

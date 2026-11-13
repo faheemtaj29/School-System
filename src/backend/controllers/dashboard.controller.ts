@@ -6,7 +6,7 @@ import { dashboardService } from "@/backend/services/dashboard.service";
 
 export const dashboardController = {
   async overview() {
-    const { session, error } = await requireAuth();
+    const { session, error } = await requireAuth(undefined, "workspace.read");
     if (error) return error;
     try {
       return jsonOk(await dashboardService.forSession(session!));

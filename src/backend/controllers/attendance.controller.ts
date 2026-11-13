@@ -1,3 +1,4 @@
+import { recordAudit } from "@/backend/lib/audit";
 /**
  * Attendance HTTP handlers with class-level teacher authorization.
  */
@@ -67,6 +68,7 @@ export const attendanceController = {
         return jsonError("You are not assigned to this class", 403);
       }
       const attendance = await attendanceService.upsert(parsed.data, session!.id);
+      await recordAudit({ module: "attendance", action: "marked", entity: "register", entityId: String((attendance as { _id?: unknown })._id), summary: `Attendance saved for class ${parsed.data.classId}`, after: { date: String((parsed.data as { date?: unknown }).date) }, actor: session });
       return jsonOk({ attendance }, 201);
     } catch (e) {
       return fromServiceError(e);

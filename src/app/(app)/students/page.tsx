@@ -17,8 +17,10 @@ import {
   usePaginatedList,
 } from "@/components/ui";
 import { ImportStudents } from "@/components/students/ImportStudents";
+import { StudentLifecycle } from "@/components/students/StudentLifecycle";
 import { StudentForm } from "@/components/forms/PeopleForms";
 import { ClassItem, StudentItem, fullName, labelOfClass, photoSrc, prettyDate, toDateInput } from "@/lib/types";
+import { downloadCsv } from "@/lib/downloadCsv";
 
 const DOCS = [
   ["admission", "Admission form", "Filled in, for the parent to sign"],
@@ -29,6 +31,8 @@ const DOCS = [
 ] as const;
 
 export default function StudentsPage() {
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [canWriteStudents, setCanWriteStudents] = useState(false);
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [branches, setBranches] = useState<{ code: string; name: string }[]>([]);
@@ -37,6 +41,7 @@ export default function StudentsPage() {
   const [filterClass, setFilterClass] = useState("");
   const [filterBranch, setFilterBranch] = useState("");
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("active");
   const [promoteMsg, setPromoteMsg] = useState("");
   const [promoting, setPromoting] = useState(false);
   // Documents modal
@@ -54,12 +59,15 @@ export default function StudentsPage() {
     if (filterClass) qs.set("classId", filterClass);
     if (filterBranch) qs.set("branch", filterBranch);
     const query = qs.toString() ? `?${qs}` : "";
-    const [s, c, st] = await Promise.all([
+    const [s, c, st, me] = await Promise.all([
       fetch(`/api/students${query}`).then((r) => r.json()),
       fetch("/api/classes").then((r) => r.json()),
       fetch("/api/settings").then((r) => r.json()),
+      fetch("/api/auth/me").then((response) => response.json()),
     ]);
     setStudents(s.students || []);
+    setIsAdmin(me.user?.role === "admin");
+    setCanWriteStudents(!me.user?.accessRoleKey || Boolean(me.user?.permissions?.includes("students.write")));
     setClasses(c.classes || []);
     setBranches(st.settings?.branches || []);
   }, [filterClass, filterBranch]);
@@ -74,6 +82,10 @@ export default function StudentsPage() {
     const d = await r.json().catch(() => ({}));
     if (!r.ok) {
       alert(d.error || "Could not check this student's records");
+      return;
+    }
+    if (d.protected) {
+      alert("This student has saved academic or fee records. Use Strike off / Leaving to make the student inactive while keeping all session history.");
       return;
     }
     const lines = [
@@ -163,15 +175,15 @@ export default function StudentsPage() {
   const activeClass = classes.find((c) => c._id === filterClass);
 
   const filtered = useMemo(() => {
-    if (!search.trim()) return students;
     const q = search.toLowerCase();
     return students.filter(
       (s) =>
-        fullName(s).toLowerCase().includes(q) ||
+        (statusFilter === "all" || s.status === statusFilter) &&
+        (!q || fullName(s).toLowerCase().includes(q) ||
         (s.admissionNo || "").toLowerCase().includes(q) ||
-        (s.rollNumber || "").toLowerCase().includes(q)
+        (s.rollNumber || "").toLowerCase().includes(q))
     );
-  }, [students, search]);
+  }, [students, search, statusFilter]);
   const pagination = usePaginatedList(filtered);
 
   return (
@@ -183,9 +195,10 @@ export default function StudentsPage() {
         }`}
         extra={
           <>
-            <button type="button" className="btn-hero" onClick={() => setImporting(true)}>
+            <button type="button" className="btn-hero" disabled={!filtered.length} onClick={() => downloadCsv("students-register.csv", ["Admission No", "Name", "Class", "Roll No", "Campus", "Status"], filtered.map((s) => [s.admissionNo, fullName(s), typeof s.classId === "object" ? `${s.classId.name}-${s.classId.section}` : "", s.rollNumber, s.branchCode, s.status]))}>Export register</button>
+            {isAdmin ? <button type="button" className="btn-hero" onClick={() => setImporting(true)}>
               Import from Excel
-            </button>
+            </button> : null}
             <a
               className="btn-hero"
               href={`/print/id-cards?classIds=${(filterClass ? [filterClass] : classes.map((c) => c._id)).join(",")}`}
@@ -196,14 +209,14 @@ export default function StudentsPage() {
             </a>
           </>
         }
-        actionLabel="Add Student"
-        onAction={() => {
+        actionLabel={canWriteStudents ? "Add Student" : undefined}
+        onAction={canWriteStudents ? () => {
           setEditing(null);
           setOpen(true);
-        }}
+        } : undefined}
       />
 
-      {filterClass ? (
+      {filterClass && isAdmin ? (
         <Panel title="Auto-promote passed students" meta={activeClass ? `${activeClass.name}-${activeClass.section}` : ""}>
           <p style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 12 }}>
             Uses final-exam result cards (pass ≥ 40%). Passed students move to the next class on the
@@ -234,6 +247,9 @@ export default function StudentsPage() {
       ) : null}
 
       <div className="toolbar">
+        <select className={inputClass} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)} aria-label="Filter students by status" style={{ maxWidth: 170 }}>
+          <option value="all">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option><option value="graduated">Graduated</option>
+        </select>
         <input
           className={inputClass}
           style={{ maxWidth: 260, marginBottom: 0 }}
@@ -359,7 +375,7 @@ export default function StudentsPage() {
                         <Link href={`/students/${s._id}`} className="link-btn">
                           Profile
                         </Link>
-                        <button
+                        {canWriteStudents ? <button
                           type="button"
                           className="link-btn"
                           onClick={() => {
@@ -368,7 +384,8 @@ export default function StudentsPage() {
                           }}
                         >
                           Edit
-                        </button>
+                        </button> : null}
+                        <StudentLifecycle studentId={s._id} status={s.status} classes={classes} onSaved={load} admin={isAdmin} />
                         <RowMenu>
                           <button type="button" className="link-btn" onClick={() => openDoc(s)}>
                             Documents & ID card
@@ -376,11 +393,11 @@ export default function StudentsPage() {
                           <Link href={`/fees?q=${encodeURIComponent(s.admissionNo)}`} className="link-btn">
                             Fee vouchers
                           </Link>
-                          <PortalAccessButton kind="student" id={s._id} email={s.email} name={fullName(s)} />
-                          <PortalAccessButton kind="parent" id={s._id} email={s.parentEmail} name={fullName(s)} />
-                          <button type="button" className="link-btn danger" onClick={() => remove(s._id)}>
+                          {isAdmin ? <PortalAccessButton kind="student" id={s._id} email={s.email} name={fullName(s)} /> : null}
+                          {isAdmin ? <PortalAccessButton kind="parent" id={s._id} email={s.parentEmail} name={fullName(s)} /> : null}
+                          {isAdmin ? <button type="button" className="link-btn danger" onClick={() => remove(s._id)}>
                             Delete
-                          </button>
+                          </button> : null}
                         </RowMenu>
                       </div>
                     </td>

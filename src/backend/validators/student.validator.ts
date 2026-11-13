@@ -1,6 +1,16 @@
 import { z } from "zod";
 
+export const studentLifecycleSchema = z.object({
+  kind: z.literal("lifecycle"),
+  action: z.enum(["strike-off", "readmit"]),
+  reason: z.string().trim().min(3).max(500),
+  effectiveDate: z.string().date(),
+  classId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  requestId: z.string().uuid(),
+});
+
 export const studentSchema = z.object({
+  sourceAdmissionId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   admissionNo: z.string().optional().or(z.literal("")),
   firstName: z.string().min(1),
   lastName: z.string().default(""),
@@ -29,6 +39,11 @@ export const studentSchema = z.object({
   previousSchool: z.string().optional(),
 });
 
+// Editing ordinary details must not default an omitted status back to active.
+export const studentUpdateSchema = studentSchema.extend({
+  status: z.enum(["active", "inactive", "graduated"]).optional(),
+});
+
 export const issueTcSchema = z.object({
   kind: z.literal("issue-tc"),
   leavingDate: z.string().min(1),
@@ -52,6 +67,7 @@ export const promoteAllSchema = z.object({
 });
 
 export type StudentInput = z.infer<typeof studentSchema>;
+export type StudentUpdateInput = z.infer<typeof studentUpdateSchema>;
 export type PromoteInput = z.infer<typeof promoteSchema>;
 export type PromoteAllInput = z.infer<typeof promoteAllSchema>;
 export type IssueTcInput = z.infer<typeof issueTcSchema>;

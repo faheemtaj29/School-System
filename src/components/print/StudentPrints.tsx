@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, QbLetterhead, chunk, fmtDate, usePrintData, useQr, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, QbLetterhead, chunk, fmtDate, usePrintData, useQr, type SchoolHeader, DocFoot } from "./PrintShell";
 
 type Head = SchoolHeader & { email?: string; currency?: string; registrationNo?: string };
 
@@ -17,6 +17,12 @@ type Card = {
   photoUrl: string | null;
   head: Head;
 };
+/** Shows only the last 4 digits of an ID number so a lost card stays harmless. */
+const maskId = (v: string) => {
+  const digits = v.replace(/\D/g, "");
+  return digits.length > 4 ? `*****-*******-${digits.slice(-4)}` : v;
+};
+
 
 type CardData = { principalName: string; session: string; validTill: string | null; cards: Card[] };
 
@@ -211,7 +217,7 @@ export function StaffIdCardsPrint({ kind, ids }: { kind: "teacher" | "staff"; id
                   rows={[
                     { label: "Post", value: `${c.designation}${c.department ? ` · ${c.department}` : ""}` },
                     { label: "Emp ID", value: c.employeeId, className: "idc-code" },
-                    ...(c.cnic ? [{ label: "CNIC", value: c.cnic, className: "idc-code" }] : []),
+                    ...(c.cnic ? [{ label: "CNIC", value: maskId(c.cnic), className: "idc-code" }] : []),
                     ...(c.bloodGroup ? [{ label: "Blood", value: c.bloodGroup }] : []),
                     { label: "Phone", value: c.phone },
                   ]}
@@ -415,7 +421,23 @@ export function CertificatePrint({ studentId, type }: { studentId: string; type:
                 </div>
               ) : null}
             </div>
+            {d.type === "leaving" || d.type === "character" || d.type === "studying" ? (
+              <div className="cert-id">
+                <div><span>Student</span><b>{d.student.name}</b></div>
+                <div><span>Class</span><b>{d.student.classLabel || "—"}</b></div>
+                <div><span>Admission No.</span><b>{d.student.admissionNo || "—"}</b></div>
+                <div><span>Date of birth</span><b>{longDate(d.student.dateOfBirth)}</b></div>
+              </div>
+            ) : null}
             <CertBody d={d} />
+            <div className="cert-seal-row">
+              <span className="cert-seal" aria-hidden="true">Official<br />seal</span>
+              <p>
+                {d.type === "admission"
+                  ? "Office use: documents checked and fee received before the admission is confirmed."
+                  : "Not valid without the signature and seal of the school. Any correction or overwriting makes this certificate void."}
+              </p>
+            </div>
             <DocumentSigns
               className="cert-signs"
               signatures={d.head.signatures}
@@ -427,6 +449,7 @@ export function CertificatePrint({ studentId, type }: { studentId: string; type:
                 { label: d.principalName || "Principal", role: "principal" },
               ]}
             />
+            <DocFoot school={d.head} code={d.refNo} />
           </div>
         </section>
       ) : null}
@@ -480,6 +503,7 @@ export function DiplomaPrint({ id }: { id: string }) {
                 { label: "Principal / Director", role: "principal" },
               ]}
             />
+            <DocFoot school={data.head} code={data.diplomaNo} />
           </div>
         </section>
       ) : null}

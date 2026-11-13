@@ -8,7 +8,7 @@ import { ClassModel } from "@/backend/models/Class";
 import { Settings } from "@/backend/models/Settings";
 import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError } from "@/backend/types";
-import type { IssueTcInput, PromoteAllInput, PromoteInput, StudentInput } from "@/backend/validators/student.validator";
+import type { IssueTcInput, PromoteAllInput, PromoteInput, StudentInput, StudentUpdateInput } from "@/backend/validators/student.validator";
 import { cascadeService } from "@/backend/services/cascade.service";
 import { reportsService } from "@/backend/services/reports.service";
 import { numberingService } from "@/backend/services/numbering.service";
@@ -86,6 +86,29 @@ const populate = [
 ];
 
 export const studentService = {
+  async lifecycle(id: string, input: { action: "strike-off" | "readmit"; reason: string; effectiveDate: string; classId?: string; requestId: string }, actor: { id: string; name: string }) {
+    await dbConnect();
+    if (!Types.ObjectId.isValid(id)) throw new ServiceError("VALIDATION", "Invalid student ID", 400);
+    const existing = await Student.findById(id).lean();
+    if (!existing) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    const expected = input.action === "strike-off" ? "active" : "inactive";
+    const status = input.action === "strike-off" ? "inactive" : "active";
+    if (existing.status !== expected) throw new ServiceError("CONFLICT", `Only ${expected} students can use this action`, 409);
+    const targetClass = input.action === "readmit" ? input.classId || String(existing.classId) : String(existing.classId);
+    const placement = await ClassModel.findById(targetClass).lean();
+    if (!placement) throw new ServiceError("VALIDATION", "Choose an existing class", 400);
+    const before = await placementSnapshot(existing);
+    const after = await placementSnapshot({ ...existing, status, classId: targetClass, branchCode: placement.branchCode || existing.branchCode });
+    const updated = await Student.findOneAndUpdate({
+      _id: id, status: expected, updatedAt: existing.updatedAt,
+      "setupHistory.snapshot.requestId": { $ne: input.requestId },
+    }, {
+      $set: { status, classId: targetClass, branchCode: placement.branchCode || existing.branchCode },
+      $push: { setupHistory: setupRevision(input.action === "strike-off" ? "Student struck off" : "Student readmitted", { before, after, reason: input.reason, effectiveDate: input.effectiveDate, requestId: input.requestId, actorId: actor.id }, actor.name) },
+    }, { new: true, runValidators: true }).populate(populate);
+    if (!updated) throw new ServiceError("CONFLICT", "Student changed or this request was already processed. Refresh before trying again.", 409);
+    return updated;
+  },
   async list(classId?: string | null, branchCode?: string | null) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
@@ -124,21 +147,25 @@ export const studentService = {
     return Student.findById(item._id).populate(populate).lean();
   },
 
-  async update(id: string, data: StudentInput, actor?: HistoryActor) {
+  async update(id: string, data: StudentUpdateInput, actor?: HistoryActor) {
     await dbConnect();
     const existing = await Student.findById(id)
-      .select("admissionNo firstName lastName classId rollNumber branchCode status")
+      .select("admissionNo firstName lastName classId rollNumber branchCode status updatedAt")
       .lean();
     if (!existing) throw new ServiceError("NOT_FOUND", "Student not found", 404);
-    const payload = {
-      ...toPayload(data),
+    if (data.status !== undefined && data.status !== existing.status) {
+      throw new ServiceError("CONFLICT", "Enrollment status cannot be changed in Edit. Refresh and use Strike off, Readmit, or the promotion workflow.", 409);
+    }
+    const payload: Record<string, unknown> = {
+      ...toPayload({ ...data, status: existing.status }),
       admissionDate: parseOptionalDate(data.admissionDate),
     };
+    // The lifecycle workflows own status; a stale details form cannot overwrite it.
+    delete payload.status;
     const placementChanged =
       String(existing.classId) !== data.classId ||
       (existing.rollNumber || "") !== (data.rollNumber || "") ||
-      (existing.branchCode || "") !== (data.branchCode || "") ||
-      existing.status !== data.status;
+      (existing.branchCode || "") !== (data.branchCode || "");
     const update: Record<string, unknown> = { $set: payload };
     if (placementChanged) {
       const before = await placementSnapshot(existing);
@@ -147,7 +174,7 @@ export const studentService = {
         classId: data.classId,
         rollNumber: data.rollNumber,
         branchCode: data.branchCode || undefined,
-        status: data.status,
+        status: existing.status,
       });
       update.$push = {
         setupHistory: setupRevision(
@@ -157,8 +184,8 @@ export const studentService = {
         ),
       };
     }
-    const item = await Student.findByIdAndUpdate(id, update, { new: true, runValidators: true }).populate(populate);
-    if (!item) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    const item = await Student.findOneAndUpdate({ _id: id, updatedAt: existing.updatedAt }, update, { new: true, runValidators: true }).populate(populate);
+    if (!item) throw new ServiceError("CONFLICT", "Student changed while saving. Refresh before trying again.", 409);
     return item;
   },
 

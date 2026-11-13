@@ -9,6 +9,7 @@ import { Staff } from "@/backend/models/Staff";
 import { hashPassword, verifyPassword } from "@/backend/lib/password";
 import { startSession } from "@/backend/lib/cookies";
 import { ServiceError } from "@/backend/types";
+import { AccessRole } from "@/backend/models/AccessRole";
 import type {
   LoginInput,
   PortalAccessInput,
@@ -26,6 +27,9 @@ const PORTAL_LABEL: Record<string, string> = {
   student: "Student",
   staff: "Staff",
   parent: "Parent",
+  accounts: "Accounts",
+  admissions: "Admissions",
+  front_desk: "Front Desk",
 };
 
 export const authService = {
@@ -41,10 +45,18 @@ export const authService = {
       throw new ServiceError("UNAUTHORIZED", "Invalid email or password", 401);
     }
 
-    if (input.expectedRole && user.role !== input.expectedRole && user.role !== "admin") {
+    const accessRoleKey = user.accessRoleKey || undefined;
+    const role = accessRoleKey ? await AccessRole.findOne({ key: accessRoleKey, isActive: true }).lean() : null;
+    if (accessRoleKey && !role) throw new ServiceError("FORBIDDEN", "This staff role is inactive. Contact the school owner.", 403);
+    const portalMatches = !input.expectedRole || (
+      ["accounts", "admissions", "front_desk"].includes(input.expectedRole)
+        ? accessRoleKey === input.expectedRole
+        : user.role === input.expectedRole && (input.expectedRole !== "staff" || !accessRoleKey || !["accounts", "admissions", "front_desk"].includes(accessRoleKey))
+    );
+    if (!portalMatches) {
       throw new ServiceError(
         "FORBIDDEN",
-        `This account is a ${PORTAL_LABEL[user.role] || user.role} login. Open the ${PORTAL_LABEL[user.role]} portal instead.`,
+        `This account is a ${PORTAL_LABEL[accessRoleKey || user.role] || accessRoleKey || user.role} login. Open that portal instead.`,
         403
       );
     }
@@ -54,6 +66,9 @@ export const authService = {
       email: user.email,
       name: user.name,
       role: user.role,
+      accessRoleKey,
+      permissions: role?.permissions || undefined,
+      isOwner: user.isOwner || false,
     });
 
     return { user: publicUser(user) };
@@ -76,6 +91,7 @@ export const authService = {
       email: input.email.toLowerCase(),
       password: hashed,
       role: "admin",
+      isOwner: true,
     });
 
     await startSession({
@@ -83,6 +99,7 @@ export const authService = {
       email: user.email,
       name: user.name,
       role: user.role,
+      isOwner: true,
     });
 
     return { user: publicUser(user) };
@@ -159,11 +176,15 @@ export const authService = {
         400
       );
     }
+    const linkedUser = record.user ? await User.findById(record.user) : null;
+    if (linkedUser && linkedUser.role !== input.kind) {
+      throw new ServiceError("CONFLICT", "This profile is linked to a different portal role. Ask an administrator to review the link.", 409);
+    }
     const clash = await User.findOne({ email });
 
     // Never repurpose an unrelated account (especially an admin account) just
     // because its email matches a profile being granted portal access.
-    if (clash && (!record.user || String(clash._id) !== String(record.user))) {
+    if (clash && (!linkedUser || String(clash._id) !== String(linkedUser._id))) {
       throw new ServiceError(
         "CONFLICT",
         "Another portal account already uses this email. Verify the profile's existing account link before proceeding.",
@@ -174,14 +195,14 @@ export const authService = {
     const password = await hashPassword(input.password);
     const name = `${record.firstName} ${record.lastName}`;
     const user = await User.findOneAndUpdate(
-      clash ? { _id: clash._id } : { email },
+      linkedUser ? { _id: linkedUser._id } : { email },
       { name, email, password, role: input.kind, isActive: true },
       { upsert: true, new: true, setDefaultsOnInsert: true }
     );
     record.user = user._id;
-    if (!record.email) record.email = email;
+    record.email = email;
     await record.save();
-    return { email: user.email, role: user.role, created: !clash };
+    return { email: user.email, role: user.role, created: !linkedUser };
   },
 
   /**

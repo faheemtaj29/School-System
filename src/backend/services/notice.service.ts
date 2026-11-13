@@ -15,7 +15,7 @@ export const noticeService = {
    * live notices: teachers and staff all of them; students and parents those for everyone,
    * for their own audience, or for their (children's) classes.
    */
-  async list(session?: SessionUser) {
+  async list(session?: SessionUser, limit?: number) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
     if (session && session.role !== "admin") {
@@ -38,10 +38,11 @@ export const noticeService = {
         ];
       }
     }
-    return Notice.find(filter)
+    const query = Notice.find(filter)
       .populate("classId", "name section")
-      .sort({ publishDate: -1 })
-      .lean();
+      .sort({ publishDate: -1 });
+    if (limit) query.limit(limit);
+    return query.lean();
   },
 
   /** One notice with the school header, for the printed circular (same visibility as list). */

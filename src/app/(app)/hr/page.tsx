@@ -88,7 +88,25 @@ export default function HrPage() {
   const [leaves, setLeaves] = useState<Leave[]>([]);
   const [studentLeaves, setStudentLeaves] = useState<StudentLeave[]>([]);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
-  const payslipPagination = usePaginatedList(payslips);
+  const [paySearch, setPaySearch] = useState("");
+  const [payMonth, setPayMonth] = useState("");
+  const [payStatus, setPayStatus] = useState("");
+  const [missingJournalOnly, setMissingJournalOnly] = useState(false);
+  const filteredPayslips = useMemo(() => payslips.filter((slip) => {
+    const employee = typeof slip.teacherId === "object" && slip.teacherId ? slip.teacherId : null;
+    const searchText = `${employee ? fullName(employee) : ""} ${employee?.employeeId || ""} ${slip.voucher?.number || ""}`.toLowerCase();
+    return (!payMonth || slip.month === payMonth)
+      && (!payStatus || slip.status === payStatus)
+      && (!missingJournalOnly || (slip.status === "paid" && !slip.voucher))
+      && searchText.includes(paySearch.trim().toLowerCase());
+  }), [payslips, paySearch, payMonth, payStatus, missingJournalOnly]);
+  const filteredTotals = useMemo(() => filteredPayslips.reduce((total, slip) => ({
+    gross: total.gross + slip.basic + slip.allowances,
+    tax: total.tax + (slip.incomeTax || 0),
+    deductions: total.deductions + slip.deductions,
+    net: total.net + slip.net,
+  }), { gross: 0, tax: 0, deductions: 0, net: 0 }), [filteredPayslips]);
+  const payslipPagination = usePaginatedList(filteredPayslips);
   const leavePagination = usePaginatedList(leaves);
   const studentLeavePagination = usePaginatedList(studentLeaves);
   const [payroll, setPayroll] = useState({ paid: 0, pending: 0, draft: 0, total: 0 });
@@ -361,9 +379,17 @@ export default function HrPage() {
       {genMsg ? <div className="alert ok no-print">{genMsg}</div> : null}
 
       {tab === "payroll" ? (
-        <Panel title="Payslips" meta={`${payslips.length} RECORDS`}>
-          {!payslips.length ? (
-            <EmptyState message="No payslips yet. Create one for a staff member." />
+        <Panel title="Payslips" meta={`${filteredPayslips.length} OF ${payslips.length} RECORDS`}>
+          <div className="period-bar no-print">
+            <label><span>Employee or voucher</span><input type="search" className={inputClass} value={paySearch} onChange={(event) => { setPaySearch(event.target.value); payslipPagination.setPage(1); }} placeholder="Name, employee ID or voucher" /></label>
+            <label><span>Filter month</span><input type="month" className={inputClass} value={payMonth} onChange={(event) => { setPayMonth(event.target.value); payslipPagination.setPage(1); }} /></label>
+            <label><span>Payment status</span><select className={inputClass} value={payStatus} onChange={(event) => { setPayStatus(event.target.value); payslipPagination.setPage(1); }}><option value="">All statuses</option><option value="paid">Paid</option><option value="pending">Pending</option><option value="draft">Draft</option></select></label>
+            {portal === "admin" ? <label><input type="checkbox" checked={missingJournalOnly} onChange={(event) => { setMissingJournalOnly(event.target.checked); payslipPagination.setPage(1); }} /> Paid without posted journal</label> : null}
+            <button type="button" className="link-btn" onClick={() => { setPaySearch(""); setPayMonth(""); setPayStatus(""); setMissingJournalOnly(false); payslipPagination.setPage(1); }}>Clear filters</button>
+          </div>
+          <p role="status">Filtered totals ({filteredPayslips.length} records): Gross {cur} {formatNumber(filteredTotals.gross)} · Tax {cur} {formatNumber(filteredTotals.tax)} · Other deductions {cur} {formatNumber(filteredTotals.deductions)} · Net {cur} {formatNumber(filteredTotals.net)}</p>
+          {!filteredPayslips.length ? (
+            <EmptyState message={payslips.length ? "No payslips match these filters. Clear filters to see all records." : "No payslips yet."} />
           ) : (
             <>
               <div className="table-scroll">
@@ -403,10 +429,10 @@ export default function HrPage() {
                               {p.voucher.number}
                             </a>
                           ) : (
-                            <span className="cell-sub">On payment</span>
+                            <span className="cell-sub">{p.status === "paid" ? (portal === "admin" ? "Missing posted journal — review" : "Paid") : "On payment"}</span>
                           )}
                         </td>
-                        <td className="right"><StatusBadge status={p.status === "paid" ? "paid" : "pending"} /></td>
+                        <td className="right"><StatusBadge status={p.status} /></td>
                         <td>
                           <div className="row-actions">
                             <button type="button" className="link-btn" onClick={() => printPayslip(p)}>Print / Save PDF</button>
@@ -421,7 +447,7 @@ export default function HrPage() {
                 </tbody>
                 </table>
               </div>
-              <PaginationControls page={payslipPagination.page} pageSize={payslipPagination.pageSize} total={payslips.length} pageCount={payslipPagination.pageCount} onPageChange={payslipPagination.setPage} onPageSizeChange={payslipPagination.setPageSize} />
+              <PaginationControls page={payslipPagination.page} pageSize={payslipPagination.pageSize} total={filteredPayslips.length} pageCount={payslipPagination.pageCount} onPageChange={payslipPagination.setPage} onPageSizeChange={payslipPagination.setPageSize} />
             </>
           )}
         </Panel>

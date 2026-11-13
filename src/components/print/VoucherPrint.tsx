@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader, DocFoot } from "./PrintShell";
 import { amountInWords } from "./FeePrints";
 
 type Line = {
@@ -227,6 +227,7 @@ export function VoucherPrintPage({ id }: { id: string }) {
             { label: "Approved by", role: "approvedBy" },
             { label: isRec ? "Received by" : isPay ? "Receiver's signature" : "Authorised by", role: isRec ? "receiver" : isPay ? undefined : "approvedBy" },
           ]} />
+          <DocFoot school={data.school} code={v.number} />
         </section>
       ) : null}
     </PrintShell>

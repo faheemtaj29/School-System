@@ -57,6 +57,7 @@ const vehicleSchema = z.object({
   driverPhone: z.string().optional(),
   driverStaffId: z.string().optional(),
   routeName: z.string().optional(),
+  monthlyFee: z.coerce.number().min(0).optional(),
   stops: z.array(z.string()).optional(),
   gpsReady: z.boolean().optional(),
   status: z.enum(["active", "maintenance", "inactive"]).optional(),
@@ -184,7 +185,7 @@ export const campusController = {
       }
       if (view === "library") return jsonOk(await campusService.listLibrary());
       if (view === "transport") {
-        return jsonOk({ vehicles: await campusService.listTransport() });
+        return jsonOk({ vehicles: await campusService.listTransport(), riders: await campusService.listRiders() });
       }
       if (view === "hostel") return jsonOk(await campusService.listHostel());
       if (view === "medical") {
@@ -246,6 +247,17 @@ export const campusController = {
         const parsed = vehicleSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
         return jsonOk({ vehicle: await campusService.createVehicle(parsed.data) }, 201);
+      }
+      if (mod === "rider") {
+        const parsed = z.object({ vehicleId: z.string().min(1), studentId: z.string().min(1), stop: z.string().optional(), monthlyFee: z.coerce.number().min(0).optional() }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ rider: await campusService.assignRider(parsed.data) }, 201);
+      }
+      if (mod === "rider-end") return jsonOk({ rider: await campusService.endRider(String(body.riderId)) });
+      if (mod === "transport-bill") {
+        const parsed = z.object({ month: z.string().min(1), dueDate: z.string().min(1) }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk(await campusService.billTransport(parsed.data.month, parsed.data.dueDate));
       }
       if (mod === "room") {
         const parsed = roomSchema.safeParse(body);
@@ -312,12 +324,33 @@ export const campusController = {
   },
 
   async update(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { session, error } = await requireAuth(["admin", "staff"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
       const body = await req.json();
       const mod = body.module || body.kind;
+      if (mod === "timetable") {
+        const parsed = timetableSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ slot: await campusService.updateTimetable(id, parsed.data) });
+      }
+      if (mod === "book") {
+        const parsed = bookSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ book: await campusService.updateBook(id, parsed.data) });
+      }
+      if (mod === "room") {
+        const parsed = roomSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ room: await campusService.updateRoom(id, parsed.data) });
+      }
+      if (mod === "visit") {
+        if (session!.role !== "admin") return jsonError("Only an administrator can edit medical visits", 403);
+        const parsed = z.object({ visitDate: z.string().optional(), complaint: z.string().optional(), diagnosis: z.string().optional(), prescription: z.string().optional(), doctor: z.string().optional(), severity: z.enum(["normal", "urgent", "emergency"]).optional() }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ visit: await campusService.updateVisit(id, parsed.data) });
+      }
       if (mod === "vehicle") {
         const parsed = vehicleSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));

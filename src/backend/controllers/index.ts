@@ -24,3 +24,6 @@ export {
   elearningController,
   siteController,
 } from "./modules.controller";
+export { homeworkController } from "./homework.controller";
+export { frontDeskController } from "./frontdesk.controller";
+export { chatController } from "./chat.controller";

@@ -4,6 +4,12 @@
 import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
 import { Student } from "@/backend/models/Student";
+import { Attendance } from "@/backend/models/Attendance";
+import { Exam } from "@/backend/models/Exam";
+import { ExamSchedule, ExamMark } from "@/backend/models/ExamWorkflow";
+import { Homework } from "@/backend/models/Homework";
+import { Notice } from "@/backend/models/Notice";
+import { TimetableSlot } from "@/backend/models/CampusModules";
 import { Subject } from "@/backend/models/Subject";
 import { CURRICULUM, canonicalSubjects, curriculumSummary } from "@/backend/data/curriculum";
 import { ServiceError } from "@/backend/types";
@@ -108,11 +114,16 @@ export const classService = {
 
   async remove(id: string) {
     await dbConnect();
-    const enrolled = await Student.countDocuments({ classId: id });
-    if (enrolled > 0) {
+    const [enrolled, attendance, exams, schedules, marks, homework, notices, timetable] = await Promise.all([
+      Student.countDocuments({ classId: id }), Attendance.countDocuments({ classId: id }),
+      Exam.countDocuments({ classId: id }), ExamSchedule.countDocuments({ classId: id }),
+      ExamMark.countDocuments({ classId: id }), Homework.countDocuments({ classId: id }),
+      Notice.countDocuments({ classId: id }), TimetableSlot.countDocuments({ classId: id }),
+    ]);
+    if (enrolled + attendance + exams + schedules + marks + homework + notices + timetable > 0) {
       throw new ServiceError(
         "CONFLICT",
-        `${enrolled} student(s) are enrolled in this class. Move them first.`,
+        "This class has student, academic, or timetable records. Keep it for session history.",
         409
       );
     }

@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { askText } from "@/lib/dialog";
+import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon } from "@/components/Icons";
 import { TableExport } from "@/components/TableExport";
@@ -113,7 +114,7 @@ export function OptionSelect({
   }, [listKey]);
 
   async function addOption() {
-    const entered = window.prompt(`${addLabel}:`);
+    const entered = await askText(`${addLabel}:`, { title: addLabel });
     const clean = entered?.trim();
     if (!clean) return;
     const existing = options.find((item) => item.toLowerCase() === clean.toLowerCase());
@@ -514,9 +515,15 @@ export function Breadcrumb({ items }: { items: string[] }) {
 }
 
 /** Secondary row actions folded into one "More" menu so table rows stay on one line. */
+const subscribeToDocument = () => () => {};
+const getDocumentBody = () => document.body;
+const getServerDocumentBody = () => null;
+
 export function RowMenu({ children }: { children: ReactNode }) {
-  // Fixed position so the menu is not clipped by scrolling table wrappers.
-  const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
+  // Render at the document root: transformed panels make a nested fixed menu
+  // position itself relative to the panel and clip it inside table wrappers.
+  const portalHost = useSyncExternalStore(subscribeToDocument, getDocumentBody, getServerDocumentBody);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null);
   useEffect(() => {
     if (!pos) return;
     const close = () => setPos(null);
@@ -539,15 +546,23 @@ export function RowMenu({ children }: { children: ReactNode }) {
         aria-expanded={!!pos}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
-          setPos((p) => (p ? null : { top: r.bottom + 4, right: window.innerWidth - r.right }));
+          setPos((p) => p ? null : {
+            ...(window.innerHeight - r.bottom < 220
+              ? { bottom: window.innerHeight - r.top + 4 }
+              : { top: r.bottom + 4 }),
+            right: Math.max(8, window.innerWidth - r.right),
+          });
         }}
       >
         More ▾
       </button>
-      {/* Kept mounted while closed, so a dialog opened from the menu stays open. */}
-      <div className="row-menu-pop" style={pos ? { top: pos.top, right: pos.right } : { display: "none" }}>
-        {children}
-      </div>
+      {/* Keep children mounted so dialogs opened from the menu stay open. */}
+      {portalHost ? createPortal(
+        <div className="row-menu-pop" style={pos ? pos : { display: "none" }}>
+          {children}
+        </div>,
+        portalHost,
+      ) : null}
     </div>
   );
 }

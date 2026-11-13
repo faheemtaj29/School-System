@@ -3,6 +3,9 @@
  * All process.env reads for the backend should go through here.
  */
 export const env = {
+  get publicBaseUrl() {
+    return process.env.PUBLIC_BASE_URL || "";
+  },
   get mongodbUri() {
     const uri = process.env.MONGODB_URI;
     if (!uri) {
@@ -15,6 +18,13 @@ export const env = {
     const secret = process.env.JWT_SECRET;
     if (!secret) {
       throw new Error("Missing JWT_SECRET in .env.local");
+    }
+    // A guessable signing secret lets anyone forge an admin session.
+    if (
+      process.env.NODE_ENV === "production" &&
+      (secret.length < 32 || secret.startsWith("change-me"))
+    ) {
+      throw new Error("JWT_SECRET is too weak for production (use 32+ random characters)");
     }
     return secret;
   },

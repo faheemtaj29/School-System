@@ -1,7 +1,8 @@
-import mongoose, { Schema, models, model, Types } from "mongoose";
+import { Schema, models, model, Types } from "mongoose";
 import { SetupRevisionSchema, type ISetupRevision } from "./SetupRevision";
 
 export interface IStudent {
+  sourceAdmissionId?: Types.ObjectId;
   admissionNo: string;
   firstName: string;
   lastName: string;
@@ -54,6 +55,7 @@ export interface IStudent {
 
 const StudentSchema = new Schema<IStudent>(
   {
+    sourceAdmissionId: { type: Schema.Types.ObjectId, ref: "Admission", unique: true, sparse: true },
     admissionNo: { type: String, required: true, unique: true, trim: true },
     firstName: { type: String, required: true, trim: true },
     // Blank for one-word names (common in imports).

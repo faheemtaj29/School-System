@@ -8,6 +8,7 @@ import {
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";
+import { recordAudit } from "@/backend/lib/audit";
 import { feeService } from "@/backend/services/fee.service";
 import { feeBillingService } from "@/backend/services/feeBilling.service";
 import { resolveChildren } from "@/backend/lib/portal";
@@ -25,7 +26,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 export const feeController = {
   async list(req: Request) {
-    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"]);
+    const { session, error } = await requireAuth(["admin", "staff", "student", "parent"], "fees.read");
     if (error) return error;
     try {
       const { searchParams } = new URL(req.url);
@@ -54,7 +55,7 @@ export const feeController = {
   },
 
   async create(req: Request) {
-    const { session, error } = await requireAuth(["admin", "staff"]);
+    const { session, error } = await requireAuth(["admin", "staff"], "fees.write");
     if (error) return error;
     try {
       const body = await req.json();
@@ -77,7 +78,16 @@ export const feeController = {
         if (session!.role !== "admin") {
           return jsonError("Only an administrator can apply late fees in bulk", 403);
         }
-        return jsonOk(await feeService.applyLateFees());
+        const result = await feeService.applyLateFees();
+        await recordAudit({ module: "fees", action: "late-fees-applied", entity: "voucher", summary: "Applied late fees in bulk", after: { result: JSON.stringify(result) }, actor: session });
+        return jsonOk(result);
+      }
+      if (body.kind === "waive-late-fee") {
+        if (session!.role !== "admin") return jsonError("Only an administrator can waive a late fee", 403);
+        if (!body.feeId) return jsonError("Select a voucher");
+        const result = await feeService.waiveLateFee(String(body.feeId), session!);
+        await recordAudit({ module: "fees", action: "late-fee-waived", entity: "voucher", entityId: String(body.feeId), summary: `Waived late fee of ${result.waived}`, before: { lateFeeAmount: result.waived }, after: { lateFeeAmount: 0 }, actor: session });
+        return jsonOk(result);
       }
       if (body.kind === "waiver") {
         const parsed = waiverSchema.safeParse(body);
@@ -89,32 +99,38 @@ export const feeController = {
       }
       const parsed = feeSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ fee: await feeService.create(parsed.data) }, 201);
+      const fee = await feeService.create(parsed.data);
+      await recordAudit({ module: "fees", action: "created", entity: "voucher", entityId: String(fee._id), summary: "Created fee voucher", after: { amount: fee.amount, status: fee.status, dueDate: fee.dueDate }, actor: session });
+      return jsonOk({ fee }, 201);
     } catch (e) {
       return fromServiceError(e);
     }
   },
 
   async update(req: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { session, error } = await requireAuth(["admin", "staff"], "fees.write");
     if (error) return error;
     try {
       const { id } = await ctx.params;
       const body = await req.json();
       const parsed = feeSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk({ fee: await feeService.update(id, parsed.data) });
+      const fee = await feeService.update(id, parsed.data);
+      await recordAudit({ module: "fees", action: "updated", entity: "voucher", entityId: id, summary: "Edited fee voucher", after: { amount: fee.amount, paidAmount: fee.paidAmount, status: fee.status }, actor: session });
+      return jsonOk({ fee });
     } catch (e) {
       return fromServiceError(e);
     }
   },
 
   async remove(_: Request, ctx: Ctx) {
-    const { error } = await requireAuth(["admin"]);
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
-      return jsonOk(await feeService.remove(id));
+      const result = await feeService.remove(id);
+      await recordAudit({ module: "fees", action: "deleted", entity: "voucher", entityId: id, summary: "Deleted fee voucher", actor: session });
+      return jsonOk(result);
     } catch (e) {
       return fromServiceError(e);
     }

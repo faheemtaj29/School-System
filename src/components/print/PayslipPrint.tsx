@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, QbLetterhead, fmtDate, usePrintData, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, QbLetterhead, fmtDate, usePrintData, type SchoolHeader, DocFoot } from "./PrintShell";
 import { amountInWords } from "./FeePrints";
 
 type PayLine = { head: string; amount: number };
@@ -185,6 +185,7 @@ export function PayslipPrintPage({ id }: { id: string }) {
             { label: "Principal / Head", role: "principal" },
             { label: "Employee's signature" },
           ]} />
+          <DocFoot school={data.school} />
         </section>
       ) : null}
     </PrintShell>

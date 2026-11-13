@@ -18,8 +18,11 @@ import {
   type IMarksComponent,
 } from "@/backend/models/ExamWorkflow";
 import { Settings } from "@/backend/models/Settings";
+import { Attendance } from "@/backend/models/Attendance";
+import { Fee } from "@/backend/models/Fee";
 import { Student } from "@/backend/models/Student";
-import { gpaPoints, gradeOf, remarkOf } from "@/backend/lib/grading";
+import { Subject } from "@/backend/models/Subject";
+import { isBoardClass, gpaPoints, gradeOf, remarkOf, supplyEligible } from "@/backend/lib/grading";
 import { setupRevision } from "@/backend/lib/setupHistory";
 import { ServiceError, type SessionUser } from "@/backend/types";
 import { resolveTeacher } from "@/backend/lib/portal";
@@ -27,6 +30,7 @@ import { validateRows } from "@/backend/services/examWorkflow.service";
 import type {
   DateSheetPlanInput,
   DateSheetSaveInput,
+  PaperHeadsInput,
   MarksSaveInput,
   RollNumberInput,
   StudentMarksSaveInput,
@@ -38,7 +42,7 @@ type ClassLean = {
   section: string;
   academicYear?: string;
   level?: number;
-  subjects?: { _id: Types.ObjectId; name: string; code: string; credits?: number }[];
+  subjects?: { _id: Types.ObjectId; name: string; code: string; credits?: number; markComponents?: IMarksComponent[] }[];
 };
 
 type StudentLean = {
@@ -202,7 +206,7 @@ async function loadSchedules(termId: string, classIds?: string[]) {
   const query: Record<string, unknown> = { termId };
   if (classIds?.length) query.classId = { $in: classIds };
   return ExamSchedule.find(query)
-    .populate("classId", "name section academicYear level branchCode")
+    .populate("classId", "name section academicYear level branchCode stage")
     .populate("rows.subjectId", "name code credits")
     .lean();
 }
@@ -232,6 +236,27 @@ function pickHead(h: Letterhead) {
 }
 
 export const examCenterService = {
+  /** Edit a paper's heads before marks entry; the subject becomes the reusable default. */
+  async savePaperHeads(data: PaperHeadsInput) {
+    await dbConnect();
+    const term = await loadTerm(data.termId);
+    if (term.status === "closed") throw new ServiceError("CONFLICT", "Closed results cannot be changed", 409);
+    const schedule = await ExamSchedule.findOne({ termId: data.termId, classId: data.classId });
+    if (!schedule) throw new ServiceError("NOT_FOUND", "Date sheet not found", 404);
+    const row = schedule.rows.find((item: { subjectId: unknown }) => String(item.subjectId) === data.subjectId);
+    if (!row) throw new ServiceError("NOT_FOUND", "Subject is not on this date sheet", 404);
+    if (await ExamMark.exists({ scheduleId: schedule._id, subjectId: data.subjectId })) {
+      throw new ServiceError("CONFLICT", "Marks are already entered. Change heads before entering marks.", 409);
+    }
+    const totalMarks = data.components.reduce((sum, part) => sum + part.maxMarks, 0);
+    const passRate = row.totalMarks ? row.passingMarks / row.totalMarks : 0.4;
+    row.components = data.components;
+    row.totalMarks = totalMarks;
+    row.passingMarks = Math.max(1, Math.ceil(totalMarks * passRate));
+    await schedule.save();
+    await Subject.updateOne({ _id: data.subjectId }, { $set: { markComponents: data.components } });
+    return { components: row.components, totalMarks: row.totalMarks, passingMarks: row.passingMarks };
+  },
   /**
    * Build (but don't save) a date sheet for each selected class: its subjects are placed on
    * consecutive working days between start and end date, skipping weekly off-days and holidays.
@@ -267,7 +292,7 @@ export const examCenterService = {
 
     const classes = sortClasses(
       (await ClassModel.find({ _id: { $in: data.classIds } })
-        .populate("subjects", "name code credits")
+        .populate("subjects", "name code credits markComponents")
         .lean()) as unknown as ClassLean[]
     );
     const existing = await ExamSchedule.find({ termId: data.termId, classId: { $in: data.classIds } })
@@ -305,9 +330,13 @@ export const examCenterService = {
             day: date ? DAY_NAMES[utcDay(date, "date").getUTCDay()] : "",
             startTime: data.startTime,
             endTime: data.endTime,
-            components: data.components,
-            totalMarks,
-            passingMarks,
+            components: subject.markComponents?.length ? subject.markComponents : data.components,
+            totalMarks: subject.markComponents?.length
+              ? subject.markComponents.reduce((sum, part) => sum + part.maxMarks, 0)
+              : totalMarks,
+            passingMarks: subject.markComponents?.length
+              ? Math.max(1, Math.ceil((subject.markComponents.reduce((sum, part) => sum + part.maxMarks, 0) * data.passPercent) / 100))
+              : passingMarks,
           };
         }),
       };
@@ -324,6 +353,38 @@ export const examCenterService = {
   async saveDateSheets(data: DateSheetSaveInput, actor?: { id?: string; name?: string }) {
     await dbConnect();
     const term = await loadTerm(data.termId);
+    const subjectHeads = new Map<string, IMarksComponent[]>();
+    const batchHeads = new Map<string, IMarksComponent[]>();
+    for (const sheet of data.schedules) for (const row of sheet.rows) {
+      if (!row.components.length) continue;
+      const prior = batchHeads.get(row.subjectId);
+      if (prior && JSON.stringify(prior) !== JSON.stringify(row.components)) {
+        throw new ServiceError("VALIDATION", "A subject has different marks heads in selected classes. Use the same heads before publishing.", 400);
+      }
+      batchHeads.set(row.subjectId, row.components);
+    }
+    for (const sheet of data.schedules) {
+      const existing = await ExamSchedule.findOne({ termId: data.termId, classId: sheet.classId }).lean();
+      if (!existing) continue;
+      for (const old of existing.rows as { subjectId: unknown; components?: IMarksComponent[]; totalMarks: number; passingMarks: number }[]) {
+        const row = sheet.rows.find((item) => item.subjectId === String(old.subjectId));
+        const changed = !row || JSON.stringify(old.components || []) !== JSON.stringify(row.components || []) ||
+          old.totalMarks !== row.totalMarks || old.passingMarks !== row.passingMarks;
+        if (changed && await ExamMark.exists({ scheduleId: existing._id, subjectId: old.subjectId })) {
+          throw new ServiceError("CONFLICT", "Marks have already been entered for this paper. Its marks setup cannot be changed from the date sheet.", 409);
+        }
+      }
+    }
+    for (const sheet of data.schedules) {
+      const existing = await ExamSchedule.findOne({ termId: data.termId, classId: sheet.classId }).select("rows.subjectId rows.components").lean();
+      for (const row of sheet.rows) {
+        if (!row.components.length) continue;
+        const previous = existing?.rows.find((item: { subjectId: unknown; components?: IMarksComponent[] }) => String(item.subjectId) === row.subjectId);
+        if (!previous || JSON.stringify(previous.components || []) !== JSON.stringify(row.components)) {
+          subjectHeads.set(row.subjectId, row.components);
+        }
+      }
+    }
     const saved: string[] = [];
     for (const sheet of data.schedules) {
       const rows = sheet.rows.map((row) => {
@@ -381,7 +442,15 @@ export const examCenterService = {
       );
       saved.push(sheet.classId);
     }
-    return { saved: saved.length };
+    if (subjectHeads.size) {
+      await Subject.bulkWrite([...subjectHeads].map(([id, markComponents]) => ({
+        updateOne: { filter: { _id: id }, update: { $set: { markComponents } } },
+      })));
+    }
+    const rolls = saved.length ? await this.assignRollNumbers({
+      termId: data.termId, classIds: saved, mode: "sequence", startFrom: 1001, prefix: "", overwrite: false,
+    }) : { issued: 0 };
+    return { saved: saved.length, rollsIssued: rolls.issued };
   },
 
   async dateSheetHistory(termId: string, classId: string) {
@@ -508,21 +577,65 @@ export const examCenterService = {
   },
 
   /** Everything needed to print roll number slips for the selected classes. */
-  async rollSlips(termId: string, classIds: string[]) {
+  async rollSlips(termId: string, classIds: string[], opts: { ignoreHolds?: boolean } = {}) {
     await dbConnect();
     const term = await loadTerm(termId);
+    const rules = await Settings.findOne().select("attendanceAlertPercent holdSlipsAttendance holdSlipsDues").lean();
+    const minAttendance = rules?.attendanceAlertPercent ?? 75;
+    const holdOn = term.status !== "closed" && !opts.ignoreHolds && Boolean(rules?.holdSlipsAttendance || rules?.holdSlipsDues);
     const schedules = await loadSchedules(termId, classIds);
     const heads = await letterheads();
     const classes = sortClasses(schedules.map((s) => ({ ...(s.classId as unknown as ClassLean), s })));
     const batches = [];
     for (const cls of classes) {
       const rollBy = new Map(((cls.s.rollNumbers || []) as RollLean[]).map((r) => [String(r.studentId), r.rollNo]));
+      const issuedIds = ((cls.s.rollNumbers || []) as RollLean[]).map((r) => r.studentId);
       const students = sortStudents(
-        (await Student.find({ classId: cls._id, status: "active" })
+        (await Student.find(term.status === "closed" ? { _id: { $in: issuedIds } } : { classId: cls._id, status: "active" })
           .select("firstName lastName admissionNo rollNumber parentName classId photoUpdatedAt dateOfBirth")
           .lean()) as unknown as StudentLean[],
         (s) => rollBy.get(String(s._id))
       );
+      // Eligibility: who may sit the paper. Held students are listed, not printed.
+      const held: { _id: string; name: string; rollNo: string; reasons: string[] }[] = [];
+      let printable = students;
+      if (holdOn) {
+        const ids = students.map((s) => s._id);
+        const reasonsBy = new Map<string, string[]>();
+        const note = (id: unknown, text: string) => reasonsBy.set(String(id), [...(reasonsBy.get(String(id)) || []), text]);
+        if (rules?.holdSlipsAttendance) {
+          const days = await Attendance.find({ classId: cls._id, date: { $lte: term.endDate } }).select("records").lean();
+          const tally = new Map<string, { attended: number; counted: number }>();
+          for (const day of days as unknown as { records: { studentId: unknown; status: string }[] }[]) {
+            for (const r of day.records) {
+              if (r.status === "excused") continue;
+              const t = tally.get(String(r.studentId)) || { attended: 0, counted: 0 };
+              t.counted += 1;
+              if (r.status !== "absent") t.attended += 1;
+              tally.set(String(r.studentId), t);
+            }
+          }
+          for (const s of students) {
+            const t = tally.get(String(s._id));
+            if (!t || !t.counted) continue;
+            const pct = Math.round((t.attended / t.counted) * 100);
+            if (pct < minAttendance) note(s._id, `Attendance ${pct}% (needs ${minAttendance}%)`);
+          }
+        }
+        if (rules?.holdSlipsDues) {
+          const dues = await Fee.aggregate<{ _id: Types.ObjectId; due: number }>([
+            { $match: { studentId: { $in: ids }, status: { $in: ["pending", "partial", "overdue"] }, dueDate: { $lte: term.startDate } } },
+            { $group: { _id: "$studentId", due: { $sum: { $subtract: ["$amount", { $ifNull: ["$paidAmount", 0] }] } } } },
+          ]);
+          for (const d of dues) if (d.due > 0) note(d._id, `Fee due ${Math.round(d.due)}`);
+        }
+        for (const s of students) {
+          const reasons = reasonsBy.get(String(s._id));
+          if (reasons) held.push({ _id: String(s._id), name: fullName(s), rollNo: rollBy.get(String(s._id)) || "", reasons });
+        }
+        const heldIds = new Set(held.map((h) => h._id));
+        printable = students.filter((s) => !heldIds.has(String(s._id)));
+      }
       const papers = (cls.s.rows as unknown as ScheduleRowLean[])
         .map((r) => ({
           subject: subjectOf(r).name,
@@ -540,7 +653,8 @@ export const examCenterService = {
         branchCode: (cls as { branchCode?: string }).branchCode || "",
         head: pickHead(heads((cls as { branchCode?: string }).branchCode)),
         papers,
-        students: students.map((s) => ({
+        held,
+        students: printable.map((s) => ({
           _id: String(s._id),
           name: fullName(s),
           fatherName: s.parentName || "",
@@ -554,6 +668,7 @@ export const examCenterService = {
       // The campus letterhead of the (first) class; each batch also carries its own.
       school: pickHead(heads(batches[0]?.branchCode)),
       term: { name: term.name, academicYear: term.academicYear },
+      holdsApplied: holdOn,
       batches,
     };
   },
@@ -598,6 +713,54 @@ export const examCenterService = {
         };
       }),
       final: (await loadTerm(termId)).status === "closed",
+    };
+  },
+
+  /** One class register for a term, backed by the same marks used by cards and annual results. */
+  async resultRegister(termId: string, classId: string, scope: MarkScope = null) {
+    await dbConnect();
+    const [term, schedule] = await Promise.all([
+      loadTerm(termId),
+      loadSchedules(termId, [classId]).then((items) => items[0]),
+    ]);
+    if (!schedule) throw new ServiceError("NOT_FOUND", "No date sheet for this class in the term", 404);
+    const papers = (schedule.rows as unknown as ScheduleRowLean[])
+      .filter((row) => canMark(scope, classId, subjectOf(row)._id))
+      .map((row) => ({
+        subject: subjectOf(row),
+        components: componentsOf(row),
+        totalMarks: row.totalMarks,
+        passingMarks: row.passingMarks,
+      }));
+    if (!papers.length) throw new ServiceError("FORBIDDEN", "You have no papers to mark in this class", 403);
+    const rollBy = new Map(((schedule.rollNumbers || []) as RollLean[]).map((r) => [String(r.studentId), r.rollNo]));
+    const marks = (await ExamMark.find({ scheduleId: schedule._id, subjectId: { $in: papers.map((p) => p.subject._id) } }).lean()) as unknown as MarkLean[];
+    const students = sortStudents(
+      (await Student.find({ $or: [{ classId }, { _id: { $in: [...marks.map((m) => m.studentId), ...((schedule.rollNumbers || []) as RollLean[]).map((r) => r.studentId)] } }] })
+        .select("firstName lastName admissionNo rollNumber classId")
+        .lean()) as unknown as StudentLean[],
+      (student) => rollBy.get(String(student._id))
+    );
+    const markBy = new Map(marks.map((m) => [`${m.studentId}:${m.subjectId}`, m]));
+    return {
+      term: { _id: String(term._id), name: term.name, academicYear: term.academicYear, status: term.status },
+      classId,
+      classLabel: classLabel(schedule.classId as unknown as ClassLean),
+      papers,
+      students: students.map((student) => ({
+        _id: String(student._id),
+        name: fullName(student),
+        admissionNo: student.admissionNo,
+        rollNo: rollBy.get(String(student._id)) || student.rollNumber || "",
+        results: Object.fromEntries(papers.map((paper) => {
+          const mark = markBy.get(`${student._id}:${paper.subject._id}`);
+          return [paper.subject._id, {
+            marks: Object.fromEntries((mark?.marks || []).map((part) => [part.key, part.obtained])),
+            absent: mark?.absent || false,
+            saved: Boolean(mark),
+          }];
+        })),
+      })),
     };
   },
 
@@ -726,9 +889,15 @@ export const examCenterService = {
     );
     if (!row) throw new ServiceError("NOT_FOUND", "This subject is not on the class date sheet", 404);
     const components = componentsOf(row);
-    const enrolled = new Set(
-      (await Student.find({ classId: data.classId }).select("_id").lean()).map((s) => String(s._id))
-    );
+    const [currentStudents, historicalMarks] = await Promise.all([
+      Student.find({ classId: data.classId }).select("_id").lean(),
+      ExamMark.find({ scheduleId: schedule._id, subjectId: data.subjectId }).select("studentId").lean(),
+    ]);
+    const enrolled = new Set([
+      ...currentStudents.map((student) => String(student._id)),
+      ...historicalMarks.map((mark) => String(mark.studentId)),
+      ...((schedule.rollNumbers || []) as RollLean[]).map((roll) => String(roll.studentId)),
+    ]);
 
     // Marks already entered: any change is kept in the history; once results are final it needs a reason.
     const existing = (await ExamMark.find({
@@ -816,7 +985,7 @@ export const examCenterService = {
           results: all.map((m) => ({
             studentId: m.studentId,
             marks: m.total,
-            grade: gradeOf(row.totalMarks ? (m.total / row.totalMarks) * 100 : 0),
+            grade: gradeOf(row.totalMarks ? (m.total / row.totalMarks) * 100 : 0, row.totalMarks ? (row.passingMarks / row.totalMarks) * 100 : 40),
           })),
           sourceKey,
         },
@@ -832,7 +1001,7 @@ export const examCenterService = {
     await dbConnect();
     const term = await loadTerm(termId);
     const schedules = await loadSchedules(termId, classIds);
-    const settings = await Settings.findOne().select("institutionType passPercent").lean();
+    const settings = await Settings.findOne().select("institutionType passPercent supplyMaxSubjects").lean();
     const heads = await letterheads();
     const university = ["college", "university"].includes(settings?.institutionType || "");
     const classes = sortClasses(schedules.map((s) => ({ ...(s.classId as unknown as ClassLean), s })));
@@ -843,13 +1012,14 @@ export const examCenterService = {
         .map((r) => ({ ...subjectOf(r), totalMarks: r.totalMarks, passingMarks: r.passingMarks, components: componentsOf(r), examDate: r.examDate }))
         .sort((a, b) => (a.examDate?.getTime() ?? Infinity) - (b.examDate?.getTime() ?? Infinity));
       const rollBy = new Map(((cls.s.rollNumbers || []) as RollLean[]).map((r) => [String(r.studentId), r.rollNo]));
+      const marks = (await ExamMark.find({ scheduleId: cls.s._id }).lean()) as unknown as MarkLean[];
+      const historicalIds = [...marks.map((mark) => mark.studentId), ...((cls.s.rollNumbers || []) as RollLean[]).map((roll) => roll.studentId)];
       const students = sortStudents(
-        (await Student.find({ classId: cls._id, status: "active" })
+        (await Student.find({ $or: [{ classId: cls._id }, { _id: { $in: historicalIds } }] })
           .select("firstName lastName admissionNo rollNumber parentName classId photoUpdatedAt dateOfBirth")
           .lean()) as unknown as StudentLean[],
         (s) => rollBy.get(String(s._id))
       );
-      const marks = (await ExamMark.find({ scheduleId: cls.s._id }).lean()) as unknown as MarkLean[];
       const markBy = new Map(marks.map((m) => [`${m.studentId}:${m.subjectId}`, m]));
 
       const cards = students.map((s) => {
@@ -863,13 +1033,15 @@ export const examCenterService = {
           const m = markBy.get(`${s._id}:${row._id}`);
           const obtained = m && !m.absent ? m.total : 0;
           const percent = row.totalMarks ? (obtained / row.totalMarks) * 100 : 0;
+          // Each paper carries its own pass mark; grade and grade points follow it.
+          const rowPass = row.totalMarks ? (row.passingMarks / row.totalMarks) * 100 : 40;
           const status = !m ? "pending" : m.absent ? "absent" : obtained >= row.passingMarks ? "pass" : "fail";
           if (status === "pending") pending += 1;
           if (status === "fail" || status === "absent") failed += 1;
           grandMax += row.totalMarks;
           grandObtained += obtained;
           creditSum += row.credits;
-          pointSum += gpaPoints(percent) * row.credits;
+          pointSum += gpaPoints(percent, rowPass) * row.credits;
           return {
             subjectId: row._id,
             name: row.name,
@@ -885,8 +1057,8 @@ export const examCenterService = {
             })),
             obtained,
             percent: Math.round(percent * 10) / 10,
-            grade: status === "absent" ? "ABS" : gradeOf(percent),
-            gpa: gpaPoints(percent),
+            grade: status === "absent" ? "ABS" : gradeOf(percent, rowPass),
+            gpa: gpaPoints(percent, rowPass),
             status,
           };
         });
@@ -906,9 +1078,11 @@ export const examCenterService = {
           totalMarks: grandMax,
           obtained: Math.round(grandObtained * 10) / 10,
           percent: Math.round(percent * 100) / 100,
-          grade: gradeOf(percent),
+          // A failed result never carries a passing letter grade, however high the total.
+          grade: failed ? "F" : gradeOf(percent, settings?.passPercent ?? 40),
           gpa: creditSum ? Math.round((pointSum / creditSum) * 100) / 100 : 0,
           failedSubjects: failed,
+          supply: supplyEligible(failed, settings?.supplyMaxSubjects ?? 2),
           pendingSubjects: pending,
           result: pending === rows.length ? "PENDING" : passed ? "PASS" : pending ? "INCOMPLETE" : "FAIL",
           remarks: remarkOf(percent, passed),
@@ -928,6 +1102,7 @@ export const examCenterService = {
       batches.push({
         classId: String(cls._id),
         classLabel: classLabel(cls),
+        boardClass: isBoardClass(cls as { stage?: string; name?: string }),
         branchCode: (cls as { branchCode?: string }).branchCode || "",
         head: pickHead(heads((cls as { branchCode?: string }).branchCode)),
         subjects: rows.map((r) => ({
@@ -956,8 +1131,174 @@ export const examCenterService = {
       // The campus letterhead of the (first) class; each batch also carries its own.
       school: pickHead(heads(batches[0]?.branchCode)),
       term: { name: term.name, academicYear: term.academicYear, type: term.examTypeId?.name || "" },
+      passPercent: settings?.passPercent ?? 40,
       showGpa: university,
       batches,
+    };
+  },
+
+  /**
+   * Final (annual) result: every term of the academic year, combined by each term's
+   * weight %. Per subject and overall. A term with no marks yet is left out of the
+   * average and flagged, so the card never shows a false pass or fail.
+   */
+  async finalResult(academicYear: string, classId: string) {
+    await dbConnect();
+    const terms = (await ExamTerm.find({ academicYear, status: { $ne: "draft" }, weightPercent: { $gt: 0 } })
+      .sort({ startDate: 1 })
+      .lean()) as unknown as { _id: Types.ObjectId; name: string; weightPercent: number }[];
+    if (!terms.length) throw new ServiceError("NOT_FOUND", `No active exam terms with a weight for ${academicYear}`, 404);
+
+    const cls = (await ClassModel.findById(classId).select("name section academicYear level branchCode stage").lean()) as unknown as
+      (ClassLean & { branchCode?: string; stage?: string }) | null;
+    if (!cls) throw new ServiceError("NOT_FOUND", "Class not found", 404);
+
+    const settings = await Settings.findOne().select("institutionType passPercent supplyMaxSubjects").lean();
+    const passPercent = settings?.passPercent ?? 40;
+    const supplyMax = settings?.supplyMaxSubjects ?? 2;
+    const heads = await letterheads();
+    const university = ["college", "university"].includes(settings?.institutionType || "");
+
+    const schedules = (await ExamSchedule.find({ termId: { $in: terms.map((t) => t._id) }, classId })
+      .populate("rows.subjectId", "name code credits")
+      .lean()) as unknown as { _id: Types.ObjectId; termId: Types.ObjectId; rows: ScheduleRowLean[]; rollNumbers?: RollLean[] }[];
+    const scheduleByTerm = new Map(schedules.map((s) => [String(s.termId), s]));
+    const rollByStudent = new Map<string, string>();
+    for (const term of terms) for (const roll of scheduleByTerm.get(String(term._id))?.rollNumbers || []) {
+      if (!rollByStudent.has(String(roll.studentId))) rollByStudent.set(String(roll.studentId), roll.rollNo);
+    }
+    const marks = (await ExamMark.find({ scheduleId: { $in: schedules.map((s) => s._id) } }).lean()) as unknown as (MarkLean & {
+      scheduleId: Types.ObjectId;
+    })[];
+    const markBy = new Map(marks.map((m) => [`${m.scheduleId}:${m.studentId}:${m.subjectId}`, m]));
+
+    const historicalIds = [...marks.map((mark) => mark.studentId), ...schedules.flatMap((schedule) => (schedule.rollNumbers || []).map((roll) => roll.studentId))];
+    const students = sortStudents(
+      (await Student.find({ $or: [{ classId }, { _id: { $in: historicalIds } }] })
+        .select("firstName lastName admissionNo rollNumber parentName classId dateOfBirth photoUpdatedAt")
+        .lean()) as unknown as StudentLean[]
+    );
+
+    // Subjects across all terms, first-seen order.
+    const subjectInfo = new Map<string, { name: string; code: string; credits: number }>();
+    for (const s of schedules) {
+      for (const row of s.rows) {
+        const info = subjectOf(row);
+        if (!subjectInfo.has(info._id)) subjectInfo.set(info._id, info);
+      }
+    }
+
+    const round1 = (n: number) => Math.round(n * 10) / 10;
+    const cards = students.map((st) => {
+      const termTotals = terms.map((t) => {
+        const sched = scheduleByTerm.get(String(t._id));
+        let max = 0;
+        let got = 0;
+        let seen = 0;
+        for (const row of sched?.rows || []) {
+          const m = markBy.get(`${sched!._id}:${st._id}:${subjectOf(row)._id}`);
+          if (!m) continue;
+          seen += 1;
+          max += row.totalMarks;
+          got += m.absent ? 0 : m.total;
+        }
+        return { termId: String(t._id), name: t.name, weight: t.weightPercent, percent: sched?.rows.length && seen === sched.rows.length && max ? round1((got / max) * 100) : null, entered: seen };
+      });
+
+      let creditSum = 0;
+      let pointSum = 0;
+      let failed = 0;
+      const subjects = [...subjectInfo.entries()].map(([subjectId, info]) => {
+        let weighted = 0;
+        let weightSum = 0;
+        const perTerm = terms.map((t) => {
+          const sched = scheduleByTerm.get(String(t._id));
+          const row = sched?.rows.find((r) => subjectOf(r)._id === subjectId);
+          const m = row ? markBy.get(`${sched!._id}:${st._id}:${subjectId}`) : undefined;
+          // The actual marks of this term, part by part (written, viva, practical…), for the detailed card.
+          type Cell = {
+            termId: string;
+            percent: number | null;
+            max: number | null;
+            obtained: number | null;
+            absent: boolean;
+            components: { key: string; label: string; maxMarks: number; obtained: number | null }[];
+          };
+          if (!row || !m) {
+            const empty: Cell = { termId: String(t._id), percent: null, max: row?.totalMarks ?? null, obtained: null, absent: false, components: [] };
+            return empty;
+          }
+          const percent = row.totalMarks ? ((m.absent ? 0 : m.total) / row.totalMarks) * 100 : 0;
+          weighted += percent * t.weightPercent;
+          weightSum += t.weightPercent;
+          const cell: Cell = {
+            termId: String(t._id),
+            percent: round1(percent),
+            max: row.totalMarks,
+            obtained: m.absent ? 0 : m.total,
+            absent: Boolean(m.absent),
+            components: componentsOf(row).map((c) => ({
+              key: c.key,
+              label: c.label,
+              maxMarks: c.maxMarks,
+              obtained: m.absent ? null : m.marks.find((x) => x.key === c.key)?.obtained ?? null,
+            })),
+          };
+          return cell;
+        });
+        const percent = weightSum ? weighted / weightSum : null;
+        if (percent !== null) {
+          creditSum += info.credits;
+          pointSum += gpaPoints(percent, passPercent) * info.credits;
+          if (Math.round(percent * 10) / 10 < passPercent) failed += 1;
+        }
+        return { subjectId, name: info.name, code: info.code, credits: info.credits, terms: perTerm, percent: percent === null ? null : round1(percent), grade: percent === null ? "—" : gradeOf(percent, passPercent) };
+      });
+
+      const entered = termTotals.filter((t) => t.percent !== null);
+      const weightSum = entered.reduce((s, t) => s + t.weight, 0);
+      const percent = weightSum ? entered.reduce((s, t) => s + (t.percent as number) * t.weight, 0) / weightSum : 0;
+      const pendingTerms = termTotals.length - entered.length;
+      const passed = failed === 0 && round1(percent) >= passPercent;
+      return {
+        student: {
+          _id: String(st._id),
+          name: fullName(st),
+          fatherName: st.parentName || "",
+          admissionNo: st.admissionNo,
+          rollNo: rollByStudent.get(String(st._id)) || st.rollNumber || "",
+          photoUrl: photoUrl("student", st._id, st.photoUpdatedAt),
+          dateOfBirth: st.dateOfBirth ? isoDay(st.dateOfBirth) : "",
+        },
+        terms: termTotals,
+        subjects,
+        percent: round1(percent),
+        grade: !entered.length ? "—" : failed ? "F" : gradeOf(percent, passPercent),
+        gpa: creditSum ? Math.round((pointSum / creditSum) * 100) / 100 : 0,
+        failedSubjects: failed,
+        supply: supplyEligible(failed, supplyMax),
+        pendingTerms,
+        result: !entered.length ? "PENDING" : pendingTerms ? "INCOMPLETE" : passed ? "PASS" : "FAIL",
+        remarks: entered.length ? remarkOf(percent, passed) : "",
+        position: 0,
+      };
+    });
+
+    const ranked = cards.filter((c) => c.pendingTerms === 0).sort((a, b) => b.percent - a.percent);
+    ranked.forEach((c, i) => {
+      c.position = i > 0 && c.percent === ranked[i - 1].percent ? ranked[i - 1].position : i + 1;
+    });
+
+    return {
+      school: pickHead(heads(cls.branchCode)),
+      academicYear,
+      classLabel: classLabel(cls),
+      boardClass: isBoardClass(cls),
+      passPercent,
+      showGpa: university,
+      terms: terms.map((t) => ({ _id: String(t._id), name: t.name, weight: t.weightPercent })),
+      subjects: [...subjectInfo.entries()].map(([id, i]) => ({ _id: id, name: i.name, code: i.code })),
+      cards,
     };
   },
 

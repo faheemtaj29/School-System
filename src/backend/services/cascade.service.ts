@@ -1,9 +1,7 @@
 /**
- * Deleting a person removes them everywhere: a student's challans, receipts and their
- * accounting entries, attendance marks, exam marks, enrolments and logins; a teacher's
- * payslips (and salary entries), leave, timetable periods and login. References that other
- * records still need (class teacher, invigilator, course teacher) are cleared, not deleted.
- * `impact` counts what will go so the screen can ask for confirmation first.
+ * Normal student deletion is blocked once academic or financial activity exists;
+ * leaving/strike-off preserves that history. An unlinked student draft can be
+ * removed. Teacher deletion still cascades related records after impact review.
  */
 import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
@@ -21,6 +19,8 @@ import { StudentLeaveRequest } from "@/backend/models/StudentLeave";
 import { LedgerEntry, type LedgerSource } from "@/backend/models/Ledger";
 import { MessageLog } from "@/backend/models/Messaging";
 import { Student } from "@/backend/models/Student";
+import { Admission } from "@/backend/models/Site";
+import { SemesterRegistration } from "@/backend/models/SemesterRegistration";
 import { Teacher } from "@/backend/models/Teacher";
 import { User } from "@/backend/models/User";
 import { ServiceError } from "@/backend/types";
@@ -38,16 +38,28 @@ const oid = (id: string) => new Types.ObjectId(id);
 export const cascadeService = {
   async studentImpact(id: string) {
     await dbConnect();
-    const student = await Student.findById(id).select("firstName lastName").lean();
+    const student = await Student.findById(id).select("firstName lastName sourceAdmissionId").lean();
     if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
-    const [fees, paid, attendance, marks, leaves] = await Promise.all([
+    const [fees, paid, attendance, marks, leaves, legacyResults, rollSlips, semesters, admissions, enrollments, diplomas, quizzes, hostel, notes, messages] = await Promise.all([
       Fee.countDocuments({ studentId: id }),
       Fee.countDocuments({ studentId: id, paidAmount: { $gt: 0 } }),
       Attendance.countDocuments({ "records.studentId": oid(id) }),
       ExamMark.countDocuments({ studentId: id }),
       StudentLeaveRequest.countDocuments({ studentId: id }),
+      Exam.countDocuments({ "results.studentId": oid(id) }),
+      ExamSchedule.countDocuments({ "rollNumbers.studentId": oid(id) }),
+      SemesterRegistration.countDocuments({ studentId: id }),
+      Admission.countDocuments({ studentId: id }),
+      Enrollment.countDocuments({ studentId: id }),
+      Diploma.countDocuments({ studentId: id }),
+      QuizAttempt.countDocuments({ studentId: id }),
+      HostelAllocation.countDocuments({ studentId: id }),
+      StudentNote.countDocuments({ studentId: id }),
+      MessageLog.countDocuments({ studentId: id }),
     ]);
-    return { name: `${student.firstName} ${student.lastName}`, fees, paidFees: paid, attendanceDays: attendance, examMarks: marks, leaveRequests: leaves };
+    return { name: `${student.firstName} ${student.lastName}`, fees, paidFees: paid, attendanceDays: attendance, examMarks: marks, leaveRequests: leaves,
+      legacyResults, rollSlips, semesters, admissions, enrollments, diplomas, quizzes, hostel, notes, messages,
+      protected: Boolean(student.sourceAdmissionId || fees + attendance + marks + leaves + legacyResults + rollSlips + semesters + admissions + enrollments + diplomas + quizzes + hostel + notes + messages) };
   },
 
   async removeStudent(id: string) {
@@ -55,6 +67,8 @@ export const cascadeService = {
     const student = await Student.findById(id).lean();
     if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
     const sid = oid(id);
+    const historical = await this.studentImpact(id);
+    if (historical.protected) throw new ServiceError("CONFLICT", "This student has session, fee, attendance, or exam records. Mark them inactive instead of deleting their history.", 409);
     const feeIds = (await Fee.find({ studentId: id }).select("_id").lean()).map((f) => String(f._id));
     const vouchers = await purgePostings("fee", feeIds);
     const [fees, attendance, marks, leaves] = await Promise.all([
@@ -80,6 +94,7 @@ export const cascadeService = {
     }
     if (logins.length) await User.deleteMany({ _id: { $in: logins }, role: { $in: ["student", "parent"] } });
     await Student.deleteOne({ _id: student._id });
+    await Admission.updateMany({ studentId: sid }, { $unset: { studentId: 1, enrollmentStartedAt: 1, "challan.feeId": 1 }, $set: { status: "offered" } });
     return {
       ok: true,
       removed: { fees: fees.deletedCount || 0, vouchers, attendanceSheets: attendance.modifiedCount || 0, examMarks: marks.deletedCount || 0, leaveRequests: leaves.deletedCount || 0, logins: logins.length },

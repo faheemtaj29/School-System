@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, Hero, NameCell, PaginationControls, Panel, StatusBadge, inputClass, usePaginatedList } from "@/components/ui";
 import { ExamForm } from "@/components/forms/SchoolForms";
 import { ExamCenter, type ExamStep } from "@/components/exams/ExamCenter";
+import { FinalResult } from "@/components/exams/FinalResult";
 import { SetupHistory } from "@/components/SetupHistory";
 import {
   ClassItem,
@@ -20,10 +21,10 @@ import {
 } from "@/lib/types";
 
 /* ─── local types ─────────────────────────────────────────────── */
-type WorkflowTab = "center" | "results" | "types" | "terms";
+type WorkflowTab = "center" | "results" | "final" | "types" | "terms";
 
 const CENTER_STEPS: ExamStep[] = ["datesheet", "slips", "marks", "results"];
-const OTHER_TABS: WorkflowTab[] = ["results", "types", "terms"];
+const OTHER_TABS: WorkflowTab[] = ["results", "final", "types", "terms"];
 
 type MarkComponents = {
   theory: number;
@@ -228,17 +229,20 @@ export default function ExamsPage() {
         onAction={tab === "results" ? () => { setEditing(null); setOpen(true); } : undefined}
       />
 
-      <div className="tabs">
-        <button type="button" className={`tab${tab === "center" ? " active" : ""}`} onClick={() => setTab("center")}>Exam Center</button>
-        <button type="button" className={`tab${tab === "results" ? " active" : ""}`} onClick={() => setTab("results")}>Results Register</button>
-        <button type="button" className={`tab${tab === "types" ? " active" : ""}`} onClick={() => setTab("types")}>Exam Types</button>
-        <button type="button" className={`tab${tab === "terms" ? " active" : ""}`} onClick={() => setTab("terms")}>Terms</button>
+      <div className="tabs exam-tabs" aria-label="Exam sections">
+        <button type="button" aria-pressed={tab === "center"} className={`tab${tab === "center" ? " active" : ""}`} onClick={() => setTab("center")}>Exam Center</button>
+        <button type="button" aria-pressed={tab === "results"} className={`tab${tab === "results" ? " active" : ""}`} onClick={() => setTab("results")}>Results Register</button>
+        <button type="button" aria-pressed={tab === "final"} className={`tab${tab === "final" ? " active" : ""}`} onClick={() => setTab("final")}>Final Result</button>
+        <button type="button" aria-pressed={tab === "types"} className={`tab${tab === "types" ? " active" : ""}`} onClick={() => setTab("types")}>Exam Types</button>
+        <button type="button" aria-pressed={tab === "terms"} className={`tab${tab === "terms" ? " active" : ""}`} onClick={() => setTab("terms")}>Terms</button>
       </div>
 
       {workflowErr ? <div className="alert err">{workflowErr}</div> : null}
       {workflowMsg ? <div className="alert ok">{workflowMsg}</div> : null}
 
       {tab === "center" && role ? <ExamCenter step={step} onStep={setStep} role={role} /> : null}
+
+      {tab === "final" ? <FinalResult terms={terms} classes={classes} /> : null}
 
       {/* ── MARK SHEET TAB ─────────────────────────────────────── */}
       {tab === "results" ? (
@@ -250,13 +254,15 @@ export default function ExamsPage() {
                 const d = dayMonth(exam.date);
                 const upcoming = new Date(exam.date) >= new Date();
                 return (
-                  <div className="exam-card" key={exam._id} onClick={() => setSelectedId(exam._id)} style={{ cursor: "pointer", borderColor: selected?._id === exam._id ? "var(--jade)" : "var(--line)" }}>
-                    <div className="exam-date"><b>{d.day}</b><span>{d.month}</span></div>
-                    <div className="exam-info">
-                      <div className="et">{exam.title}</div>
-                      <div className="es">{labelOfClass(exam.classId as never)} · {typeof exam.subjectId === "object" ? exam.subjectId.name : exam.subjectId} · {exam.maxMarks} marks</div>
-                    </div>
-                    <span className={`badge ${upcoming ? "leave" : "present"}`}>{upcoming ? "upcoming" : exam.examType}</span>
+                  <div className={`exam-card${selected?._id === exam._id ? " selected" : ""}`} key={exam._id}>
+                    <button type="button" className="exam-card-select" aria-pressed={selected?._id === exam._id} onClick={() => setSelectedId(exam._id)}>
+                      <span className="exam-date"><b>{d.day}</b><span>{d.month}</span></span>
+                      <span className="exam-info">
+                        <span className="et">{exam.title}</span>
+                        <span className="es">{labelOfClass(exam.classId as never)} · {typeof exam.subjectId === "object" ? exam.subjectId.name : exam.subjectId} · {exam.maxMarks} marks</span>
+                      </span>
+                      <span className={`badge ${upcoming ? "leave" : "present"}`}>{upcoming ? "upcoming" : exam.examType}</span>
+                    </button>
                     <div className="row-actions">
                       <button type="button" className="link-btn" onClick={(ev) => { ev.stopPropagation(); setEditing(exam); setOpen(true); }}>Edit</button>
                       <button type="button" className="link-btn danger" onClick={(ev) => { ev.stopPropagation(); remove(exam._id); }}>Delete</button>

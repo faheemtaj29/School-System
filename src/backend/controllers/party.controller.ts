@@ -2,7 +2,6 @@
  * Party (Customer/Supplier) HTTP handlers.
  */
 import {
-  firstZodError,
   fromServiceError,
   jsonError,
   jsonOk,
@@ -13,7 +12,7 @@ import { duplicateService } from "@/backend/services/duplicate.service";
 
 export const partyController = {
   async list(req: Request) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "accounting.read");
     if (error) return error;
     try {
       const url = new URL(req.url);
@@ -31,7 +30,7 @@ export const partyController = {
   },
 
   async create(req: Request) {
-    const { error } = await requireAuth(["admin"]);
+    const { error } = await requireAuth(["admin"], "accounting.write");
     if (error) return error;
     try {
       const body = await req.json();
@@ -81,7 +80,7 @@ export const partyController = {
   },
 
   async match(req: Request) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "accounting.read");
     if (error) return error;
     try {
       const body = await req.json();
@@ -95,7 +94,7 @@ export const partyController = {
   },
 
   async checkDuplicate(req: Request) {
-    const { error } = await requireAuth(["admin", "staff"]);
+    const { error } = await requireAuth(["admin", "staff"], "accounting.read");
     if (error) return error;
     try {
       const body = await req.json();

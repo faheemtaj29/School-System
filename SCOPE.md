@@ -50,3 +50,17 @@ Transport · Hostel · Certificate generator · Advanced RBAC
 ---
 
 _See `STRUCTURE.md` and `src/backend/README.md` for code layout._
+
+## Added later (current state)
+
+- Roles/permissions (RBAC) and an audit trail: fees, accounting, inventory, HR (leave, payroll), attendance, teachers, staff, students, classes, exams.
+- Result rules: fail in any subject = FAIL; supply eligibility (Settings: "Supply allowed up to"); pass mark from Settings; board classes (9–12) noted as internal exams.
+- Documents: result cards, final result cards, transcript, certificates, vouchers, ledgers, statements (income, balance sheet, cash flow, trial balance) — every one with school header, footer, QR and Code128 barcode.
+- Send any document as PDF by WhatsApp, email or download (needs Chrome/Edge on the server; SMTP in .env.local for email).
+- Fees: monthly billing, advance, **family payment** (one receipt for all of a parent's children) and family ledger.
+- Campus Ops: edit buttons everywhere, transport routes with student assignment and fee billing.
+- Front Desk: visitor gate pass and admission inquiries.
+- Homework & diary.
+- Inventory: barcode labels (single, multiple, A4 sticker sheet).
+- Assistant (in app, accountant/teacher/staff modes, no outside AI) with a data error finder; website chat + WhatsApp button + live agent inbox.
+- Deployment: see DEPLOY.md (school PC + Cloudflare Tunnel, `deploy\update.bat` for updates).

@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader } from "./PrintShell";
+import { DocumentSigns, PrintShell, fmtDate, usePrintData, QbLetterhead, type SchoolHeader, DocFoot } from "./PrintShell";
 import { amountInWords } from "./FeePrints";
 
 type Item = { sku: string; name: string; unit: string; quantity: number; rate: number; amount: number; description?: string };
@@ -165,6 +165,7 @@ export function StockVoucherPrintPage({ id }: { id: string }) {
             { label: isTransfer ? "Received by (destination)" : "Approved by", role: isTransfer ? "receiver" : "approvedBy" },
             { label: isPurchase || isTransfer ? "Store keeper" : "Customer's signature", role: isPurchase || isTransfer ? "storeKeeper" : undefined },
           ]} />
+          <DocFoot school={data.school} code={v.number} />
         </section>
       ) : null}
     </PrintShell>

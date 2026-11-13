@@ -3,8 +3,8 @@ import { z } from "zod";
 export const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(6),
-  /** When set, the account must match this portal (admin may use any). */
-  expectedRole: z.enum(["admin", "teacher", "student", "staff", "parent"]).optional(),
+  /** When set, the account must match this portal. */
+  expectedRole: z.enum(["admin", "teacher", "student", "staff", "parent", "accounts", "admissions", "front_desk"]).optional(),
 });
 
 export const studentSignupSchema = z

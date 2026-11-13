@@ -1,6 +1,6 @@
 "use client";
 
-import { DocumentSigns, PrintShell, QbLetterhead, fmtDate, usePrintData, type SchoolHeader } from "./PrintShell";
+import { DocFoot, DocumentSigns, PrintShell, QbLetterhead, fmtDate, usePrintData, type SchoolHeader } from "./PrintShell";
 import { amountInWords } from "./FeePrints";
 
 type Row = { month: string; basic: number; allowances: number; gross: number; exempt: number; taxable: number; tax: number; status: string };
@@ -134,6 +134,7 @@ export function TaxCertificatePrintPage({ query }: { query: string }) {
             { label: "Principal / Head", role: "principal" },
             { label: "Employee's signature" },
           ]} />
+          <DocFoot school={data.employer} />
         </section>
       ) : null}
     </PrintShell>

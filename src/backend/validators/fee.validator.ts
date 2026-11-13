@@ -6,6 +6,7 @@ export const feeLineSchema = z.object({
 });
 
 export const feeSchema = z.object({
+  sourceAdmissionId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
   studentId: z.string().min(1),
   /** Optional summary title — derived from heads when omitted. */
   title: z.string().optional().or(z.literal("")),
@@ -52,6 +53,8 @@ export const collectFeeSchema = z.object({
 });
 
 export const feeStructureSchema = z.object({
+  admissionLines: z.array(feeLineSchema).optional(),
+  admissionDueDays: z.coerce.number().int().min(1).max(90).optional(),
   classes: z.array(z.object({
     classId: z.string().regex(/^[a-f\d]{24}$/i, "Invalid class ID"),
     lines: z.array(feeLineSchema),

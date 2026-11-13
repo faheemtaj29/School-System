@@ -1,10 +1,22 @@
 import Link from "next/link";
 import { siteService } from "@/backend/services/site.service";
+import HomeSlider from "@/components/HomeSlider";
 
 export const dynamic = "force-dynamic";
 
 export default async function HomePage() {
-  const { content, courses, branches, currency } = await siteService.publicData();
+  const { content, courses, branches, currency, publicStats } = await siteService.publicData();
+  const slides = content.slides?.filter((slide: { imageUrl: string; title: string }) => slide.imageUrl && slide.title)
+    .map((slide: { imageUrl: string; title: string; subtitle?: string; credit?: string }) => ({
+      imageUrl: String(slide.imageUrl),
+      title: String(slide.title),
+      subtitle: slide.subtitle ? String(slide.subtitle) : undefined,
+      credit: slide.credit ? String(slide.credit) : undefined,
+    })) || [];
+  const photos = slides.length ? slides : [
+    { imageUrl: "https://images.unsplash.com/photo-1509062522246-3755977927d7?auto=format&fit=crop&w=1400&q=85", title: "Learning together", subtitle: "A glimpse of the learning experience", credit: "Illustrative photo: Quilia / Unsplash" },
+    { imageUrl: "https://images.unsplash.com/photo-1743834147172-37c12011b321?auto=format&fit=crop&w=1400&q=85", title: "Technology in the classroom", subtitle: "Explore on-campus and online programs", credit: "Illustrative photo: Gaurav Tiwari / Unsplash" },
+  ];
 
   return (
     <>
@@ -21,9 +33,13 @@ export default async function HomePage() {
               Browse Courses
             </Link>
           </div>
+          <span className="site-hero-note">On campus · Online · Every step of the way</span>
         </div>
+        <HomeSlider slides={photos} />
+      </section>
+      <section className="site-stats-band" aria-label="School at a glance">
         <div className="site-stats">
-          {content.stats.map((s: { title: string; text?: string }) => (
+          {publicStats.map((s: { title: string; text?: string }) => (
             <div className="site-stat" key={s.title + s.text}>
               <strong>{s.title}</strong>
               <span>{s.text}</span>
@@ -32,41 +48,60 @@ export default async function HomePage() {
         </div>
       </section>
 
-      <section className="site-section">
-        <h2>{content.aboutTitle}</h2>
-        <p className="site-lead">{content.aboutBody}</p>
-        <div className="site-cards">
-          {content.features.map((f: { title: string; text?: string }) => (
-            <div className="site-card" key={f.title}>
-              <h3>{f.title}</h3>
-              <p>{f.text}</p>
-            </div>
-          ))}
+      <section className="site-section site-story">
+        <div className="site-story-copy">
+          <span className="site-section-eyebrow">A place to grow</span>
+          <h2>{content.aboutTitle}</h2>
+          <p className="site-lead">{content.aboutBody}</p>
+          <div className="site-feature-list">
+            {content.features.map((f: { title: string; text?: string }, index: number) => (
+              <div className="site-feature" key={f.title}>
+                <span className="site-feature-index">{String(index + 1).padStart(2, "0")}</span>
+                <div><h3>{f.title}</h3><p>{f.text}</p></div>
+              </div>
+            ))}
+          </div>
+        </div>
+        <div className="site-story-visual">
+          {/* Admins can supply their own image URLs, so the host is not fixed at build time. */}
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={photos[Math.min(1, photos.length - 1)].imageUrl} alt={photos[Math.min(1, photos.length - 1)].title} loading="lazy" />
+          <div className="site-story-visual-label">
+            <span>LEARNING AT {content.brandName.toUpperCase()}</span>
+            <strong>Room to discover. Support to succeed.</strong>
+          </div>
+          {photos[Math.min(1, photos.length - 1)].credit ? <small>{photos[Math.min(1, photos.length - 1)].credit}</small> : null}
         </div>
       </section>
 
-      <section className="site-section alt">
-        <h2>Our campuses</h2>
-        <p className="site-lead">One school, multiple branches — pick the campus nearest to you.</p>
-        <div className="site-cards">
-          {branches.map((b: { code: string; name: string; address?: string; phone?: string }) => (
-            <div className="site-card" key={b.code}>
-              <h3>{b.name}</h3>
-              <p>{b.address || "Campus address coming soon"}</p>
-              {b.phone ? <p className="site-mono">{b.phone}</p> : null}
-              <Link href={`/admissions?branch=${b.code}`} className="site-link">
-                Apply to this campus →
-              </Link>
-            </div>
-          ))}
+      {branches.length ? <section className="site-campus-band">
+        <div className="site-section site-campus-section">
+          <div className="site-section-heading">
+            <div><span className="site-section-eyebrow">Find your place</span><h2>Our campuses</h2></div>
+            <p>Choose the campus that feels right for your family.</p>
+          </div>
+          <div className="site-cards site-campus-cards">
+            {branches.map((b: { code: string; name: string; address?: string; phone?: string }, index: number) => (
+              <div className="site-card site-campus-card" key={b.code}>
+                <span className="site-card-number">{String(index + 1).padStart(2, "0")}</span>
+                <span className="site-section-eyebrow">Campus · {b.code}</span>
+                <h3>{b.name}</h3>
+                <p>{b.address || "Campus address coming soon"}</p>
+                {b.phone ? <p className="site-mono">{b.phone}</p> : null}
+                <Link href={`/admissions?branch=${encodeURIComponent(b.code)}`} className="site-link">Apply to this campus <span aria-hidden="true">↗</span></Link>
+              </div>
+            ))}
+          </div>
         </div>
-      </section>
+      </section> : null}
 
       {courses.length ? (
-        <section className="site-section">
-          <h2>Popular programs</h2>
-          <p className="site-lead">Certificates, diplomas and short courses — online or on campus.</p>
-          <div className="site-cards">
+        <section className="site-section site-programs-section">
+          <div className="site-section-heading">
+            <div><span className="site-section-eyebrow">Explore your next step</span><h2>Popular programs</h2></div>
+            <p>Learning paths for different goals, on campus and online.</p>
+          </div>
+          <div className="site-cards site-program-cards">
             {courses.slice(0, 6).map((c: {
               _id: string;
               code: string;
@@ -76,34 +111,24 @@ export default async function HomePage() {
               mode: string;
               fee: number;
               durationWeeks: number;
-            }) => (
-              <div className="site-card" key={c._id}>
-                <span className="site-tag">{c.level} · {c.mode}</span>
+            }, index: number) => (
+              <div className="site-card site-program-card" key={c._id}>
+                <div className="site-program-top"><span className="site-tag">{c.level} · {c.mode}</span><span className="site-card-number">{String(index + 1).padStart(2, "0")}</span></div>
                 <h3>{c.title}</h3>
                 <p>{c.description || `${c.durationWeeks} weeks program`}</p>
-                <p className="site-mono">
-                  {currency} {c.fee.toLocaleString()} · {c.durationWeeks} weeks
-                </p>
-                <Link href={`/admissions?course=${encodeURIComponent(c._id)}`} className="site-link">
-                  Apply for this program →
-                </Link>
+                <div className="site-program-bottom"><span>{c.durationWeeks} weeks <b>·</b> {currency} {c.fee.toLocaleString()}</span><Link href={`/admissions?course=${encodeURIComponent(c._id)}`} className="site-link">Explore program <span aria-hidden="true">↗</span></Link></div>
               </div>
             ))}
           </div>
-          <div style={{ marginTop: 24 }}>
-            <Link href="/courses" className="site-btn">
-              View all courses
-            </Link>
-          </div>
+          <div className="site-section-end"><Link href="/courses" className="site-btn ghost">View all programs <span aria-hidden="true">↗</span></Link></div>
         </section>
       ) : null}
 
       <section className="site-cta">
-        <h2>{content.admissionsTitle}</h2>
-        <p>{content.admissionsBody}</p>
-        <Link href="/admissions" className="site-btn light">
-          {content.heroCtaLabel}
-        </Link>
+        <div className="site-cta-inner">
+          <div><span className="site-section-eyebrow">Your journey begins here</span><h2>{content.admissionsTitle}</h2><p>{content.admissionsBody}</p></div>
+          <Link href="/admissions" className="site-btn light">{content.heroCtaLabel} <span aria-hidden="true">↗</span></Link>
+        </div>
       </section>
     </>
   );

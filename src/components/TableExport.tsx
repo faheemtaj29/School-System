@@ -164,6 +164,8 @@ async function toPrint(grid: Grid, title: string) {
   const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] || c);
   const numCols = grid.head.map((_, i) => grid.rows.length > 0 && grid.rows.every((r) => !r[i] || asNumber(r[i]) !== null));
   const td = (r: string[], tag = "td") => r.map((v, i) => `<${tag}${numCols[i] ? ' class="n"' : ""}>${esc(v)}</${tag}>`).join("");
+  // The printout follows the school theme set in Settings.
+  const brand = getComputedStyle(document.documentElement).getPropertyValue("--jade").trim() || "#157a5c";
   const w = window.open("", "_blank");
   if (!w) {
     alert("Please allow pop-ups to print or save as PDF.");
@@ -173,9 +175,9 @@ async function toPrint(grid: Grid, title: string) {
 <style>
 @page { size: A4 ${grid.head.length > 7 ? "landscape" : "portrait"}; margin: 12mm; }
 body { font: 12px "Segoe UI", Arial, sans-serif; color: #101828; margin: 0; }
-header { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid #157a5c; padding-bottom: 10px; margin-bottom: 14px; }
+header { display: flex; align-items: center; gap: 12px; border-bottom: 2px solid ${brand}; padding-bottom: 10px; margin-bottom: 14px; }
 header img, header .mark { width: 52px; height: 52px; object-fit: contain; flex: 0 0 52px; }
-header .mark { display: grid; place-items: center; border: 2px solid #157a5c; border-radius: 50%; color: #157a5c; font: 700 25px Georgia, serif; }
+header .mark { display: grid; place-items: center; border: 2px solid ${brand}; border-radius: 50%; color: ${brand}; font: 700 25px Georgia, serif; }
 header .identity { flex: 1; min-width: 0; }
 header b { font-size: 22px; display: block; text-align: center; }
 header .contacts { display: flex; justify-content: center; flex-wrap: wrap; gap: 0 8px; margin-top: 3px; color: #475467; font-size: 10px; }
@@ -183,7 +185,7 @@ header .report-title { margin-left: auto; text-align: right; }
 header .report-title strong { display: block; font-size: 14px; }
 header .report-title span { color: #667085; font-size: 10px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-th { background: #f2f4f7; text-align: left; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid #d0d5dd; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+th { background: color-mix(in srgb, ${brand} 10%, #fff); text-align: left; font-size: 11px; padding: 6px 8px; border-bottom: 1px solid #d0d5dd; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 td { padding: 6px 8px; border-bottom: 1px solid #eaecf0; }
 .n { text-align: right; white-space: nowrap; }
 tfoot td { font-weight: 700; border-top: 1.5px solid #101828; }

@@ -15,6 +15,7 @@ import {
   ManagedDocument,
   MedicalVisit,
   TimetableSlot,
+  TransportRider,
   TransportVehicle,
 } from "@/backend/models/CampusModules";
 import { parseOptionalDate } from "@/backend/lib/http";
@@ -23,6 +24,8 @@ import type { SessionUser } from "@/backend/types";
 import { Student } from "@/backend/models/Student";
 import { Teacher } from "@/backend/models/Teacher";
 import { Staff } from "@/backend/models/Staff";
+import { Fee } from "@/backend/models/Fee";
+import { feeService } from "@/backend/services/fee.service";
 import { numberingService } from "@/backend/services/numbering.service";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
@@ -280,6 +283,65 @@ export const campusService = {
     });
   },
 
+  async updateTimetable(id: string, data: { day?: string; period?: number; startTime?: string; endTime?: string; classId?: string; subjectId?: string; teacherId?: string; room?: string; kind?: string; notes?: string }) {
+    await dbConnect();
+    const slot = await TimetableSlot.findById(id);
+    if (!slot) throw new ServiceError("NOT_FOUND", "Slot not found", 404);
+    const day = (data.day || slot.day).toLowerCase();
+    if (!DAYS.includes(day as (typeof DAYS)[number])) throw new ServiceError("VALIDATION", "Invalid day", 400);
+    const period = data.period ?? slot.period;
+    const classId = data.classId || undefined;
+    const teacherId = data.teacherId || undefined;
+    const room = data.room || undefined;
+    const others = { _id: { $ne: slot._id }, day, period };
+    const conflicts: string[] = [];
+    if (classId && (await TimetableSlot.findOne({ ...others, classId }).lean())) conflicts.push("class already has a period");
+    if (teacherId && (await TimetableSlot.findOne({ ...others, teacherId }).lean())) conflicts.push("teacher already assigned");
+    if (room && (await TimetableSlot.findOne({ ...others, room }).lean())) conflicts.push("room already booked");
+    if (conflicts.length) throw new ServiceError("VALIDATION", `Conflict: ${conflicts.join("; ")}`, 400);
+    return TimetableSlot.findByIdAndUpdate(
+      id,
+      { day, period, startTime: data.startTime, endTime: data.endTime, classId, subjectId: data.subjectId || undefined, teacherId, room, kind: data.kind || slot.kind, notes: data.notes },
+      { new: true }
+    );
+  },
+
+  async updateBook(id: string, data: { isbn?: string; title?: string; author?: string; publisher?: string; category?: string; copies?: number; barcode?: string; location?: string }) {
+    await dbConnect();
+    const book = await LibraryBook.findById(id);
+    if (!book) throw new ServiceError("NOT_FOUND", "Book not found", 404);
+    const copies = data.copies ?? book.copies;
+    const onLoan = book.copies - book.available;
+    if (copies < onLoan) throw new ServiceError("VALIDATION", `${onLoan} copies are on loan — copies cannot be fewer than that`, 400);
+    const available = copies - onLoan;
+    return LibraryBook.findByIdAndUpdate(
+      id,
+      { ...data, copies, available, status: bookStatus(copies, available) },
+      { new: true }
+    );
+  },
+
+  async updateRoom(id: string, data: { hostelName?: string; building?: string; floor?: string; roomNo?: string; beds?: number; gender?: string; monthlyFee?: number; notes?: string }) {
+    await dbConnect();
+    const room = await HostelRoom.findById(id);
+    if (!room) throw new ServiceError("NOT_FOUND", "Room not found", 404);
+    const beds = data.beds ?? room.beds;
+    if (beds < room.occupied) throw new ServiceError("VALIDATION", `${room.occupied} beds are occupied — vacate first to reduce beds`, 400);
+    Object.assign(room, data, { beds });
+    if (room.status !== "maintenance") room.status = roomStatus(room.occupied, beds);
+    await room.save();
+    return room;
+  },
+
+  async updateVisit(id: string, data: { visitDate?: string; complaint?: string; diagnosis?: string; prescription?: string; doctor?: string; severity?: string }) {
+    await dbConnect();
+    const patch: Record<string, unknown> = { ...data };
+    if (data.visitDate) patch.visitDate = parseOptionalDate(data.visitDate) || undefined;
+    const item = await MedicalVisit.findByIdAndUpdate(id, patch, { new: true });
+    if (!item) throw new ServiceError("NOT_FOUND", "Visit not found", 404);
+    return item;
+  },
+
   async removeTimetable(id: string) {
     await dbConnect();
     const item = await TimetableSlot.findByIdAndDelete(id);
@@ -394,6 +456,70 @@ export const campusService = {
   async listTransport() {
     await dbConnect();
     return TransportVehicle.find().sort({ code: 1 }).lean();
+  },
+
+  async listRiders() {
+    await dbConnect();
+    return TransportRider.find({ status: "active" }).sort({ studentName: 1 }).lean();
+  },
+
+  /** Put a student on a route: one active route per student, within the vehicle capacity. */
+  async assignRider(data: { vehicleId: string; studentId: string; stop?: string; monthlyFee?: number }) {
+    await dbConnect();
+    const vehicle = await TransportVehicle.findById(data.vehicleId);
+    if (!vehicle) throw new ServiceError("NOT_FOUND", "Vehicle not found", 404);
+    if (vehicle.status !== "active") throw new ServiceError("VALIDATION", "This vehicle is not in service", 400);
+    const student = await Student.findById(data.studentId).select("firstName lastName").lean<{ firstName: string; lastName: string } | null>();
+    if (!student) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    if (await TransportRider.findOne({ studentId: data.studentId, status: "active" }).lean()) {
+      throw new ServiceError("VALIDATION", "Student already uses a transport route — end it first", 400);
+    }
+    const seated = await TransportRider.countDocuments({ vehicleId: vehicle._id, status: "active" });
+    if (seated >= vehicle.capacity) throw new ServiceError("VALIDATION", `Vehicle is full (${vehicle.capacity} seats)`, 400);
+    return TransportRider.create({
+      vehicleId: vehicle._id,
+      studentId: data.studentId,
+      studentName: `${student.firstName} ${student.lastName}`.trim(),
+      stop: data.stop,
+      monthlyFee: data.monthlyFee ?? vehicle.monthlyFee ?? 0,
+    });
+  },
+
+  async endRider(id: string) {
+    await dbConnect();
+    const rider = await TransportRider.findById(id);
+    if (!rider) throw new ServiceError("NOT_FOUND", "Assignment not found", 404);
+    rider.status = "ended";
+    rider.toDate = new Date();
+    await rider.save();
+    return rider;
+  },
+
+  /** One transport voucher per riding student for the month; students already billed are skipped. */
+  async billTransport(month: string, dueDate: string) {
+    await dbConnect();
+    if (!/^d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ServiceError("VALIDATION", "Month must be YYYY-MM", 400);
+    const riders = await TransportRider.find({ status: "active", monthlyFee: { $gt: 0 } }).lean();
+    const title = `Transport fee ${month}`;
+    let created = 0;
+    let skipped = 0;
+    for (const rider of riders) {
+      if (await Fee.findOne({ studentId: rider.studentId, billingMonth: month, title }).lean()) {
+        skipped += 1;
+        continue;
+      }
+      const fee = await feeService.create({
+        studentId: String(rider.studentId),
+        title,
+        lines: [{ head: "Transport fee", amount: rider.monthlyFee }],
+        dueDate,
+        status: "pending",
+        paidAmount: 0,
+      });
+      await Fee.updateOne({ _id: fee._id }, { billingMonth: month });
+      created += 1;
+    }
+    return { month, created, skipped };
   },
 
   async createVehicle(data: {

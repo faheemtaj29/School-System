@@ -1,5 +1,6 @@
 "use client";
 
+import { SemesterRegistration } from "@/components/students/SemesterRegistration";
 import { AdvanceFeeModal } from "@/components/fees/FeeTools";
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -7,6 +8,7 @@ import { EmptyState, Panel, PortalAccessButton, StatusBadge, inputClass } from "
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentLeaveRequests } from "@/components/students/StudentLeaveRequests";
 import { SetupHistory } from "@/components/SetupHistory";
+import { SendDocument } from "@/components/SendDocument";
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
 
 /* ── types (shape of /api/students/[id]/profile) ─────────────────── */
@@ -79,7 +81,22 @@ type Profile = {
     months: { month: string; present: number; absent: number; late: number; excused: number }[];
     days: { date: string; status: Status; note: string }[];
   };
-  results: { cards: Card[]; tests: { _id: string; date: string; title: string; subject: string; marks: number; maxMarks: number; grade: string }[] };
+  results: {
+    cards: Card[];
+    tests: { _id: string; date: string; title: string; subject: string; marks: number; maxMarks: number; grade: string }[];
+    finals?: {
+      academicYear: string;
+      classId: string;
+      classLabel: string;
+      percent: number;
+      grade: string;
+      result: string;
+      position: number;
+      outOf: number;
+      pendingTerms: number;
+      terms: { name: string; weight: number; percent: number | null }[];
+    }[];
+  };
   timeline: { date: string; kind: string; title: string; detail?: string }[];
   courses: { _id: string; courseId: string; code: string; title: string; mode: string; status: string; enrolledAt: string; progress: number; lecturesDone: number; lectures: number }[];
   siblings: { _id: string; name: string; admissionNo: string; classLabel: string; status: string; photoUrl: string | null }[];
@@ -573,6 +590,36 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
           {!data.results.cards.length && !data.results.tests.length ? (
             <Panel title="Results"><EmptyState message="No results ready yet." /></Panel>
           ) : null}
+          {(data.results.finals || []).map((f) => (
+            <Panel
+              key={`final-${f.academicYear}-${f.classId}`}
+              title={`Final result · ${f.academicYear} · ${f.classLabel}`}
+              meta={`${f.result} · ${f.percent}% · GRADE ${f.grade}${f.position ? ` · POSITION ${f.position}/${f.outOf}` : ""}`}
+            >
+              <div className="table-scroll">
+                <table className="reg report-table">
+                  <thead>
+                    <tr><th>Term</th><th className="right">Weight</th><th className="right">Percentage</th></tr>
+                  </thead>
+                  <tbody>
+                    {f.terms.map((t) => (
+                      <tr key={t.name}>
+                        <td>{t.name}</td>
+                        <td className="num">{t.weight}%</td>
+                        <td className="num">{t.percent ?? "Not entered"}</td>
+                      </tr>
+                    ))}
+                    <tr className="total-row">
+                      <td><strong>Final (weighted)</strong></td>
+                      <td className="num"><strong>100%</strong></td>
+                      <td className="num"><strong>{f.percent}</strong></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              {f.pendingTerms ? <p style={{ marginTop: 8, color: "var(--text-dim)" }}>{f.pendingTerms} term(s) still have no marks, so this result is not final yet.</p> : null}
+            </Panel>
+          ))}
           {data.results.cards.map((c) => (
             <Panel
               key={c.termId}
@@ -692,6 +739,10 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
       ) : null}
 
       {/* ── distance-learning courses ─────────────────────────── */}
+      {tab === "courses" && isStaff ? (
+        <SemesterRegistration studentId={s._id} canEdit={data.viewer.role === "admin" || data.viewer.role === "staff"} />
+      ) : null}
+
       {tab === "courses" ? (
         <Panel title="Online & distance courses" meta={`${data.courses.length} COURSES`}>
           {!data.courses.length ? (
@@ -726,6 +777,30 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
       {/* ── print centre ───────────────────────────────────────── */}
       {tab === "documents" ? (
         <Panel title="Print & documents" meta="OPENS READY TO PRINT OR SAVE AS PDF">
+          {isStaff ? (
+            <div className="sp-send" style={{ display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center", marginBottom: 12 }}>
+              <b style={{ fontSize: 13 }}>Send to parent (PDF):</b>
+              {[
+                ["Studying certificate", "/print/certificate?student=" + s._id + "&type=studying", "Studying-Certificate"],
+                ["Character certificate", "/print/certificate?student=" + s._id + "&type=character", "Character-Certificate"],
+                ["Leaving certificate", "/print/certificate?student=" + s._id + "&type=leaving", "Leaving-Certificate"],
+                ["Fee clearance", "/print/certificate?student=" + s._id + "&type=clearance", "Fee-Clearance"],
+                ["Transcript", "/print/transcript?student=" + s._id, "Transcript"],
+                ["Fee ledger", "/print/student-ledger?student=" + s._id, "Fee-Ledger"],
+              ].map(([label, path, file]) => (
+                <SendDocument
+                  key={path}
+                  className="btn-ghost"
+                  label={label}
+                  path={path}
+                  filename={file + "-" + name.replace(/s+/g, "-")}
+                  phone={s.parentPhone}
+                  email={s.parentEmail}
+                  text={"Assalam o Alaikum. Please find the " + label.toLowerCase() + " of " + name + "."}
+                />
+              ))}
+            </div>
+          ) : null}
           <div className="sp-docs">
             {isStaff ? (
               <>

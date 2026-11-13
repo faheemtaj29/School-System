@@ -15,6 +15,9 @@ export async function createSessionToken(user: SessionUser) {
     email: user.email,
     name: user.name,
     role: user.role,
+    accessRoleKey: user.accessRoleKey,
+    permissions: user.permissions,
+    isOwner: user.isOwner,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -30,6 +33,9 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
       email: String(payload.email),
       name: String(payload.name),
       role: payload.role as SessionUser["role"],
+      accessRoleKey: typeof payload.accessRoleKey === "string" ? payload.accessRoleKey : undefined,
+      permissions: Array.isArray(payload.permissions) ? payload.permissions.filter((p): p is string => typeof p === "string") : undefined,
+      isOwner: payload.isOwner === true,
     };
   } catch {
     return null;

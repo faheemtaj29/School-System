@@ -638,8 +638,29 @@ export const elearningService = {
     };
   },
 
+  /**
+   * A diploma certifies a finished course: the student must be enrolled in it and have
+   * completed it, and a course earns one diploma per student.
+   */
   async issueDiploma(data: DiplomaInput) {
     await dbConnect();
+    if (data.status !== "revoked") {
+      const enrollment = await Enrollment.findOne({ courseId: data.courseId, studentId: data.studentId })
+        .select("status progress")
+        .lean<{ status?: string; progress?: number }>();
+      if (!enrollment) {
+        throw new ServiceError("VALIDATION", "This student is not enrolled in the course, so a diploma cannot be issued", 400);
+      }
+      if (enrollment.status !== "completed" && (enrollment.progress || 0) < 100) {
+        throw new ServiceError(
+          "VALIDATION",
+          `The course is not completed yet (${enrollment.progress || 0}% done). Mark the enrollment completed before issuing a diploma`,
+          400
+        );
+      }
+      const already = await Diploma.exists({ courseId: data.courseId, studentId: data.studentId, status: "issued" });
+      if (already) throw new ServiceError("CONFLICT", "A diploma for this course has already been issued to this student", 409);
+    }
     return Diploma.create({
       ...data,
       issueDate: parseOptionalDate(data.issueDate) ?? new Date(),

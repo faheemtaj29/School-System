@@ -28,6 +28,18 @@ export const marksComponentSchema = z.object({
   maxMarks: z.coerce.number().min(1).max(1000),
 });
 
+export const paperHeadsSchema = z.object({
+  termId: z.string().regex(/^[a-f0-9]{24}$/i),
+  classId: z.string().regex(/^[a-f0-9]{24}$/i),
+  subjectId: z.string().regex(/^[a-f0-9]{24}$/i),
+  components: z.array(marksComponentSchema).min(1).max(10),
+}).superRefine((data, ctx) => {
+  const keys = data.components.map((part) => part.key);
+  if (new Set(keys).size !== keys.length) ctx.addIssue({ code: "custom", path: ["components"], message: "Marks heads need unique keys" });
+  if (data.components.reduce((sum, part) => sum + part.maxMarks, 0) > 1000) ctx.addIssue({ code: "custom", path: ["components"], message: "Total marks cannot exceed 1000" });
+});
+export type PaperHeadsInput = z.infer<typeof paperHeadsSchema>;
+
 export const examScheduleRowSchema = z.object({
   subjectId: z.string().min(1),
   examDate: z.string().optional().nullable(),

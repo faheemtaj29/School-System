@@ -3,7 +3,6 @@
  */
 import { dbConnect } from "@/backend/config/database";
 import { Voucher } from "@/backend/models/Accounting";
-import { ServiceError } from "@/backend/types";
 
 export interface DuplicateCheckResult {
   isDuplicate: boolean;

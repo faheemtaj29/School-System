@@ -1,4 +1,8 @@
 "use client";
+import { printLabel, printLabels, printSection } from "@/lib/print";
+import { code128Svg } from "@/lib/barcode";
+import { SupplierSelect } from "@/components/inventory/SupplierSelect";
+import { askText } from "@/lib/dialog";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
@@ -19,7 +23,7 @@ import {
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
 import { QbStockVoucher, type StockType } from "@/components/inventory/QbStockVoucher";
 import { StockLedger } from "@/components/inventory/StockLedger";
-import { DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
+import { DocFoot, DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
 
 type Item = {
   _id: string;
@@ -202,6 +206,8 @@ export default function InventoryPage() {
   const { currency: cur } = useSchoolProfile();
   const searchParams = useSearchParams();
   const searchKey = searchParams.toString();
+  const [labelPick, setLabelPick] = useState<Record<string, boolean>>({});
+  const [labelCopies, setLabelCopies] = useState(1);
   const [tab, setTab] = useState<"vouchers" | "products">("vouchers");
   const [items, setItems] = useState<Item[]>([]);
   const [vouchers, setVouchers] = useState<StockVoucher[]>([]);
@@ -512,7 +518,7 @@ export default function InventoryPage() {
   }
 
   async function voucherAction(voucher: StockVoucher, action: "post" | "void") {
-    const reason = action === "void" ? prompt("Reason for voiding this voucher:") || "" : "";
+    const reason = action === "void" ? await askText("Reason for voiding this voucher:") || "" : "";
     if (action === "void" && !reason) return;
     const res = await fetch(`/api/inventory/${voucher._id}`, {
       method: "PUT",
@@ -538,7 +544,7 @@ export default function InventoryPage() {
     if (voucher.status === "draft") {
       if (!confirm(`Delete this draft voucher?\n\n${details}`)) return;
     } else {
-      reason = prompt(
+      reason = await askText(
         `This voucher is posted. Deleting it will reverse its stock movement (and linked accounting entry).\n\n${details}\n\nEnter a reason for deletion:`
       ) || "";
       if (!reason.trim()) return;
@@ -1040,6 +1046,37 @@ export default function InventoryPage() {
       {activeTab === "products" && navNode === "barcode" ? (
         <Panel title="Barcode Register" meta={`${items.length} ITEMS`}>
           {items.length ? (
+            <div className="no-print" style={{ marginBottom: 10 }}>
+              <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+                <button type="button" className="btn-dark" onClick={() => printSection("#barcode-register", { title: "Barcode Register", subtitle: `${items.length} items` })}>Print register</button>
+                <button
+                  type="button"
+                  className="btn-dark"
+                  onClick={() => {
+                    const picked = items.filter((x) => labelPick[x._id]);
+                    printLabels((picked.length ? picked : items).map((x) => ({ title: x.name, code: x.sku, caption: x.category, copies: labelCopies })), "label");
+                  }}
+                >
+                  Print labels ({Object.values(labelPick).filter(Boolean).length || "all"})
+                </button>
+                <button
+                  type="button"
+                  className="btn-ghost"
+                  onClick={() => {
+                    const picked = items.filter((x) => labelPick[x._id]);
+                    printLabels((picked.length ? picked : items).map((x) => ({ title: x.name, code: x.sku, caption: x.category, copies: labelCopies })), "sheet");
+                  }}
+                >
+                  A4 sticker sheet
+                </button>
+                <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 13 }}>
+                  Copies each
+                  <input type="number" min={1} max={500} className={inputClass} style={{ width: 70 }} value={labelCopies} onChange={(e) => setLabelCopies(Math.max(1, Number(e.target.value) || 1))} />
+                </label>
+              </div>
+            </div>
+          ) : null}
+          {items.length ? (
             <PaginationControls
               page={productPagination.page}
               pageSize={productPagination.pageSize}
@@ -1052,24 +1089,30 @@ export default function InventoryPage() {
           {!items.length ? (
             <EmptyState message="No products available for barcode generation." />
           ) : (
-            <div className="table-scroll">
+            <div className="table-scroll" id="barcode-register">
               <table className="reg">
                 <thead>
                   <tr>
+                    <th className="print-hide" style={{ width: 28 }}>
+                      <input type="checkbox" aria-label="Select all on this page" checked={productPagination.pageItems.length > 0 && productPagination.pageItems.every((x) => labelPick[x._id])} onChange={(e) => setLabelPick({ ...labelPick, ...Object.fromEntries(productPagination.pageItems.map((x) => [x._id, e.target.checked])) })} />
+                    </th>
                     <th>SKU</th>
                     <th>Product</th>
                     <th>Category</th>
+                    <th>Barcode</th>
                     <th className="right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {productPagination.pageItems.map((item) => (
                     <tr key={item._id}>
+                      <td className="print-hide"><input type="checkbox" aria-label={`Select ${item.name}`} checked={!!labelPick[item._id]} onChange={(e) => setLabelPick({ ...labelPick, [item._id]: e.target.checked })} /></td>
                       <td className="num">{item.sku}</td>
                       <td>{item.name}</td>
                       <td>{item.category}</td>
+                      <td><span className="bc-cell" dangerouslySetInnerHTML={{ __html: code128Svg(item.sku, { height: 30 }) }} /></td>
                       <td className="right">
-                        <button type="button" className="link-btn" onClick={() => window.print()}>Print Barcode</button>
+                        <button type="button" className="link-btn" onClick={() => printLabel({ title: item.name, code: item.sku, caption: item.category })}>Print Barcode</button>
                       </td>
                     </tr>
                   ))}
@@ -1298,12 +1341,9 @@ export default function InventoryPage() {
           {config.party ? (
             <Field label={config.party} required={config.partyRequired}>
               {config.party === "Supplier" ? (
-                <OptionSelect
-                  listKey="suppliers"
+                <SupplierSelect
                   value={voucherForm.partyName}
                   onChange={(partyName) => setVoucherForm({ ...voucherForm, partyName })}
-                  placeholder="Select supplier"
-                  addLabel="Add supplier"
                   required={config.partyRequired}
                 />
               ) : (
@@ -1471,12 +1511,9 @@ export default function InventoryPage() {
             />
           </Field>
           <Field label="Supplier">
-            <OptionSelect
-              listKey="suppliers"
+            <SupplierSelect
               value={itemForm.supplier}
               onChange={(supplier) => setItemForm({ ...itemForm, supplier })}
-              placeholder="Select supplier"
-              addLabel="Add supplier"
             />
           </Field>
         </div>
@@ -1563,6 +1600,7 @@ function StockVoucherPrint({ voucher, branches }: { voucher: StockVoucher; branc
           { label: "Received by", role: "receiver" },
         ]}
       />
+      <DocFoot school={school} />
     </div>
   );
 }

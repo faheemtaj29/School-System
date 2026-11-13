@@ -5,7 +5,13 @@
 import { AuditEvent } from "@/backend/models/Platform";
 import type { SessionUser } from "@/backend/types";
 
-export type AuditModule = "accounting" | "inventory" | "ai";
+export type AuditModule = "accounting" | "inventory" | "ai" | "programs" | "fees" | "hr" | "attendance" | "teachers" | "staff" | "frontdesk";
+
+/** A readable name from a form body, for audit summaries. */
+export function nameOf(data: unknown) {
+  const d = (data || {}) as { firstName?: string; lastName?: string; name?: string };
+  return [d.firstName, d.lastName].filter(Boolean).join(" ") || d.name || "";
+}
 
 export async function recordAudit(params: {
   module: AuditModule;

@@ -12,7 +12,9 @@ export { Student } from "./Student";
 export { Attendance } from "./Attendance";
 export { Exam } from "./Exam";
 export { Fee } from "./Fee";
+export { SemesterRegistration } from "./SemesterRegistration";
 export { Settings } from "./Settings";
+export { MessageAttachment } from "./MessageAttachment";
 export { AcademicSession } from "./AcademicSession";
 export { ExamTypeMaster, ExamTerm, ExamSchedule } from "./ExamWorkflow";
 export { LedgerEntry } from "./Ledger";
@@ -20,6 +22,7 @@ export { Account, Voucher, AccountingCounter, type VoucherStatus, type VoucherTy
 export { InventoryItem, StockVoucher, type StockVoucherType } from "./Inventory";
 export { LeaveRequest, Payslip } from "./HR";
 export { Notice } from "./Notice";
+export { Homework } from "./Homework";
 export { Course, Lecture, Enrollment, Diploma } from "./ELearning";
 export { SiteContent, Admission } from "./Site";
 export { Staff } from "./Staff";
@@ -63,3 +66,5 @@ export {
   ManagedDocument,
   AiJob,
 } from "./CampusModules";
+export { Visitor, Inquiry } from "./FrontDesk";
+export { ChatThread } from "./Chat";

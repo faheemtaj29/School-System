@@ -24,7 +24,7 @@ const noteSchema = z.object({
 export const studentProfileController = {
   /** POST — add a note (teachers and office); DELETE ?note= — remove one. */
   async addNote(req: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin", "staff", "teacher"]);
+    const { session, error } = await requireAuth(["admin", "staff", "teacher"], "students.write");
     if (error) return error;
     try {
       const id = (await ctx.params).id;
@@ -38,7 +38,7 @@ export const studentProfileController = {
   },
 
   async removeNote(req: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin", "staff", "teacher"]);
+    const { session, error } = await requireAuth(["admin", "staff", "teacher"], "students.write");
     if (error) return error;
     try {
       if (!(await canSeeStudent(session!, (await ctx.params).id))) return jsonError("Forbidden", 403);
@@ -51,7 +51,7 @@ export const studentProfileController = {
   },
 
   async get(_: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth(["admin", "staff", "teacher", "student", "parent"]);
+    const { session, error } = await requireAuth(["admin", "staff", "teacher", "student", "parent"], "students.read");
     if (error) return error;
     try {
       const id = (await ctx.params).id;

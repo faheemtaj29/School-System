@@ -8,6 +8,9 @@ export type SessionUser = {
   email: string;
   name: string;
   role: UserRole;
+  accessRoleKey?: string;
+  permissions?: string[];
+  isOwner?: boolean;
 };
 
 export type ServiceErrorCode =

@@ -9,6 +9,8 @@ import { ClassModel } from "@/backend/models/Class";
 import { Fee } from "@/backend/models/Fee";
 import { MessageLog, type MessageKind } from "@/backend/models/Messaging";
 import { Settings, type MessagingConfig } from "@/backend/models/Settings";
+import { MessageAttachment } from "@/backend/models/MessageAttachment";
+import { env } from "@/backend/config/env";
 import { Student } from "@/backend/models/Student";
 import { challanUrl, shareUrl } from "@/backend/lib/challanLink";
 import { examCenterService } from "@/backend/services/examCenter.service";
@@ -47,6 +49,7 @@ export type PrepareInput = {
   onlyStudents?: string[];
   /** Public address of this app (for challan links), e.g. https://school.example.com */
   baseUrl?: string;
+  attachmentToken?: string;
 };
 
 export type MessageRow = {
@@ -91,13 +94,18 @@ function prettyDay(d: Date | string) {
 
 async function loadConfig() {
   await dbConnect();
-  const s = await Settings.findOne().select("+messaging schoolName currency").lean();
+  const s = await Settings.findOne().select("+messaging schoolName currency phone").lean();
   // Until saved, the country code follows the school's currency (₹ → 91, PKR → 92).
   const cur = String(s?.currency || "").toUpperCase();
   const countryCode = cur.includes("INR") || cur.includes("₹") ? "91" : "92";
   const cfg = { ...DEFAULTS, countryCode, ...(s?.messaging || {}) } as MessagingConfig;
   cfg.templates = { ...DEFAULT_TEMPLATES, ...(s?.messaging?.templates || {}) };
-  return { cfg, school: s?.schoolName || "School", currency: s?.currency || "PKR" };
+  const schoolPhone = String(s?.phone || "");
+  if (cfg.provider === "twilio" && cfg.channel === "whatsapp") {
+    const sender = normalizePhone(schoolPhone, cfg.countryCode);
+    cfg.twilioFrom = sender ? `+${sender}` : undefined;
+  }
+  return { cfg, school: s?.schoolName || "School", currency: s?.currency || "PKR", schoolPhone };
 }
 
 function classLabel(c?: { name?: string; section?: string } | null) {
@@ -107,10 +115,12 @@ function classLabel(c?: { name?: string; section?: string } | null) {
 export const messagingService = {
   /** Settings for the screen — secrets are never sent back, only whether they are set. */
   async publicConfig() {
-    const { cfg } = await loadConfig();
+    const { cfg, schoolPhone } = await loadConfig();
     const { twilioToken, httpUrl, ...rest } = cfg;
     return {
       ...rest,
+      schoolPhone,
+      pdfReady: cfg.provider === "twilio" && cfg.channel === "whatsapp" && /^https:\/\/[^/]+/i.test(env.publicBaseUrl),
       hasTwilioToken: Boolean(twilioToken),
       // The gateway link usually carries an API key; show only where it points.
       httpUrlHost: httpUrl ? (() => { try { return new URL(httpUrl.replace(/\{\w+\}/g, "x")).host; } catch { return "set"; } })() : "",
@@ -119,7 +129,7 @@ export const messagingService = {
   },
 
   async saveConfig(input: Partial<Omit<MessagingConfig, "templates">> & { templates?: Partial<MessagingConfig["templates"]> }) {
-    const { cfg } = await loadConfig();
+    const { cfg, schoolPhone } = await loadConfig();
     const next: MessagingConfig = {
       ...cfg,
       ...input,
@@ -128,6 +138,11 @@ export const messagingService = {
       httpUrl: input.httpUrl ? input.httpUrl : cfg.httpUrl,
       templates: { ...cfg.templates, ...(input.templates || {}) },
     };
+    if (next.provider === "twilio" && next.channel === "whatsapp") {
+      const sender = normalizePhone(schoolPhone, next.countryCode);
+      if (!sender) throw new ServiceError("VALIDATION", "Add the school's WhatsApp mobile number in Settings → School Profile first", 400);
+      next.twilioFrom = `+${sender}`;
+    }
     if (next.provider === "twilio" && (!next.twilioSid || !next.twilioToken || !next.twilioFrom)) {
       throw new ServiceError("VALIDATION", "Twilio needs the Account SID, Auth Token and From number", 400);
     }
@@ -301,6 +316,20 @@ export const messagingService = {
    */
   async send(input: PrepareInput, studentIds: string[], session: SessionUser, manual = false) {
     const { cfg } = await loadConfig();
+    let mediaUrl: string | undefined;
+    let attachmentName: string | undefined;
+    if (input.attachmentToken) {
+      if (manual || cfg.provider !== "twilio" || cfg.channel !== "whatsapp") {
+        throw new ServiceError("VALIDATION", "Automatic PDF attachments require a configured Twilio WhatsApp sender", 400);
+      }
+      const baseUrl = env.publicBaseUrl.replace(/\/$/, "");
+      if (!/^https:\/\/[^/]+/i.test(baseUrl)) throw new ServiceError("VALIDATION", "Set PUBLIC_BASE_URL to the school's public HTTPS address before sending PDF attachments", 400);
+      const tokenHash = (await import("crypto")).createHash("sha256").update(input.attachmentToken).digest("hex");
+      const attachment = await MessageAttachment.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select("filename").lean();
+      if (!attachment) throw new ServiceError("NOT_FOUND", "PDF attachment expired or not found", 404);
+      mediaUrl = `${baseUrl}/api/public/message-attachment/${input.attachmentToken}`;
+      attachmentName = attachment.filename;
+    }
     const wanted = new Set(studentIds);
     const rows = (await this.prepare(input)).filter((r) => wanted.has(r.studentId));
     const results = [];
@@ -314,6 +343,7 @@ export const messagingService = {
       } else if (channel !== "manual") {
         try {
           await deliver(cfg, r.phone, r.text);
+          if (mediaUrl) await deliver(cfg, r.phone, "", mediaUrl);
           status = "sent";
         } catch (e) {
           status = "failed";
@@ -329,6 +359,7 @@ export const messagingService = {
         channel,
         status,
         error: error || undefined,
+        attachmentName,
         sentBy: session.id,
       });
       results.push({ studentId: r.studentId, status, error, waLink: r.waLink });
@@ -358,6 +389,30 @@ export const messagingService = {
     }
   },
 
+  /**
+   * One document to one parent: the text plus the PDF. With a Twilio WhatsApp sender the PDF goes
+   * as a real attachment; otherwise the text carries a link to the PDF and a ready WhatsApp link
+   * is returned so staff can send it by hand.
+   */
+  async sendDocument(rawPhone: string | undefined | null, text: string, attachmentToken?: string) {
+    const { cfg } = await loadConfig();
+    const phone = normalizePhone(rawPhone, cfg.countryCode);
+    if (!phone) return { sent: false, waLink: null as string | null, error: "Enter a valid phone number" };
+    const base = env.publicBaseUrl.replace(/\/$/, "");
+    const link = attachmentToken && base ? `${base}/api/public/message-attachment/${attachmentToken}` : "";
+    const withLink = link ? `${text}\n${link}` : text;
+    const waLink = `https://wa.me/${phone}?text=${encodeURIComponent(withLink)}`;
+    if (cfg.provider === "none") return { sent: false, waLink, linked: !!link };
+    try {
+      const asAttachment = !!link && /^https:/i.test(link) && cfg.provider === "twilio" && cfg.channel === "whatsapp";
+      await deliver(cfg, phone, asAttachment ? text : withLink);
+      if (asAttachment) await deliver(cfg, phone, "", link);
+      return { sent: true, waLink, attached: asAttachment, linked: !!link };
+    } catch (e) {
+      return { sent: false, waLink, error: e instanceof Error ? e.message : "Gateway error" };
+    }
+  },
+
   async log(limit = 200) {
     await dbConnect();
     return MessageLog.find()
@@ -376,10 +431,12 @@ export const messagingService = {
 };
 
 /** Sends one message through the configured gateway. */
-async function deliver(cfg: MessagingConfig, to: string, text: string) {
+async function deliver(cfg: MessagingConfig, to: string, text: string, mediaUrl?: string) {
   if (cfg.provider === "twilio") {
     const prefix = cfg.channel === "whatsapp" ? "whatsapp:" : "";
-    const body = new URLSearchParams({ To: `${prefix}+${to}`, From: `${prefix}${cfg.twilioFrom}`, Body: text });
+    const body = new URLSearchParams({ To: `${prefix}+${to}`, From: `${prefix}${cfg.twilioFrom}` });
+    if (mediaUrl) body.set("MediaUrl", mediaUrl);
+    else body.set("Body", text);
     const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${cfg.twilioSid}/Messages.json`, {
       method: "POST",
       headers: {

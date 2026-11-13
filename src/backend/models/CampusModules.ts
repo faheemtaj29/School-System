@@ -142,6 +142,8 @@ export interface ITransportVehicle {
   driverPhone?: string;
   routeName?: string;
   stops: string[];
+  /** Default monthly fare per student on this route. */
+  monthlyFee?: number;
   gpsReady: boolean;
   status: "active" | "maintenance" | "inactive";
   notes?: string;
@@ -159,6 +161,7 @@ const TransportVehicleSchema = new Schema<ITransportVehicle>(
     driverPhone: String,
     routeName: String,
     stops: { type: [String], default: [] },
+    monthlyFee: { type: Number, default: 0, min: 0 },
     gpsReady: { type: Boolean, default: false },
     status: {
       type: String,
@@ -173,6 +176,35 @@ const TransportVehicleSchema = new Schema<ITransportVehicle>(
 export const TransportVehicle =
   models.TransportVehicle ||
   model<ITransportVehicle>("TransportVehicle", TransportVehicleSchema);
+
+export interface ITransportRider {
+  vehicleId: Types.ObjectId;
+  studentId: Types.ObjectId;
+  studentName: string;
+  stop?: string;
+  monthlyFee: number;
+  fromDate: Date;
+  toDate?: Date;
+  status: "active" | "ended";
+}
+
+const TransportRiderSchema = new Schema<ITransportRider>(
+  {
+    vehicleId: { type: Schema.Types.ObjectId, ref: "TransportVehicle", required: true },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
+    studentName: { type: String, required: true },
+    stop: String,
+    monthlyFee: { type: Number, default: 0, min: 0 },
+    fromDate: { type: Date, default: Date.now },
+    toDate: Date,
+    status: { type: String, enum: ["active", "ended"], default: "active" },
+  },
+  { timestamps: true }
+);
+TransportRiderSchema.index({ studentId: 1, status: 1 });
+
+export const TransportRider =
+  models.TransportRider || model<ITransportRider>("TransportRider", TransportRiderSchema);
 
 /* ── Hostel ────────────────────────────────────────────────── */
 

@@ -9,6 +9,13 @@ export interface ISiteBlock {
   icon?: string;
 }
 
+export interface ISiteSlide {
+  imageUrl: string;
+  title: string;
+  subtitle?: string;
+  credit?: string;
+}
+
 export interface ISiteContent {
   brandName: string;
   tagline: string;
@@ -27,6 +34,12 @@ export interface ISiteContent {
   phone?: string;
   address?: string;
   facebook?: string;
+  instagram?: string;
+  youtube?: string;
+  linkedin?: string;
+  whatsapp?: string;
+  layout?: "classic" | "editorial";
+  slides?: ISiteSlide[];
   showCourses: boolean;
   published: boolean;
   createdAt: Date;
@@ -86,6 +99,12 @@ const SiteContentSchema = new Schema<ISiteContent>(
     phone: String,
     address: String,
     facebook: String,
+    instagram: String,
+    youtube: String,
+    linkedin: String,
+    whatsapp: String,
+    layout: { type: String, enum: ["classic", "editorial"], default: "classic" },
+    slides: { type: [{ imageUrl: String, title: String, subtitle: String, credit: String }], default: [] },
     showCourses: { type: Boolean, default: true },
     published: { type: Boolean, default: true },
   },
@@ -96,6 +115,12 @@ export const SiteContent =
   models.SiteContent || model<ISiteContent>("SiteContent", SiteContentSchema);
 
 export interface IAdmission {
+  applicantId?: Types.ObjectId;
+  studentId?: Types.ObjectId;
+  enrollmentStartedAt?: Date;
+  photoData?: string;
+  photoUpdatedAt?: Date;
+  challan?: { number: string; lines: { head: string; amount: number; taxCode?: string; taxAccount?: string }[]; amount: number; dueDate: Date; status: "pending" | "awaiting-fee-setup"; feeId?: Types.ObjectId };
   /** Student */
   applicantName: string;
   gender?: "male" | "female" | "other";
@@ -150,6 +175,12 @@ export interface IAdmission {
 
 const AdmissionSchema = new Schema<IAdmission>(
   {
+    applicantId: { type: Schema.Types.ObjectId, ref: "AdmissionApplicant" },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student" },
+    enrollmentStartedAt: Date,
+    photoData: { type: String, select: false },
+    photoUpdatedAt: Date,
+    challan: { number: String, lines: [{ head: String, amount: Number, taxCode: String, taxAccount: String }], amount: Number, dueDate: Date, status: String, feeId: { type: Schema.Types.ObjectId, ref: "Fee" } },
     applicantName: { type: String, required: true, trim: true },
     gender: { type: String, enum: ["male", "female", "other"] },
     dateOfBirth: Date,
@@ -203,5 +234,7 @@ const AdmissionSchema = new Schema<IAdmission>(
   },
   { timestamps: true }
 );
+
+AdmissionSchema.index({ applicantId: 1 }, { unique: true, partialFilterExpression: { applicantId: { $exists: true } } });
 
 export const Admission = models.Admission || model<IAdmission>("Admission", AdmissionSchema);

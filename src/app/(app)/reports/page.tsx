@@ -1,10 +1,13 @@
 "use client";
 
+import { SendDocument } from "@/components/SendDocument";
+import { printSection } from "@/lib/print";
+import { gradingScaleText } from "@/lib/gradingScale";
 import { Defaulters } from "@/components/fees/Defaulters";
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, Hero, Panel, StatusBadge, NameCell, inputClass } from "@/components/ui";
 import { PrintIcon } from "@/components/Icons";
-import { DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
+import { DocFoot, DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
 import type { DocumentSignatureUrls } from "@/lib/documentSignatures";
 import { formatNumber, fullName, labelOfClass, photoSrc, prettyDate } from "@/lib/types";
 
@@ -41,7 +44,14 @@ type ResultCard = {
     obtained: number | null;
     percent: number;
     grade: string;
+    /** Decided on the server from the school pass mark. */
+    status?: "pass" | "fail" | "pending";
   }[];
+  failedSubjects?: number;
+  supply?: boolean;
+  passMark?: number;
+  boardClass?: boolean;
+  pendingSubjects?: number;
   totalMax: number;
   totalObtained: number;
   percentage: number;
@@ -141,6 +151,14 @@ export default function ReportsPage() {
     load();
   }, [load]);
 
+  /** Prints only the report on screen (or just the result cards), never the whole app page. */
+  const printReport = () =>
+    type === "transcript"
+      ? (studentId ? void window.open(`/print/transcript?student=${studentId}`, "_blank", "noopener") : alert("Choose a student first"))
+      : type === "result-cards"
+      ? printSection(".result-cards", { header: false, landscape: false })
+      : printSection(".content", { header: false, title: REPORTS.find((r) => r.id === type)?.label });
+
   const results = (data?.data as ResultData | undefined) ?? null;
 
   const rows = (data?.rows as Record<string, unknown>[]) || [];
@@ -153,7 +171,7 @@ export default function ReportsPage() {
         subtitle="Generate printable campus reports from live data"
         actionLabel={type === "result-cards" ? "Print All Cards" : "Print Report"}
         actionIcon={<PrintIcon />}
-        onAction={() => window.print()}
+        onAction={printReport}
       />
 
       <div className="chips no-print" style={{ marginBottom: 18 }}>
@@ -184,6 +202,10 @@ export default function ReportsPage() {
                 </option>
               ))}
             </select>
+            <button type="button" className="btn-dark" disabled={!studentId} onClick={printReport}>
+              Print transcript
+            </button>
+            {studentId ? <SendDocument className="btn-ghost" label="Send transcript" path={`/print/transcript?student=${studentId}`} filename="Transcript" text="Assalam o Alaikum. Please find the transcript attached." /> : null}
           </div>
           {!studentId ? (
             <EmptyState message="Choose a student to build their transcript and CGPA." />
@@ -300,7 +322,7 @@ export default function ReportsPage() {
                 </option>
               ))}
             </select>
-            <button type="button" className="btn-dark" onClick={() => window.print()}>
+            <button type="button" className="btn-dark" onClick={printReport}>
               Print All Cards
             </button>
           </div>
@@ -423,7 +445,7 @@ function ResultCardView({
     ? Math.max(...completedCards.map((item) => item.percentage))
     : 0;
   const positionLabel = card.position
-    ? `${ordinal(card.position)} of ${classCards.length}`
+    ? `${ordinal(card.position)} of ${classCards.filter((item) => item.result === "PASS").length}`
     : "—";
 
   const shareText =
@@ -449,13 +471,7 @@ function ResultCardView({
       {/* Per-card share toolbar — hidden on print */}
       <div className="result-card-actions no-print">
         <button type="button" className="link-btn" onClick={() => {
-          const article = document.getElementById(`rca-${card.student._id}`);
-          if (!article) { window.print(); return; }
-          article.classList.add("print-target");
-          document.body.classList.add("printing-one");
-          window.print();
-          document.body.classList.remove("printing-one");
-          article.classList.remove("print-target");
+          printSection(document.getElementById(`rca-${card.student._id}`), { header: false, landscape: false });
         }}>Print this card</button>
         <a href={waLink} target="_blank" rel="noreferrer" className="link-btn" style={{ color: "#22c55e" }}>WhatsApp</a>
         <a href={mailLink} className="link-btn">Email</a>
@@ -501,7 +517,9 @@ function ResultCardView({
         <div className={`rc2-badge ${card.result === "PASS" ? "pass" : card.result === "FAIL" ? "fail" : ""}`}>
           <span>Result</span>
           <b>{card.result}</b>
-          {card.position ? <small>{positionLabel}</small> : null}
+          {card.result === "FAIL" && card.failedSubjects ? (
+            <small>Failed in {card.failedSubjects} subject{card.failedSubjects === 1 ? "" : "s"}{card.supply ? " · eligible for supply" : ""}</small>
+          ) : card.position ? <small>{positionLabel}</small> : null}
         </div>
       </div>
 
@@ -520,11 +538,7 @@ function ResultCardView({
             </thead>
             <tbody>
               {card.subjects.map((subject) => {
-                const status = subject.obtained == null
-                  ? "pending"
-                  : subject.percent < 40
-                    ? "fail"
-                    : "pass";
+                const status = subject.status || (subject.obtained == null ? "pending" : subject.percent < 40 ? "fail" : "pass");
                 return (
                   <tr key={subject.code + subject.name} className={status === "fail" ? "rc-fail" : ""}>
                     <td><b>{subject.name}</b></td>
@@ -579,7 +593,8 @@ function ResultCardView({
         <b>Teacher&apos;s remarks</b>
         <p>No teacher remarks recorded.</p>
       </div>
-      <div className="rc-scale">Grading: A+ 80%+ · A 70–79 · B 60–69 · C 50–59 · D 40–49 · F below 40</div>
+      {card.boardClass ? <p className="rc-board">Internal school examination — the final result for this class is declared by the Board.</p> : null}
+      <div className="rc-scale">Grading: {gradingScaleText(card.passMark ?? 40)} · Pass mark {card.passMark ?? 40}% in every subject</div>
       <DocumentSigns
         signatures={school.signatures}
         signers={[
@@ -588,6 +603,7 @@ function ResultCardView({
           { label: "Parent / Guardian" },
         ]}
       />
+      <DocFoot school={{ name: school.schoolName, address: school.address, phone: school.phone, email: school.email, website: school.website }} />
     </article>
   );
 }

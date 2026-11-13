@@ -198,7 +198,7 @@ export function SubjectForm({
   onSaved: () => void;
   initial?: SubjectItem | null;
 }) {
-  const [form, setForm] = useState({ name: "", code: "", description: "", credits: 1 });
+  const [form, setForm] = useState({ name: "", code: "", description: "", credits: 1, markComponents: [] as { key: string; label: string; maxMarks: number }[] });
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -210,14 +210,19 @@ export function SubjectForm({
             code: initial.code,
             description: initial.description ?? "",
             credits: initial.credits,
+              markComponents: initial.markComponents ?? [],
           }
-        : { name: "", code: "", description: "", credits: 1 }
+          : { name: "", code: "", description: "", credits: 1, markComponents: [] }
     );
     setError("");
   }, [open, initial]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+      if (form.markComponents.some((part) => !part.label.trim() || part.maxMarks < 1)) {
+        setError("Give every marks head a name and maximum marks greater than zero.");
+        return;
+      }
     const res = await fetch(initial ? `/api/subjects/${initial._id}` : "/api/subjects", {
       method: initial ? "PUT" : "POST",
       headers: { "Content-Type": "application/json" },
@@ -257,6 +262,30 @@ export function SubjectForm({
           <textarea className={inputClass} rows={3} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
         </Field>
       </div>
+        <div style={{ marginTop: 18 }}>
+          <b>Marks heads</b>
+          <p style={{ color: "var(--text-dim)", margin: "4px 0 12px" }}>Optional subject defaults for exams and result entry. Add Theory, Practical, Viva, Oral, Sports or your own head.</p>
+          {form.markComponents.map((part, index) => (
+            <div className="form-grid" key={part.key} style={{ marginBottom: 8, alignItems: "end" }}>
+              <Field label="Head name">
+                <input className={inputClass} value={part.label} maxLength={40} onChange={(e) => setForm({ ...form, markComponents: form.markComponents.map((item, i) => i === index ? { ...item, label: e.target.value } : item) })} />
+              </Field>
+              <Field label="Maximum marks">
+                <input type="number" min={1} max={1000} className={inputClass} value={part.maxMarks} onChange={(e) => setForm({ ...form, markComponents: form.markComponents.map((item, i) => i === index ? { ...item, maxMarks: Number(e.target.value) } : item) })} />
+              </Field>
+              <button type="button" className="btn-ghost" onClick={() => setForm({ ...form, markComponents: form.markComponents.filter((_, i) => i !== index) })}>Remove</button>
+            </div>
+          ))}
+          <div className="form-actions" style={{ justifyContent: "space-between" }}>
+            <button type="button" className="btn-ghost" disabled={form.markComponents.length >= 10} onClick={() => {
+              const taken = new Set(form.markComponents.map((item) => item.key));
+              let n = form.markComponents.length + 1;
+              while (taken.has(`part${n}`)) n += 1;
+              setForm({ ...form, markComponents: [...form.markComponents, { key: `part${n}`, label: "", maxMarks: 10 }] });
+            }}>+ Add marks head</button>
+            <strong>Total: {form.markComponents.reduce((sum, part) => sum + (Number(part.maxMarks) || 0), 0)}</strong>
+          </div>
+        </div>
     </ModalForm>
   );
 }

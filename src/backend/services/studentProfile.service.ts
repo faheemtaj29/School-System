@@ -29,7 +29,7 @@ async function loadStudent(id: string) {
 }
 
 /** Fee ledger: each challan as a charge, concessions and payments as credits, running balance. */
-async function feeLedger(studentId: string) {
+export async function feeLedger(studentId: string) {
   const fees = await Fee.find({ studentId }).sort({ createdAt: 1 }).lean();
   const rows: Omit<LedgerRow, "balance">[] = [];
   for (const f of fees) {
@@ -160,6 +160,37 @@ async function results(studentId: string) {
   }
   cards.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
 
+  // Final result per academic year: the terms combined by their weight %.
+  const finals = [];
+  const seenYears = new Set<string>();
+  for (const c of cards) {
+    const key = `${c.academicYear}|${c.classId}`;
+    if (seenYears.has(key)) continue;
+    seenYears.add(key);
+    try {
+      const data = await examCenterService.finalResult(c.academicYear, c.classId);
+      const card = data.cards.find((x) => x.student._id === studentId);
+      if (!card) continue;
+      finals.push({
+        academicYear: data.academicYear,
+        classId: c.classId,
+        classLabel: data.classLabel,
+        percent: card.percent,
+        grade: card.grade,
+        result: card.result,
+        position: card.position,
+        outOf: data.cards.filter((x) => x.pendingTerms === 0).length,
+        pendingTerms: card.pendingTerms,
+        terms: card.terms.map((t) => {
+          const def = data.terms.find((x) => x._id === t.termId);
+          return { name: def?.name || "Term", weight: def?.weight || 0, percent: t.percent };
+        }),
+      });
+    } catch {
+      /* no weighted terms for this year yet */
+    }
+  }
+
   const exams = await Exam.find({ "results.studentId": studentId })
     .populate("subjectId", "name code")
     .select("date examType maxMarks results subjectId title")
@@ -178,7 +209,7 @@ async function results(studentId: string) {
       grade: r.grade || "",
     };
   });
-  return { cards, tests };
+  return { cards, tests, finals };
 }
 
 /** Distance-learning courses with progress (lectures done of lectures in the course). */
