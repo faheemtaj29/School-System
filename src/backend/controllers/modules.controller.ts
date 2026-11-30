@@ -15,9 +15,10 @@ import { inventoryService } from "@/backend/services/inventory.service";
 import { hrService } from "@/backend/services/hr.service";
 import { noticeService } from "@/backend/services/notice.service";
 import { reportsService } from "@/backend/services/reports.service";
-import { elearningService } from "@/backend/services/elearning.service";
+import { academicService, elearningService } from "@/backend/services/elearning.service";
 import { siteService } from "@/backend/services/site.service";
 import { canSeeStudent, resolveChildren, resolveStaff, resolveTeacher } from "@/backend/lib/portal";
+import { ServiceError, type SessionUser } from "@/backend/types";
 import {
   settingsSchema,
   ledgerSchema,
@@ -45,6 +46,23 @@ import {
 } from "@/backend/validators/modules.validator";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+/** Limit a teacher to their actual timetable assignment; admins retain school-wide access. */
+async function academicScope(session: SessionUser) {
+  if (session.role !== "teacher") return null;
+  const teacher = await resolveTeacher(session);
+  if (!teacher) throw new ServiceError("FORBIDDEN", "Your account is not linked to a teacher record", 403);
+  return {
+    classIds: (teacher.classes || []).map((id: unknown) => String(id)),
+    subjectIds: (teacher.subjects || []).map((id: unknown) => String(id)),
+  };
+}
+
+function assertAcademicScope(scope: Awaited<ReturnType<typeof academicScope>>, classId?: string, subjectId?: string) {
+  if (!scope) return;
+  if (classId && !scope.classIds.includes(classId)) throw new ServiceError("FORBIDDEN", "This class is not assigned to you", 403);
+  if (subjectId && !scope.subjectIds.includes(subjectId)) throw new ServiceError("FORBIDDEN", "This subject is not assigned to you", 403);
+}
 
 export const settingsController = {
   async get() {
@@ -1170,6 +1188,82 @@ export const siteController = {
     try {
       const { id } = await ctx.params;
       return jsonOk(await siteService.removeAdmission(id));
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+};
+
+/**
+ * Academics — syllabus, lesson plans, question papers, date sheets, question bank, tutor.
+ * GET  /api/academics?kind=syllabi|questions|coverage
+ * POST /api/academics { action, ...data }
+ */
+export const academicController = {
+  async list(req: Request) {
+    const { session, error } = await requireAuth(["admin", "teacher"]);
+    if (error) return error;
+    try {
+      const q = new URL(req.url).searchParams;
+      const kind = q.get("kind") || "syllabi";
+      const classId = q.get("classId") || undefined;
+      const subjectId = q.get("subjectId") || undefined;
+      const scope = await academicScope(session!);
+      assertAcademicScope(scope, classId, subjectId);
+      if (kind === "questions") return jsonOk({ questions: await academicService.listQuestions({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, type: q.get("type") || undefined }) });
+      if (kind === "coverage") return jsonOk({ coverage: await academicService.coverage(scope?.classIds) });
+      return jsonOk({ syllabi: await academicService.listSyllabi({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, year: q.get("year") || undefined }) });
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  async act(req: Request) {
+    const { session, error } = await requireAuth(["admin", "teacher"]);
+    if (error) return error;
+    try {
+      const b = (await req.json()) as Record<string, unknown> & { action?: string };
+      const str = (k: string) => (typeof b[k] === "string" ? (b[k] as string) : "");
+      const num = (k: string) => (typeof b[k] === "number" ? (b[k] as number) : Number(b[k]) || undefined);
+      const scope = await academicScope(session!);
+      const classId = str("classId");
+      const subjectId = str("subjectId");
+      if (["draft-syllabus", "save-syllabus", "lesson", "paper", "add-question", "seed-question-bank", "tutor"].includes(str("action"))) {
+        assertAcademicScope(scope, classId || undefined, subjectId || undefined);
+      }
+      if (["draft-datesheet", "save-datesheet"].includes(str("action"))) assertAcademicScope(scope, classId || undefined);
+      switch (b.action) {
+        case "seed-class-syllabi":
+          if (session!.role !== "admin") return jsonError("Only admins can add starter syllabuses", 403);
+          return jsonOk(await academicService.seedClassSyllabi());
+        case "draft-syllabus":
+          return jsonOk(await academicService.draftSyllabus(str("classId"), str("subjectId"), { weeks: num("weeks"), year: str("academicYear") || undefined }));
+        case "save-syllabus":
+          return jsonOk({ syllabus: await academicService.saveSyllabus(b as never, session!) });
+        case "unit-status":
+          return jsonOk(await academicService.setUnitStatus(str("id"), num("no") || 0, (["pending", "teaching", "done"].includes(str("status")) ? str("status") : "pending") as "pending", session!));
+        case "remove-syllabus":
+          if (session!.role !== "admin") return jsonError("Only the administrator can delete a syllabus", 403);
+          return jsonOk(await academicService.removeSyllabus(str("id"), session!));
+        case "lesson":
+          return jsonOk(await academicService.lessonPlan({ topic: str("topic"), classId: str("classId") || undefined, subjectId: str("subjectId") || undefined, minutes: num("minutes") }));
+        case "paper":
+          return jsonOk(await academicService.paper({ classId: str("classId"), subjectId: str("subjectId"), totalMarks: num("totalMarks"), mcq: num("mcq"), short: num("short"), long: num("long"), term: str("term") || undefined, minutes: num("minutes"), seed: num("seed"), units: Array.isArray(b.units) ? (b.units as unknown[]).map(Number).filter(Boolean) : undefined }));
+        case "draft-datesheet":
+          return jsonOk(await academicService.draftDateSheet({ classId: str("classId"), start: str("start"), gapDays: num("gapDays"), skipFriday: b.skipFriday === true, startTime: str("startTime") || undefined, endTime: str("endTime") || undefined }));
+        case "save-datesheet":
+          return jsonOk(await academicService.saveDateSheet({ classId: str("classId"), termId: str("termId") || undefined, rows: Array.isArray(b.rows) ? (b.rows as never) : [] }, session!));
+        case "add-question":
+          return jsonOk({ question: await academicService.addQuestion(b as never, session!) }, 201);
+        case "seed-question-bank":
+          return jsonOk(await academicService.seedQuestionBank({ classId, subjectId }, session!));
+        case "remove-question":
+          return jsonOk(await academicService.removeQuestion(str("id"), session!));
+        case "tutor":
+          return jsonOk(await academicService.tutor(str("topic"), { classId: str("classId"), subjectId: str("subjectId") }));
+        default:
+          return jsonError("Unknown action");
+      }
     } catch (e) {
       return fromServiceError(e);
     }

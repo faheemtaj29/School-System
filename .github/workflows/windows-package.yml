@@ -1,0 +1,53 @@
+name: Build Windows release package
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag, for example v0.2.0
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: node --test deploy/windows/package.test.cjs
+      - name: Build and sign installer and update
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          MONGO_MSI_URL: ${{ vars.SCHOOL_MONGO_MSI_URL }}
+          MONGO_MSI_SHA256: ${{ vars.SCHOOL_MONGO_MSI_SHA256 }}
+          RELEASE_PEM: ${{ secrets.SCHOOL_RELEASE_PRIVATE_KEY }}
+        run: |
+          if ($env:RELEASE_TAG -notmatch '^v\d+\.\d+\.\d+$') { throw 'Use vMAJOR.MINOR.PATCH.' }
+          if (!(git tag --points-at HEAD | Where-Object { $_ -ceq $env:RELEASE_TAG })) { throw 'Tag did not resolve to checkout.' }
+          if (!$env:RELEASE_PEM) { throw 'Release signing key is missing.' }
+          if ($env:MONGO_MSI_URL -notmatch '^https://fastdl\.mongodb\.org/windows/[^/]+\.msi$') { throw 'Configure the official MongoDB Community MSI URL.' }
+          $msi = Join-Path $env:RUNNER_TEMP 'mongodb.msi'
+          $key = Join-Path $env:RUNNER_TEMP 'school-release.pem'
+          Invoke-WebRequest -Uri $env:MONGO_MSI_URL -OutFile $msi
+          try {
+            [IO.File]::WriteAllText($key, $env:RELEASE_PEM)
+            Remove-Item Env:RELEASE_PEM
+            $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+            if (!(Test-Path $compiler)) { throw 'Inno Setup compiler missing from Windows runner.' }
+            ./deploy/windows/build.ps1 -Version $env:RELEASE_TAG.Substring(1) -PrivateKey $key -MongoMsi $msi -MongoSha256 $env:MONGO_MSI_SHA256 -InnoCompiler $compiler
+          } finally {
+            if (Test-Path $key) { Remove-Item -LiteralPath $key }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-server-${{ inputs.tag }}
+          path: deploy/windows/dist/*
+          if-no-files-found: error

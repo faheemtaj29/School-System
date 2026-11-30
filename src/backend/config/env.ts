@@ -33,6 +33,14 @@ export const env = {
     return process.env.NODE_ENV === "production";
   },
 
+  /** Optional school-controlled OCR gateway for image-only scanned books. */
+  get ocrServiceUrl() {
+    return process.env.OCR_SERVICE_URL || "";
+  },
+  get ocrServiceToken() {
+    return process.env.OCR_SERVICE_TOKEN || "";
+  },
+
   /** Session cookie lifetime in seconds (7 days). */
   sessionMaxAge: 60 * 60 * 24 * 7,
 } as const;

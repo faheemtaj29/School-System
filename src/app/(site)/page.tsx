@@ -32,10 +32,21 @@ export default async function HomePage() {
             <Link href="/courses" className="site-btn ghost">
               Browse Courses
             </Link>
+            <Link href="/careers" className="site-btn ghost">
+              Careers
+            </Link>
           </div>
           <span className="site-hero-note">On campus · Online · Every step of the way</span>
         </div>
         <HomeSlider slides={photos} />
+      </section>
+      <section className="site-action-strip" aria-label="Quick links">
+        <div className="site-action-strip-inner">
+          <Link href="/admissions"><span>01</span><b>Apply for admission</b><small>Start your school journey</small></Link>
+          <Link href="/courses"><span>02</span><b>Explore programs</b><small>Campus and distance learning</small></Link>
+          <Link href="/careers"><span>03</span><b>Join our team</b><small>View current vacancies</small></Link>
+          <Link href="/login"><span>04</span><b>Portal login</b><small>Students, parents and staff</small></Link>
+        </div>
       </section>
       <section className="site-stats-band" aria-label="School at a glance">
         <div className="site-stats">
@@ -129,6 +140,10 @@ export default async function HomePage() {
           <div><span className="site-section-eyebrow">Your journey begins here</span><h2>{content.admissionsTitle}</h2><p>{content.admissionsBody}</p></div>
           <Link href="/admissions" className="site-btn light">{content.heroCtaLabel} <span aria-hidden="true">↗</span></Link>
         </div>
+      </section>
+      <section className="site-section site-trust-section">
+        <div className="site-section-heading"><div><span className="site-section-eyebrow">Always connected</span><h2>Everything families need, in one place</h2></div><p>Admissions, course discovery, school communication and secure portal access remain clear on every device.</p></div>
+        <div className="site-trust-grid"><div><strong>01</strong><h3>Clear admissions</h3><p>Apply online, track the next step and receive official fee information.</p></div><div><strong>02</strong><h3>Learning visibility</h3><p>Students and parents can access attendance, results, fees and notices from the portal.</p></div><div><strong>03</strong><h3>Better recruitment</h3><p>Professionals can view published vacancies and apply to the right role securely.</p></div></div>
       </section>
     </>
   );

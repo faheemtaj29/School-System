@@ -110,14 +110,14 @@ function LoginInner() {
       <div className="auth-wrap auth-wrap-wide">
         <div className="auth-intro">
           <div className="kicker">Multi-portal campus system</div>
-          <h1>{schoolName || "Welcome"}</h1>
+          <h1>{schoolName || "Seek School & Academy"}</h1>
           <p>
-            Separate portals for administrators, teachers, campus staff and students — one school,
+            Separate portals for administrators, teachers, campus staff, students and parents - one school,
             every role.
           </p>
           <ul className="auth-points">
             <li>Teachers record live &amp; uploaded lectures</li>
-            <li>Students follow courses, fees and results</li>
+            <li>Students and parents follow courses, fees and results</li>
             <li>Staff run fees and inventory day-to-day</li>
             <li>Admins control the full ERP</li>
           </ul>
@@ -227,7 +227,7 @@ function LoginInner() {
               </>
             ) : (
               <>
-                Student first login?{" "}
+                Student / parent first login?{" "}
                 <button
                   type="button"
                   className="link-btn"
@@ -237,7 +237,7 @@ function LoginInner() {
                     setError("");
                   }}
                 >
-                  Create account
+                  Create student account
                 </button>
                 {" · "}
                 <Link href="/admissions">Apply for admission</Link>

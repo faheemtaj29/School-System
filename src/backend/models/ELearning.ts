@@ -285,3 +285,160 @@ QuizAttemptSchema.index({ quizId: 1, studentId: 1 });
 
 export const QuizAttempt =
   models.QuizAttempt || model<IQuizAttempt>("QuizAttempt", QuizAttemptSchema);
+
+/** A syllabus-linked visual lesson. It is deliberately approval-based: generated media is
+ * never shown to learners until a teacher or administrator publishes it. */
+export interface IVisualLesson {
+  classId: Types.ObjectId;
+  subjectId: Types.ObjectId;
+  unit?: string;
+  topic: string;
+  ageBand: "early" | "primary" | "middle" | "senior";
+  language: "english" | "urdu" | "bilingual";
+  summary: string;
+  videoUrl?: string;
+  visualUrl?: string;
+  transcript?: string;
+  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string };
+  practice: { prompt: string; answer?: string }[];
+  status: "draft" | "published";
+  revisions?: { changedAt: Date; changedBy?: Types.ObjectId; snapshot: Record<string, unknown> }[];
+  createdBy?: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const VisualLessonSchema = new Schema<IVisualLesson>({
+  classId: { type: Schema.Types.ObjectId, ref: "Class", required: true, index: true },
+  subjectId: { type: Schema.Types.ObjectId, ref: "Subject", required: true, index: true },
+  unit: { type: String, trim: true, maxlength: 200 },
+  topic: { type: String, required: true, trim: true, maxlength: 200 },
+  ageBand: { type: String, enum: ["early", "primary", "middle", "senior"], default: "primary" },
+  language: { type: String, enum: ["english", "urdu", "bilingual"], default: "bilingual" },
+  summary: { type: String, required: true, maxlength: 4000 },
+  videoUrl: { type: String, trim: true, maxlength: 2000 },
+  visualUrl: { type: String, trim: true, maxlength: 2000 },
+  transcript: { type: String, maxlength: 12000 },
+  interactive: {
+    symbol: { type: String, maxlength: 40 }, word: { type: String, maxlength: 120 }, sentence: { type: String, maxlength: 500 }, spelling: { type: String, maxlength: 200 }, prompt: { type: String, maxlength: 500 }, choices: [{ type: String, maxlength: 120 }], correctChoice: { type: String, maxlength: 120 },
+  },
+  practice: [{ prompt: { type: String, required: true, maxlength: 1000 }, answer: { type: String, maxlength: 1000 } }],
+  status: { type: String, enum: ["draft", "published"], default: "draft", index: true },
+  revisions: [{ changedAt: { type: Date, default: Date.now }, changedBy: { type: Schema.Types.ObjectId, ref: "User" }, snapshot: Schema.Types.Mixed }],
+  createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+}, { timestamps: true });
+VisualLessonSchema.index({ classId: 1, subjectId: 1, status: 1, updatedAt: -1 });
+export const VisualLesson = models.VisualLesson || model<IVisualLesson>("VisualLesson", VisualLessonSchema);
+
+/** Immutable audit trail for starter/content-pack installs and upgrades. */
+const ContentPackReleaseSchema = new Schema({
+  packKey: { type: String, required: true, index: true },
+  version: { type: String, required: true },
+  classId: { type: Schema.Types.ObjectId, ref: "Class", required: true, index: true },
+  subjectId: { type: Schema.Types.ObjectId, ref: "Subject", required: true, index: true },
+  status: { type: String, enum: ["draft", "published"], required: true },
+  createdLessons: { type: Number, default: 0 },
+  skippedLessons: { type: Number, default: 0 },
+  installedBy: { type: Schema.Types.ObjectId, ref: "User" },
+}, { timestamps: true });
+ContentPackReleaseSchema.index({ classId: 1, subjectId: 1, packKey: 1, createdAt: -1 });
+export const ContentPackRelease = models.ContentPackRelease || model("ContentPackRelease", ContentPackReleaseSchema);
+
+/* ── Syllabus & question bank ── */
+
+/**
+ * Academic planning: a class/subject syllabus (units with weeks and progress) and the
+ * question bank that papers are generated from.
+ */
+
+export interface ISyllabusUnit {
+  no: number;
+  title: string;
+  idea?: string;
+  topics: string[];
+  term: "first" | "second";
+  weekFrom: number;
+  weekTo: number;
+  status: "pending" | "teaching" | "done";
+  doneOn?: Date;
+}
+
+export interface ISyllabus {
+  published?: boolean;
+  classId: Types.ObjectId;
+  subjectId: Types.ObjectId;
+  academicYear: string;
+  title: string;
+  totalWeeks: number;
+  units: ISyllabusUnit[];
+  notes?: string;
+  createdBy?: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const UnitSchema = new Schema<ISyllabusUnit>(
+  {
+    no: { type: Number, required: true },
+    title: { type: String, required: true, trim: true, maxlength: 200 },
+    idea: { type: String, maxlength: 500 },
+    topics: { type: [String], default: [] },
+    term: { type: String, enum: ["first", "second"], default: "first" },
+    weekFrom: { type: Number, default: 1 },
+    weekTo: { type: Number, default: 1 },
+    status: { type: String, enum: ["pending", "teaching", "done"], default: "pending" },
+    doneOn: Date,
+  },
+  { _id: false }
+);
+
+const SyllabusSchema = new Schema<ISyllabus>(
+  {
+    classId: { type: Schema.Types.ObjectId, ref: "Class", required: true },
+    subjectId: { type: Schema.Types.ObjectId, ref: "Subject", required: true },
+    academicYear: { type: String, required: true, trim: true },
+    title: { type: String, required: true, trim: true },
+    published: Boolean,
+    totalWeeks: { type: Number, default: 36 },
+    units: { type: [UnitSchema], default: [] },
+    notes: String,
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true }
+);
+SyllabusSchema.index({ classId: 1, subjectId: 1, academicYear: 1 }, { unique: true });
+
+export const Syllabus = models.Syllabus || model<ISyllabus>("Syllabus", SyllabusSchema);
+
+export interface IQuestion {
+  subjectId: Types.ObjectId;
+  classId?: Types.ObjectId;
+  unit?: string;
+  type: "mcq" | "short" | "long";
+  text: string;
+  options?: string[];
+  answer?: string;
+  marks: number;
+  difficulty: "easy" | "medium" | "hard";
+  createdBy?: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const QuestionSchema = new Schema<IQuestion>(
+  {
+    subjectId: { type: Schema.Types.ObjectId, ref: "Subject", required: true, index: true },
+    classId: { type: Schema.Types.ObjectId, ref: "Class", index: true },
+    unit: { type: String, trim: true, maxlength: 200 },
+    type: { type: String, enum: ["mcq", "short", "long"], required: true },
+    text: { type: String, required: true, trim: true, maxlength: 2000 },
+    options: { type: [String], default: undefined },
+    answer: { type: String, maxlength: 2000 },
+    marks: { type: Number, default: 1, min: 0.5 },
+    difficulty: { type: String, enum: ["easy", "medium", "hard"], default: "medium" },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true }
+);
+
+export const Question = models.Question || model<IQuestion>("Question", QuestionSchema);

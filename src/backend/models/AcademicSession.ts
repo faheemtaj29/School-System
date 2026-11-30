@@ -7,6 +7,8 @@ import { Schema, models, model, Types } from "mongoose";
 export type SessionStatus = "draft" | "active" | "closed";
 
 export interface IAcademicSession {
+  /** Platform scope added for normalized multi-campus migration; existing sessions remain compatible. */
+  institutionCode?: string;
   name: string;
   code: string;
   startDate?: Date;
@@ -23,6 +25,7 @@ export interface IAcademicSession {
 
 const AcademicSessionSchema = new Schema<IAcademicSession>(
   {
+    institutionCode: { type: String, uppercase: true, trim: true, default: "MAIN", index: true },
     name: { type: String, required: true, trim: true, unique: true },
     code: { type: String, required: true, unique: true, uppercase: true, trim: true },
     startDate: Date,

@@ -6,6 +6,7 @@ import { hashPassword, verifyPassword } from "@/backend/lib/password";
 import { messagingService } from "@/backend/services/messaging.service";
 import { ServiceError } from "@/backend/types";
 import { env } from "@/backend/config/env";
+import { mailReady, sendMail } from "@/backend/lib/mailer";
 
 const COOKIE = "school_applicant";
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -35,8 +36,12 @@ export const admissionApplicantService = {
     await AdmissionApplicant.findOneAndUpdate({ email }, {
       $set: { phone: phone.trim(), passwordHash: await hashPassword(password), codeHash: codeDigest(email, code), codeExpiresAt: new Date(Date.now() + 10 * 60_000), codeAttempts: 0, lastCodeAt: new Date() },
     }, { upsert: true, new: true });
-    const delivery = await messagingService.sendOne(phone, `School admission verification code: ${code}. It expires in 10 minutes.`);
-    return { email, delivery: delivery.sent ? "sent" : "office" };
+    if (mailReady()) {
+      await sendMail({ to: email, subject: "Your school verification code", text: `Your verification code is ${code}. It expires in 10 minutes. If you did not request this code, ignore this email.` });
+      return { email, delivery: "email" };
+    }
+    const delivery = await messagingService.sendOne(phone, `School verification code: ${code}. It expires in 10 minutes.`);
+    return { email, delivery: delivery.sent ? "phone" : "office" };
   },
   async pending() {
     await dbConnect();

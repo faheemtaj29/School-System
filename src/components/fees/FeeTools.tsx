@@ -3,7 +3,7 @@ import { askText } from "@/lib/dialog";
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { BatchActions } from "@/components/fees/BatchActions";
-import { EmptyState, Field, Panel, inputClass } from "@/components/ui";
+import { EmptyState, Field, Panel, inputClass, Backdrop } from "@/components/ui";
 import { formatNumber } from "@/lib/types";
 import { SendDocument } from "@/components/SendDocument";
 
@@ -386,7 +386,7 @@ export function CollectModal({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <Backdrop onClose={onClose}>
       <form className="modal pad" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2 style={{ fontSize: 18, marginBottom: 4 }}>Collect fee</h2>
         <div style={{ ...hint, marginBottom: 10 }}>
@@ -469,7 +469,7 @@ export function CollectModal({
         </div>
         <div style={hint}>The receipt prints with a Parent copy and an Office copy on one page.</div>
       </form>
-    </div>
+    </Backdrop>
   );
 }
 
@@ -577,7 +577,7 @@ export function AdvanceFeeModal({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={onClose}>
+    <Backdrop onClose={onClose}>
       <form className="modal pad" onMouseDown={(e) => e.stopPropagation()} onSubmit={submit}>
         <h2 style={{ fontSize: 18, marginBottom: 4 }}>Advance fee</h2>
         <div style={{ ...hint, marginBottom: 14 }}>
@@ -652,6 +652,6 @@ export function AdvanceFeeModal({
         </div>
         <div style={hint}>Months that already have a paid challan are left as they are.</div>
       </form>
-    </div>
+    </Backdrop>
   );
 }

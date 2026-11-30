@@ -45,6 +45,7 @@ function loadMigration(filePath) {
   return {
     id,
     description: mod.description || "",
+    enabled: mod.enabled !== false,
     up: mod.up,
   };
 }
@@ -59,7 +60,7 @@ async function status(db, migrationEntries) {
 
   console.log("Migration status:");
   for (const m of migrationEntries) {
-    const state = appliedIds.has(m.id) ? "APPLIED" : "PENDING";
+    const state = appliedIds.has(m.id) ? "APPLIED" : m.enabled ? "PENDING" : "STAGED";
     console.log(` - ${m.id}: ${state}${m.description ? ` (${m.description})` : ""}`);
   }
 
@@ -71,7 +72,7 @@ async function runUp(db, migrationEntries) {
   const applied = await db.collection(MIGRATION_COLLECTION).find({}).toArray();
   const appliedIds = new Set(applied.map((m) => m.id));
 
-  const pending = migrationEntries.filter((m) => !appliedIds.has(m.id));
+  const pending = migrationEntries.filter((m) => m.enabled && !appliedIds.has(m.id));
   if (!pending.length) {
     console.log("No pending migrations.");
     return;

@@ -1,0 +1,10 @@
+{
+  "name": "Seek School & Academy",
+  "short_name": "Seek School",
+  "description": "School learning and management portal",
+  "start_url": "/login",
+  "display": "standalone",
+  "background_color": "#f6f8f7",
+  "theme_color": "#14532d",
+  "icons": [{ "src": "/favicon.ico", "sizes": "any", "type": "image/x-icon" }]
+}

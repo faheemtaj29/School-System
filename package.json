@@ -10,6 +10,11 @@
     "local:start": "node scripts/local-server.mjs start",
     "lint": "eslint",
     "db:backup": "node scripts/db/backup.js",
+    "backup:school": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-school.ps1",
+    "production:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-production.ps1",
+    "backup:verify": "node scripts/db/verify-backup.js",
+    "db:verify:student-foundation": "node scripts/db/verify-student-foundation.js",
+    "test": "node --test scripts/**/*.test.js",
     "db:migrate": "node scripts/migrations/run.js up",
     "db:migrate:status": "node scripts/migrations/run.js status",
     "typecheck": "tsc --noEmit",
@@ -30,6 +35,7 @@
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-hook-form": "^7.85.0",
+    "unpdf": "1.9.1",
     "zod": "^4.4.3"
   },
   "devDependencies": {

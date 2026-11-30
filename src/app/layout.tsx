@@ -1,22 +1,8 @@
 import type { Metadata } from "next";
-import { Inter, Plus_Jakarta_Sans } from "next/font/google";
 import { settingsService } from "@/backend/services/settings.service";
 import { themeCss } from "@/lib/theme";
+import { PwaRegister } from "@/components/PwaRegister";
 import "./globals.css";
-
-/** Headings. */
-const display = Plus_Jakarta_Sans({
-  variable: "--font-display",
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-});
-
-/** Text and numbers (tabular figures); --font-mono points here too, see globals.css. */
-const sans = Inter({
-  variable: "--font-sans",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-});
 
 /**
  * Tab title, print header and icon come from the school's own name and logo in Settings,
@@ -35,6 +21,8 @@ export async function generateMetadata(): Promise<Metadata> {
   return {
     title: { default: name, template: `%s · ${name}` },
     applicationName: name,
+    manifest: "/manifest.webmanifest",
+    themeColor: "#14532d",
     description: `${name} — school management`,
     ...(icon ? { icons: { icon } } : {}),
   };
@@ -53,14 +41,11 @@ async function themeStyle() {
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const css = await themeStyle();
   return (
-    <html
-      lang="en"
-      className={`${display.variable} ${sans.variable}`}
-    >
+    <html lang="en">
       <head>
         <style id="school-theme" dangerouslySetInnerHTML={{ __html: css }} />
       </head>
-      <body>{children}</body>
+      <body><PwaRegister />{children}</body>
     </html>
   );
 }

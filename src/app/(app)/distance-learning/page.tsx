@@ -1,7 +1,7 @@
 "use client";
 import { askText } from "@/lib/dialog";
 
-import { FormEvent, useCallback, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
 import { downloadCsv } from "@/lib/downloadCsv";
 import { MaterialsPanel, embedUrl } from "@/components/elearning/Materials";
@@ -1414,6 +1414,12 @@ export default function DistanceLearningPage() {
                     </div>
                   ) : null}
                 </Field>
+                <Field label="Or record now (in this browser)">
+                  <LectureRecorder disabled={uploading} onDone={(file) => uploadRecording(file)} />
+                  {lectureForm.recordingUrl.startsWith("/uploads/lectures/") ? (
+                    <div style={{ fontSize: 11, color: "var(--jade)", marginTop: 4 }}>Recording uploaded ✔ — press Save to publish the lecture.</div>
+                  ) : null}
+                </Field>
                 <Field label="Or paste recording URL (YouTube / Vimeo / file)">
                   <input
                     className={inputClass}
@@ -1641,5 +1647,134 @@ export default function DistanceLearningPage() {
         ) : null}
       </ModalForm>
     </>
+  );
+}
+
+/**
+ * Record a lecture in the browser: screen + microphone (slides / whiteboard app) or camera +
+ * microphone, with pause, a timer and a preview; "Use this recording" uploads it.
+ */
+function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; disabled?: boolean }) {
+  const [mode, setMode] = useState<"screen" | "camera" | "audio">("screen");
+  const [state, setState] = useState<"idle" | "rec" | "paused" | "done">("idle");
+  const [secs, setSecs] = useState(0);
+  const [url, setUrl] = useState("");
+  const [err, setErr] = useState("");
+  const rec = useRef<MediaRecorder | null>(null);
+  const chunks = useRef<Blob[]>([]);
+  const streams = useRef<MediaStream[]>([]);
+  const blob = useRef<Blob | null>(null);
+  const live = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    if (state !== "rec") return;
+    const t = setInterval(() => setSecs((s) => s + 1), 1000);
+    return () => clearInterval(t);
+  }, [state]);
+  useEffect(() => () => streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop())), []);
+
+  async function start() {
+    setErr("");
+    try {
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+      const tracks: MediaStreamTrack[] = [...mic.getAudioTracks()];
+      streams.current = [mic];
+      if (mode === "screen") {
+        const scr = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: 15 }, audio: false });
+        streams.current.push(scr);
+        tracks.unshift(...scr.getVideoTracks());
+        scr.getVideoTracks()[0].addEventListener("ended", () => stop());
+      } else if (mode === "camera") {
+        const cam = await navigator.mediaDevices.getUserMedia({ video: { width: 1280, height: 720 } });
+        streams.current.push(cam);
+        tracks.unshift(...cam.getVideoTracks());
+      }
+      const stream = new MediaStream(tracks);
+      if (live.current && mode !== "audio") {
+        live.current.srcObject = stream;
+        void live.current.play().catch(() => undefined);
+      }
+      const type = mode === "audio" ? (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "") : MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus" : "video/webm";
+      const r = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 1_200_000 } : undefined);
+      chunks.current = [];
+      r.ondataavailable = (e) => e.data.size && chunks.current.push(e.data);
+      r.onstop = () => {
+        const b = new Blob(chunks.current, { type: mode === "audio" ? "audio/webm" : "video/webm" });
+        blob.current = b;
+        setUrl(URL.createObjectURL(b));
+        setState("done");
+        streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+        if (live.current) live.current.srcObject = null;
+      };
+      r.start(1000);
+      rec.current = r;
+      setSecs(0);
+      setState("rec");
+    } catch {
+      setErr("Recording was blocked. Allow the microphone (and screen or camera) in the browser and try again.");
+      streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    }
+  }
+  function stop() {
+    if (rec.current && rec.current.state !== "inactive") rec.current.stop();
+  }
+  function pause() {
+    if (!rec.current) return;
+    if (rec.current.state === "recording") {
+      rec.current.pause();
+      setState("paused");
+    } else {
+      rec.current.resume();
+      setState("rec");
+    }
+  }
+  function use() {
+    if (!blob.current) return;
+    const ext = mode === "audio" ? "webm" : "webm";
+    onDone(new File([blob.current], `lecture-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.${ext}`, { type: blob.current.type }));
+  }
+  function again() {
+    if (url) URL.revokeObjectURL(url);
+    setUrl("");
+    blob.current = null;
+    setState("idle");
+    setSecs(0);
+  }
+  const clock = `${String(Math.floor(secs / 60)).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}`;
+
+  return (
+    <div className="lec-rec">
+      {state === "idle" ? (
+        <div className="lec-rec-row">
+          <select className={inputClass} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} disabled={disabled}>
+            <option value="screen">Screen + mic (slides, whiteboard)</option>
+            <option value="camera">Camera + mic</option>
+            <option value="audio">Audio only</option>
+          </select>
+          <button type="button" className="btn-primary" onClick={start} disabled={disabled}>● Record now</button>
+        </div>
+      ) : null}
+      {state === "rec" || state === "paused" ? (
+        <>
+          {mode !== "audio" ? <video ref={live} muted playsInline className="lec-rec-video" /> : null}
+          <div className="lec-rec-row">
+            <span className={`lec-rec-dot${state === "rec" ? " on" : ""}`} /> <b>{clock}</b> {state === "paused" ? "paused" : "recording…"}
+            <button type="button" className="btn-ghost" onClick={pause}>{state === "paused" ? "Resume" : "Pause"}</button>
+            <button type="button" className="btn-primary" onClick={stop}>■ Stop</button>
+          </div>
+        </>
+      ) : null}
+      {state === "done" && url ? (
+        <>
+          {mode === "audio" ? <audio src={url} controls style={{ width: "100%" }} /> : <video src={url} controls className="lec-rec-video" />}
+          <div className="lec-rec-row">
+            <span>{clock} recorded</span>
+            <button type="button" className="btn-primary" onClick={use} disabled={disabled}>Use this recording</button>
+            <button type="button" className="btn-ghost" onClick={again}>Record again</button>
+          </div>
+        </>
+      ) : null}
+      {err ? <div className="alert err" style={{ marginTop: 6 }}>{err}</div> : null}
+    </div>
   );
 }

@@ -57,7 +57,7 @@ const BlockSchema = new Schema<ISiteBlock>(
 
 const SiteContentSchema = new Schema<ISiteContent>(
   {
-    brandName: { type: String, default: "" },
+    brandName: { type: String, default: "Seek School & Academy" },
     tagline: { type: String, default: "Learning without limits" },
     heroTitle: { type: String, default: "Admissions are open for the new session" },
     heroSubtitle: {
@@ -238,3 +238,41 @@ const AdmissionSchema = new Schema<IAdmission>(
 AdmissionSchema.index({ applicantId: 1 }, { unique: true, partialFilterExpression: { applicantId: { $exists: true } } });
 
 export const Admission = models.Admission || model<IAdmission>("Admission", AdmissionSchema);
+
+/** Public career application, submitted by a verified website applicant account. */
+export interface ICareerApplication {
+  applicantId: Types.ObjectId;
+  jobId?: Types.ObjectId;
+  fullName: string;
+  email: string;
+  phone: string;
+  position: string;
+  experienceYears?: number;
+  qualification?: string;
+  cvUrl?: string;
+  coverNote?: string;
+  status: "new" | "shortlisted" | "interview" | "offered" | "rejected";
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CareerApplicationSchema = new Schema<ICareerApplication>({
+  applicantId: { type: Schema.Types.ObjectId, ref: "AdmissionApplicant", required: true, index: true },
+  jobId: { type: Schema.Types.ObjectId, ref: "CareerJob" },
+  fullName: { type: String, required: true, trim: true },
+  email: { type: String, required: true, lowercase: true, trim: true },
+  phone: { type: String, required: true, trim: true },
+  position: { type: String, required: true, trim: true },
+  experienceYears: { type: Number, min: 0, max: 80 },
+  qualification: String,
+  cvUrl: String,
+  coverNote: String,
+  status: { type: String, enum: ["new", "shortlisted", "interview", "offered", "rejected"], default: "new" },
+}, { timestamps: true });
+CareerApplicationSchema.index({ applicantId: 1, createdAt: -1 });
+export const CareerApplication = models.CareerApplication || model<ICareerApplication>("CareerApplication", CareerApplicationSchema);
+
+export interface ICareerJob { title: string; department?: string; location?: string; employmentType: "full_time" | "part_time" | "contract" | "internship"; qualification?: string; experience?: string; responsibilities?: string; skills?: string; salary?: string; closingDate?: Date; status: "draft" | "published" | "closed"; createdAt: Date; updatedAt: Date; }
+const CareerJobSchema = new Schema<ICareerJob>({ title: { type: String, required: true, trim: true }, department: String, location: String, employmentType: { type: String, enum: ["full_time", "part_time", "contract", "internship"], default: "full_time" }, qualification: String, experience: String, responsibilities: String, skills: String, salary: String, closingDate: Date, status: { type: String, enum: ["draft", "published", "closed"], default: "draft" } }, { timestamps: true });
+CareerJobSchema.index({ status: 1, closingDate: 1 });
+export const CareerJob = models.CareerJob || model<ICareerJob>("CareerJob", CareerJobSchema);

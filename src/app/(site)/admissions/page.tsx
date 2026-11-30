@@ -99,7 +99,7 @@ function AdmissionForm() {
   const [loading, setLoading] = useState(false);
   const [access, setAccess] = useState<"checking" | "signup" | "verify" | "login" | "ready">("checking");
   const [account, setAccount] = useState({ email: "", phone: "", password: "", code: "" });
-  const [codeDelivery, setCodeDelivery] = useState<"sent" | "office">("sent");
+  const [codeDelivery, setCodeDelivery] = useState<"email" | "phone" | "office">("email");
   const [application, setApplication] = useState<{ applicantName: string; status: string; challan?: { number: string; amount: number; status: string } } | null>(null);
   const [feePreview, setFeePreview] = useState<{ key: string; quote?: FeeQuote; error?: string } | null>(null);
   const feeKey = [form.branchCode, form.interest, form.classApplied, form.courseId].join("|");
@@ -159,7 +159,7 @@ function AdmissionForm() {
       const response = await fetch("/api/site/applicant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: access, ...account }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not continue");
-      if (access === "signup") { setCodeDelivery(data.delivery === "office" ? "office" : "sent"); setAccess("verify"); }
+      if (access === "signup") { setCodeDelivery(data.delivery === "email" ? "email" : data.delivery === "phone" ? "phone" : "office"); setAccess("verify"); }
       else { setAccess("ready"); setForm((current) => ({ ...current, email: account.email })); const result = await fetch("/api/site/my-admission").then((r) => r.json()); setApplication(result.application || null); }
     } catch (error) { setErr((error as Error).message); }
     finally { setLoading(false); }
@@ -180,7 +180,7 @@ function AdmissionForm() {
       const response = await fetch("/api/site/applicant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "signup", ...account }) });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not resend code");
-      setCodeDelivery(data.delivery === "office" ? "office" : "sent");
+      setCodeDelivery(data.delivery === "email" ? "email" : data.delivery === "phone" ? "phone" : "office");
     } catch (error) { setErr((error as Error).message); }
     finally { setLoading(false); }
   }
@@ -226,11 +226,11 @@ function AdmissionForm() {
 
   if (access === "checking") return <section className="site-section"><p>Checking your applicant account…</p></section>;
 
-  if (access !== "ready") return <section className="site-section site-page-section"><div className="site-page-intro"><span className="site-section-eyebrow">Admissions</span><h2>{access === "verify" ? "Verify your number" : access === "login" ? "Applicant sign in" : "Create an applicant account"}</h2><p className="site-lead">{access === "verify" ? "Enter your six-digit verification code. The admission form opens after verification." : "Create an account first, then complete the admission application."}</p></div><form className="site-form site-applicant-auth" onSubmit={accountSubmit}>
+  if (access !== "ready") return <section className="site-section site-page-section"><div className="site-page-intro"><span className="site-section-eyebrow">Admissions</span><h2>{access === "verify" ? "Verify your email" : access === "login" ? "Applicant sign in" : "Create an applicant account"}</h2><p className="site-lead">{access === "verify" ? "Enter the six-digit verification code sent to your email." : "Create an account first, then complete the admission application."}</p></div><form className="site-form site-applicant-auth" onSubmit={accountSubmit}>
     {err ? <div className="alert err">{err}</div> : null}
-    {access !== "verify" ? <><label>Email *<input type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>{access === "signup" ? <label>Mobile number for verification *<input required type="tel" value={account.phone} onChange={(event) => setAccount({ ...account, phone: event.target.value })} /></label> : null}<label>Password *<input type="password" minLength={access === "signup" ? 8 : 1} required value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label></> : <><p>{codeDelivery === "sent" ? `Code sent to ${account.phone}.` : "Messaging is unavailable. Please contact the school office for your verification code."}</p><label>Verification code *<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={account.code} onChange={(event) => setAccount({ ...account, code: event.target.value })} /></label></>}
+    {access !== "verify" ? <><label>Email *<input type="email" required value={account.email} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>{access === "signup" ? <label>Mobile number *<input required type="tel" value={account.phone} onChange={(event) => setAccount({ ...account, phone: event.target.value })} /></label> : null}<label>Password *<input type="password" minLength={access === "signup" ? 8 : 1} required value={account.password} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label></> : <><p>{codeDelivery === "email" ? `Code sent to ${account.email}.` : codeDelivery === "phone" ? `Email is not configured; code sent to ${account.phone}.` : "Code delivery is unavailable. Please contact the school office."}</p><label>Verification code *<input inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={account.code} onChange={(event) => setAccount({ ...account, code: event.target.value })} /></label></>}
     <button className="site-btn" disabled={loading}>{loading ? "Please wait…" : access === "signup" ? "Send verification code" : access === "verify" ? "Verify & open form" : "Sign in & open form"}</button>
-    {access === "verify" && codeDelivery === "sent" ? <button type="button" className="site-btn site-btn-outline" disabled={loading} onClick={resendCode}>Resend code</button> : null}
+    {access === "verify" && codeDelivery !== "office" ? <button type="button" className="site-btn site-btn-outline" disabled={loading} onClick={resendCode}>Resend code</button> : null}
     <button type="button" className="site-btn site-btn-outline" onClick={() => { setErr(""); setAccess(access === "login" ? "signup" : "login"); }}>{access === "login" ? "Create an account" : "Already registered? Sign in"}</button>
   </form></section>;
 

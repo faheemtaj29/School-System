@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { EmptyState, Field, ModalForm, PaginationControls, Panel, inputClass, usePaginatedList } from "@/components/ui";
+import { EmptyState, Field, ModalForm, PaginationControls, Panel, inputClass, usePaginatedList, Backdrop } from "@/components/ui";
 
 type Ref = { _id: string; code?: string; title: string };
 
@@ -324,7 +324,7 @@ export function MaterialViewer({ material, onClose }: { material: Pick<Material,
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Backdrop onClose={onClose}>
       <div className="modal mv-modal" role="dialog" aria-label={material.title}>
         <div className="modal-head">
           <div>
@@ -353,7 +353,7 @@ export function MaterialViewer({ material, onClose }: { material: Pick<Material,
         </div>
         <div className="mv-body">{body}</div>
       </div>
-    </div>
+    </Backdrop>
   );
 }
 

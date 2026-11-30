@@ -37,6 +37,12 @@
     "**/*.mts",
     ".next-local-prod/types/**/*.ts",
     ".next-local-prod/dev/types/**/*.ts",
+    ".next-preview/types/**/*.ts",
+    ".next-preview/dev/types/**/*.ts",
+    ".next-windows-release/types/**/*.ts",
+    ".next-windows-release/dev/types/**/*.ts",
+    ".next-production/types/**/*.ts",
+    ".next-production/dev/types/**/*.ts"
   ],
   "exclude": [
     "node_modules"

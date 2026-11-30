@@ -17,6 +17,7 @@
 /.next/
 /.next-preview/
 /.next-local-prod/
+/.next-production/
 /out/
 
 # production
@@ -48,3 +49,12 @@ next-env.d.ts
 
 # Database backups (npm run db:backup) hold personal data — never commit them
 /backups/
+
+# Documents taught to the assistant (private, not served publicly)
+/storage/
+
+# Generated Windows launcher
+/School System.exe
+.next-windows-release/
+/deploy/windows/stage/
+/deploy/windows/dist/

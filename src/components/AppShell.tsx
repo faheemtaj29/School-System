@@ -74,6 +74,8 @@ const navGroups: NavGroup[] = [
       { href: "/attendance", label: "Attendance", Icon: AttendanceIcon, roles: ["admin", "teacher"] },
       { href: "/homework", label: "Homework & Diary", Icon: SubjectsIcon, roles: ["admin", "teacher", "student", "parent"] },
       { href: "/exams", label: "Exams & Results", Icon: ExamsIcon, roles: ["admin", "teacher"] },
+      { href: "/academics", label: "Academics (Syllabus & Papers)", Icon: SubjectsIcon, roles: ["admin", "teacher"] },
+      { href: "/visual-lessons", label: "Interactive Lessons", Icon: SubjectsIcon, roles: ["admin", "teacher"] },
       { href: "/distance-learning", label: "Distance Learning", Icon: DistanceIcon },
     ],
   },
@@ -191,8 +193,10 @@ const navGroups: NavGroup[] = [
     label: "System",
     items: [
       { href: "/website", label: "Website & Admissions", Icon: GlobeIcon, roles: ["admin"] },
+      { href: "/careers-admin", label: "Careers & Vacancies", Icon: GlobeIcon, roles: ["admin"] },
       { href: "/notices", label: "Notices & Events", Icon: NoticeIcon },
       { href: "/settings", label: "Settings", Icon: SettingsIcon, roles: ["admin"] },
+      { href: "/ai-control", label: "AI Control Center", Icon: HelpIcon, roles: ["admin"] },
       { href: "/roles", label: "Roles & Logins", Icon: PersonIcon, roles: ["admin"] },
       { href: "/help", label: "Help & Guide", Icon: HelpIcon },
     ],
@@ -480,7 +484,7 @@ export function AppShell({
 
         <div className="content">{children}</div>
       </div>
-      {["admin", "staff", "teacher"].includes(currentRole) ? <AssistantPanel role={currentRole} /> : null}
+      {["admin", "staff", "teacher", "student"].includes(currentRole) ? <AssistantPanel key={user.email + currentRole} role={currentRole} account={user.email} /> : null}
 
       <div
         className={`sidebar-overlay${open ? " open" : ""}`}

@@ -2,7 +2,7 @@
  * Distance learning business logic (courses, lectures, enrollments, diplomas).
  */
 import { dbConnect } from "@/backend/config/database";
-import { Course, Lecture, Enrollment, Diploma, Quiz, QuizAttempt, Material } from "@/backend/models/ELearning";
+import { Course, Lecture, Enrollment, Diploma, Quiz, QuizAttempt, Material, Question, Syllabus, type ISyllabusUnit } from "@/backend/models/ELearning";
 import { unlink } from "fs/promises";
 import path from "path";
 import { Fee } from "@/backend/models/Fee";
@@ -12,7 +12,7 @@ import { accountingService } from "@/backend/services/accounting.service";
 import { resolveStudent, resolveTeacher } from "@/backend/lib/portal";
 import { letterhead } from "@/backend/lib/letterhead";
 import type { z } from "zod";
-import { Types } from "mongoose";
+import { Types, isValidObjectId } from "mongoose";
 import type {
   courseSchema,
   lectureSchema,
@@ -22,6 +22,12 @@ import type {
   quizSchema,
   quizAttemptSchema,
 } from "@/backend/validators/modules.validator";
+import { KB, bandOf, familyOf, searchKb, unitsFor, type Band, type Family, type KbUnit } from "@/backend/data/curriculum";
+import { ClassModel } from "@/backend/models/Class";
+import { ExamSchedule, ExamTerm } from "@/backend/models/ExamWorkflow";
+import { Settings } from "@/backend/models/Settings";
+import { Subject } from "@/backend/models/Subject";
+import { KnowledgeDoc } from "@/backend/models/Chat";
 
 type CourseInput = z.infer<typeof courseSchema>;
 type LectureInput = z.infer<typeof lectureSchema>;
@@ -754,4 +760,639 @@ export const elearningService = {
       .sort({ submittedAt: -1 })
       .lean();
   },
+};
+
+/* ══ Academics: syllabus, lesson plans, papers, date sheets, tutor ══ */
+
+/**
+ * Academics engine (no outside AI): drafts a syllabus for a class/subject from the built-in
+ * curriculum, writes lesson plans, generates question papers (question bank first, then
+ * built-in templates and computed maths problems with an answer key), drafts date sheets,
+ * explains topics like a tutor, and tracks syllabus progress.
+ */
+
+type ClassLite = { _id: unknown; name: string; section?: string; stage?: string; level?: number; subjects?: { _id: unknown; name: string; code?: string }[] };
+type SubjectLite = { _id: unknown; name: string; code?: string };
+
+const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const label = (c: { name?: string; section?: string }) => `${c.name || ""}${c.section ? `-${c.section}` : ""}`;
+
+/** Small seeded random generator so the same seed gives the same paper. */
+function rng(seed: number) {
+  let a = seed >>> 0 || 1;
+  return () => {
+    a += 0x6d2b79f5;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const pick = <T,>(r: () => number, a: T[]) => a[Math.floor(r() * a.length)];
+const int = (r: () => number, lo: number, hi: number) => lo + Math.floor(r() * (hi - lo + 1));
+function shuffle<T>(r: () => number, a: T[]) {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [b[i], b[j]] = [b[j], b[i]];
+  }
+  return b;
+}
+
+export function academicYearNow() {
+  const d = new Date();
+  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; // session starts in April
+  return `${y}-${String(y + 1).slice(2)}`;
+}
+
+async function load(classId: string, subjectId: string) {
+  if (!isValidObjectId(classId) || !isValidObjectId(subjectId)) throw new ServiceError("VALIDATION", "Choose the class and the subject", 400);
+  await dbConnect();
+  const [cls, subject] = await Promise.all([
+    ClassModel.findById(classId).select("name section stage level").lean<ClassLite | null>(),
+    Subject.findById(subjectId).select("name code").lean<SubjectLite | null>(),
+  ]);
+  if (!cls || !subject) throw new ServiceError("NOT_FOUND", "Class or subject not found", 404);
+  const { band, grade } = bandOf(cls);
+  return { cls, subject, band, grade, family: familyOf(subject) };
+}
+
+/* ── maths problem generator ──────────────────────────────────────── */
+
+type Gen = { q: string; a: string };
+
+function mathProblem(r: () => number, band: Band, grade: number, hint = ""): Gen {
+  const h = hint.toLowerCase();
+  const big = band === "primary" ? Math.pow(10, Math.min(grade + 1, 5)) : 10000;
+  const gens: Record<string, () => Gen> = {
+    add: () => { const a = int(r, big / 10, big), b = int(r, big / 10, big); return { q: `Add: ${a.toLocaleString()} + ${b.toLocaleString()}`, a: (a + b).toLocaleString() }; },
+    sub: () => { const a = int(r, big / 5, big), b = int(r, 1, a); return { q: `Subtract: ${a.toLocaleString()} − ${b.toLocaleString()}`, a: (a - b).toLocaleString() }; },
+    mul: () => { const a = int(r, 12, grade <= 3 ? 99 : 999), b = int(r, 2, grade <= 3 ? 9 : 99); return { q: `Multiply: ${a} × ${b}`, a: (a * b).toLocaleString() }; },
+    div: () => { const b = int(r, 2, grade <= 3 ? 9 : 25), q = int(r, 5, grade <= 3 ? 50 : 400), rem = int(r, 0, b - 1); return { q: `Divide ${b * q + rem} by ${b}. Write the quotient and remainder.`, a: `Quotient ${q}, remainder ${rem}` }; },
+    hcf: () => { const g = int(r, 2, 12), a = g * int(r, 2, 9), b = g * int(r, 2, 9); const gcd = (x: number, y: number): number => (y ? gcd(y, x % y) : x); const H = gcd(a, b); return { q: `Find the HCF and LCM of ${a} and ${b}.`, a: `HCF ${H}, LCM ${(a * b) / H}` }; },
+    frac: () => { const d = pick(r, [4, 6, 8, 10, 12]), x = int(r, 1, d - 1), y = int(r, 1, d - 1); const s = x + y; const gcd = (p: number, q: number): number => (q ? gcd(q, p % q) : p); const g = gcd(s, d); return { q: `Add the fractions: ${x}/${d} + ${y}/${d}`, a: `${s / g}/${d / g}${s > d ? ` (= ${Math.floor(s / d)} ${(s % d) / g ? `${(s % d) / g}/${d / g}` : ""})` : ""}`.trim() }; },
+    pct: () => { const p = pick(r, [5, 10, 12, 15, 20, 25, 40, 50]), n = int(r, 2, 40) * 50; return { q: `Find ${p}% of Rs. ${n.toLocaleString()}.`, a: `Rs. ${((p * n) / 100).toLocaleString()}` }; },
+    area: () => { const l = int(r, 4, 40), w = int(r, 3, 30); return { q: `A rectangular room is ${l} m long and ${w} m wide. Find its perimeter and area.`, a: `Perimeter ${2 * (l + w)} m, area ${l * w} m²` }; },
+    profit: () => { const cp = int(r, 20, 200) * 50, p = pick(r, [10, 15, 20, 25]); return { q: `A shopkeeper buys an item for Rs. ${cp.toLocaleString()} and sells it at ${p}% profit. Find the selling price.`, a: `Rs. ${(cp + (cp * p) / 100).toLocaleString()}` }; },
+    eq: () => { const x = int(r, -9, 15), a = int(r, 2, 9), b = int(r, -20, 20); return { q: `Solve: ${a}x ${b >= 0 ? "+" : "−"} ${Math.abs(b)} = ${a * x + b}`, a: `x = ${x}` }; },
+    expo: () => { const b = int(r, 2, 5), m = int(r, 2, 5), n = int(r, 1, 4); return { q: `Simplify: ${b}^${m} × ${b}^${n}`, a: `${b}^${m + n} = ${Math.pow(b, m + n).toLocaleString()}` }; },
+    pyth: () => { const t = pick(r, [[3, 4, 5], [5, 12, 13], [6, 8, 10], [8, 15, 17], [9, 12, 15]]); return { q: `The two shorter sides of a right-angled triangle are ${t[0]} cm and ${t[1]} cm. Find the hypotenuse.`, a: `${t[2]} cm` }; },
+    mean: () => { const xs = Array.from({ length: 5 }, () => int(r, 10, 99)); return { q: `Find the mean of: ${xs.join(", ")}`, a: `${Math.round((xs.reduce((t, x) => t + x, 0) / 5) * 100) / 100}` }; },
+    quad: () => { const p = int(r, -6, 6) || 1, q = int(r, -6, 6) || 2; const b = -(p + q), c = p * q; return { q: `Solve by factorisation: x² ${b >= 0 ? "+" : "−"} ${Math.abs(b)}x ${c >= 0 ? "+" : "−"} ${Math.abs(c)} = 0`, a: `x = ${p} or x = ${q}` }; },
+    circle: () => { const rad = int(r, 2, 21); return { q: `Find the circumference and area of a circle of radius ${rad} cm (π = 22/7).`, a: `Circumference ${Math.round(2 * (22 / 7) * rad * 100) / 100} cm, area ${Math.round((22 / 7) * rad * rad * 100) / 100} cm²` }; },
+  };
+  const byHint: [RegExp, string[]][] = [
+    [/hcf|lcm|factor|multiple|prime/, ["hcf"]],
+    [/fraction/, ["frac"]],
+    [/percent|profit|zakat|ratio/, ["pct", "profit"]],
+    [/area|perimeter|measure|circle|volume/, band === "primary" ? ["area"] : ["area", "circle"]],
+    [/equation|algebra|linear/, ["eq"]],
+    [/exponent|power|logarithm/, ["expo"]],
+    [/pythag|triangle|geometr|trigon/, ["pyth"]],
+    [/statistic|mean|data|information/, ["mean"]],
+    [/quadratic/, ["quad"]],
+    [/multipl/, ["mul"]],
+    [/divi/, ["div"]],
+    [/addition|subtract|place value|number/, ["add", "sub"]],
+  ];
+  const hit = byHint.find(([re]) => re.test(h));
+  const pool = hit ? hit[1] : band === "primary" ? (grade <= 2 ? ["add", "sub"] : ["add", "sub", "mul", "div", "frac", "area", "hcf"]) : band === "middle" ? ["pct", "profit", "eq", "expo", "pyth", "mean", "circle"] : ["eq", "quad", "expo", "pyth", "mean", "circle"];
+  return gens[pick(r, pool)]();
+}
+
+/* ── question templates ───────────────────────────────────────────── */
+
+const SHORT_T = ["Define {t}.", "What is meant by {t}? Give one example.", "Write two important points about {t}.", "Why is {t} important?", "Write a short note on {t}."];
+const LONG_T = ["Explain {t} in detail with examples.", "Describe {t}. Draw a diagram where it helps.", "Write a detailed note on {t} and its importance.", "Discuss {t} with the help of examples from daily life."];
+const ENG_SHORT = ["Use these words in sentences: {w}.", "Write the meaning of: {w}.", "Correct the sentence and rewrite it.", "Change into passive voice: \"The teacher checks the copies.\""];
+const ENG_LONG = ["Write an essay on \"My School\" (150–200 words).", "Write an application to your principal for two days' leave.", "Write a letter to your friend telling about your summer vacation.", "Write a story with the moral \"Honesty is the best policy\"."];
+
+function templated(r: () => number, family: Family, type: "short" | "long", topic: string) {
+  if (family === "english" && r() < 0.5) return type === "short" ? pick(r, ENG_SHORT).replace("{w}", "honest, beautiful, quickly") : pick(r, ENG_LONG);
+  return pick(r, type === "short" ? SHORT_T : LONG_T).replace("{t}", topic);
+}
+
+/* ── service ──────────────────────────────────────────────────────── */
+
+export type PaperInput = { classId: string; subjectId: string; units?: number[]; totalMarks?: number; mcq?: number; short?: number; long?: number; term?: string; minutes?: number; seed?: number };
+export type PaperQ = { text: string; options?: string[]; answer?: string; marks: number; source: "bank" | "generated" };
+export type Paper = {
+  school: string;
+  className: string;
+  subject: string;
+  term: string;
+  minutes: number;
+  totalMarks: number;
+  seed: number;
+  sections: { title: string; instructions: string; questions: PaperQ[] }[];
+  fromBank: number;
+  generated: number;
+};
+
+export const academicService = {
+  /** Draft a syllabus (not saved) for a class and subject. */
+  async seedClassSyllabi() {
+    await dbConnect();
+    const year = academicYearNow();
+    const classes = await ClassModel.find().select("name stage subjects").populate("subjects", "name code").lean<{
+      _id: unknown; name: string; stage?: string; subjects: { _id: unknown; name: string; code: string }[];
+    }[]>();
+    const existing = await Syllabus.find({ academicYear: year }).select("classId subjectId").lean<{ classId: unknown; subjectId: unknown }[]>();
+    const saved = new Set(existing.map((item) => String(item.classId) + ":" + String(item.subjectId)));
+    let created = 0;
+    let skipped = 0;
+    const gaps: string[] = [];
+    for (const cls of classes) {
+      if (!cls.subjects.length) gaps.push(cls.name + " — no assigned subjects");
+      for (const subject of cls.subjects) {
+        const key = String(cls._id) + ":" + String(subject._id);
+        if (saved.has(key)) { skipped++; continue; }
+        const family = familyOf(subject);
+        if (family === "general" || !KB[family]?.[bandOf(cls).band]) {
+          gaps.push(cls.name + " — " + subject.name);
+          continue;
+        }
+        const draft = await academicService.draftSyllabus(String(cls._id), String(subject._id), { year });
+        try {
+          const result = await Syllabus.updateOne(
+            { classId: draft.classId, subjectId: draft.subjectId, academicYear: year },
+            { $setOnInsert: { title: draft.title, totalWeeks: draft.totalWeeks, units: draft.units, notes: draft.note } },
+            { upsert: true, runValidators: true },
+          );
+          created += result.upsertedCount;
+          skipped += result.matchedCount;
+        } catch (error) {
+          if ((error as { code?: number }).code !== 11000) throw error;
+          skipped++;
+        }
+      }
+    }
+    return { created, skipped, gaps, year };
+  },
+
+  async draftSyllabus(classId: string, subjectId: string, opts: { weeks?: number; year?: string } = {}) {
+    const { cls, subject, band, grade, family } = await load(classId, subjectId);
+    const starterUnits = unitsFor(family, band, grade);
+    // A teacher-approved uploaded book is the strongest curriculum source.
+    // Its detected headings become the draft structure; generic starter
+    // material remains the fallback until a book is available.
+    const sourceDocs = await KnowledgeDoc.find({
+      classId,
+      subjectId,
+      path: { $ne: "pending" },
+    }).select("title chapters").lean<{ title: string; chapters?: { title: string; startPage: number; endPage: number }[] }[]>();
+    const seen = new Set<string>();
+    const sourceUnits: KbUnit[] = sourceDocs.flatMap((doc) => (doc.chapters || []).flatMap((chapter) => {
+      const key = chapter.title.toLowerCase().replace(/\s+/g, " ").trim();
+      if (!key || seen.has(key)) return [];
+      seen.add(key);
+      const range = String(chapter.startPage) + "-" + String(chapter.endPage);
+      return [{
+        title: chapter.title,
+        idea: "Approved source: " + doc.title + ", pages " + range + ".",
+        topics: ["Read, teach and assess the learning outcomes in this approved chapter (pages " + range + ")."],
+      }];
+    })).slice(0, 60);
+    const units = sourceUnits.length ? sourceUnits : starterUnits;
+    const total = Math.max(12, Math.min(48, opts.weeks || 36));
+    const teaching = total - 4; // two exam/revision weeks after each term
+    const weight = units.reduce((t, u) => t + u.topics.length, 0) || 1;
+    let week = 1;
+    let used = 0;
+    const half = teaching / 2;
+    const out: ISyllabusUnit[] = units.map((u, i) => {
+      const len = Math.max(1, Math.round((u.topics.length / weight) * teaching));
+      const firstTerm = used + len / 2 <= half;
+      if (!firstTerm && week <= half + 2) week = Math.max(week, Math.round(half) + 3); // skip mid-year exams
+      const from = week;
+      const to = i === units.length - 1 ? total - 2 : Math.min(total - 2, week + len - 1);
+      week = to + 1;
+      used += len;
+      return { no: i + 1, title: u.title, idea: u.idea, topics: u.topics, term: firstTerm ? "first" : "second", weekFrom: from, weekTo: Math.max(from, to), status: "pending" };
+    });
+    return {
+      classId: String(cls._id),
+      subjectId: String(subject._id),
+      academicYear: opts.year || academicYearNow(),
+      title: `${subject.name} — ${label(cls)}`,
+      totalWeeks: total,
+      units: out,
+      band,
+      family,
+      note: sourceUnits.length
+        ? "Drafted from " + sourceDocs.length + " uploaded curriculum book(s). Review every unit against the textbook before publishing."
+        : "Drafted from the built-in curriculum. Upload and publish the class textbook to build the plan from its actual chapters.",
+    };
+  },
+
+  async saveSyllabus(input: { classId: string; subjectId: string; academicYear?: string; title?: string; totalWeeks?: number; units: ISyllabusUnit[]; notes?: string; published?: boolean }, session: SessionUser) {
+    await dbConnect();
+    if (!isValidObjectId(input.classId) || !isValidObjectId(input.subjectId)) throw new ServiceError("VALIDATION", "Choose the class and the subject", 400);
+    if (!await ClassModel.exists({ _id: input.classId, subjects: input.subjectId })) throw new ServiceError("VALIDATION", "Choose a subject assigned to this class", 400);
+    if (session.role === "teacher") {
+      const teacher = await resolveTeacher(session);
+      if (!teacher?.classes?.some((id: unknown) => String(id) === input.classId) ||
+          !teacher.subjects?.some((id: unknown) => String(id) === input.subjectId)) {
+        throw new ServiceError("FORBIDDEN", "This class and subject must be assigned to you", 403);
+      }
+    }
+    if (!Array.isArray(input.units) || !input.units.length) throw new ServiceError("VALIDATION", "Add at least one unit", 400);
+    const year = input.academicYear || academicYearNow();
+    const units = input.units.slice(0, 60).map((u, i) => ({
+      no: i + 1,
+      title: String(u.title || `Unit ${i + 1}`).slice(0, 200),
+      idea: u.idea ? String(u.idea).slice(0, 500) : undefined,
+      topics: (u.topics || []).map((t) => String(t).slice(0, 200)).filter(Boolean).slice(0, 30),
+      term: u.term === "second" ? "second" : "first",
+      weekFrom: Number(u.weekFrom) || 1,
+      weekTo: Number(u.weekTo) || Number(u.weekFrom) || 1,
+      status: ["teaching", "done"].includes(u.status) ? u.status : "pending",
+      doneOn: u.status === "done" ? u.doneOn || new Date() : undefined,
+    }));
+    return Syllabus.findOneAndUpdate(
+      { classId: input.classId, subjectId: input.subjectId, academicYear: year },
+      { $set: { title: input.title || "Syllabus", totalWeeks: input.totalWeeks || 36, units, notes: typeof input.notes === "string" ? input.notes.slice(0, 20000) : undefined, ...(typeof input.published === "boolean" ? { published: input.published } : {}), createdBy: session.id } },
+      { upsert: true, new: true }
+    ).lean();
+  },
+
+  async listSyllabi(filter: { classId?: string; subjectId?: string; classIds?: unknown[]; subjectIds?: unknown[]; year?: string } = {}) {
+    await dbConnect();
+    const q: Record<string, unknown> = { academicYear: filter.year || academicYearNow() };
+    if (filter.classId && isValidObjectId(filter.classId)) q.classId = filter.classId;
+    if (filter.subjectId && isValidObjectId(filter.subjectId)) q.subjectId = filter.subjectId;
+    if (!filter.classId && filter.classIds) q.classId = { $in: filter.classIds };
+    if (!filter.subjectId && filter.subjectIds) q.subjectId = { $in: filter.subjectIds };
+    return Syllabus.find(q).populate("classId", "name section").populate("subjectId", "name code").sort({ updatedAt: -1 }).lean();
+  },
+
+  async setUnitStatus(id: string, no: number, status: "pending" | "teaching" | "done", session: SessionUser) {
+    if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad syllabus id", 400);
+    await dbConnect();
+    if (session.role === "teacher") {
+      const [teacher, syllabus] = await Promise.all([
+        resolveTeacher(session),
+        Syllabus.findById(id).select("classId subjectId").lean(),
+      ]);
+      if (!syllabus) throw new ServiceError("NOT_FOUND", "Syllabus not found", 404);
+      if (!teacher?.classes?.some((classId: unknown) => String(classId) === String(syllabus.classId)) ||
+          !teacher.subjects?.some((subjectId: unknown) => String(subjectId) === String(syllabus.subjectId))) {
+        throw new ServiceError("FORBIDDEN", "This syllabus is not assigned to you", 403);
+      }
+    }
+    const res = await Syllabus.updateOne({ _id: id, "units.no": no }, { $set: { "units.$.status": status, "units.$.doneOn": status === "done" ? new Date() : null } });
+    if (!res.matchedCount) throw new ServiceError("NOT_FOUND", "Unit not found", 404);
+    return { ok: true };
+  },
+
+  async removeSyllabus(id: string, session: SessionUser) {
+    if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad syllabus id", 400);
+    await dbConnect();
+    if (session.role !== "admin") throw new ServiceError("FORBIDDEN", "Only an administrator can delete a syllabus", 403);
+    await Syllabus.deleteOne({ _id: id });
+    return { ok: true };
+  },
+
+  /** How far each saved syllabus has been taught, versus where it should be by today. */
+  async coverage(classIds?: unknown[]) {
+    await dbConnect();
+    const list = await Syllabus.find({ academicYear: academicYearNow(), ...(classIds ? { classId: { $in: classIds } } : {}) }).populate("classId", "name section").populate("subjectId", "name").lean();
+    const start = new Date(Number(academicYearNow().slice(0, 4)), 3, 1);
+    const weekNow = Math.max(1, Math.ceil((Date.now() - start.getTime()) / (7 * 864e5)));
+    return list.map((s) => {
+      const units = s.units as ISyllabusUnit[];
+      const done = units.filter((u) => u.status === "done").length;
+      const due = units.filter((u) => u.weekTo <= weekNow).length;
+      return { id: String(s._id), className: label(s.classId as never), subject: (s.subjectId as { name?: string })?.name || "", done, total: units.length, due, behind: Math.max(0, due - done), current: units.find((u) => u.status !== "done")?.title || "Completed" };
+    });
+  },
+
+  /** A lesson plan for one topic. */
+  async lessonPlan(input: { topic: string; classId?: string; subjectId?: string; minutes?: number }) {
+    const topic = String(input.topic || "").trim().slice(0, 200);
+    if (topic.length < 3) throw new ServiceError("VALIDATION", "Write the topic", 400);
+    const minutes = Math.max(20, Math.min(120, input.minutes || 40));
+    let band: Band = "primary";
+    let grade = 4;
+    let family: Family = "general";
+    let className = "";
+    let subjectName = "";
+    if (input.classId && input.subjectId) {
+      const c = await load(input.classId, input.subjectId);
+      ({ band, grade, family } = c);
+      className = label(c.cls);
+      subjectName = c.subject.name;
+    }
+    const hit = searchKb(topic).find((h) => family === "general" || h.family === family) || searchKb(topic)[0];
+    const unit: KbUnit | undefined = hit?.unit;
+    if (hit && family === "general") family = hit.family;
+    const r = rng(topic.length * 7919 + minutes);
+    const split = (p: number) => Math.max(3, Math.round((minutes * p) / 5) * 5 > minutes ? Math.round(minutes * p) : Math.round(minutes * p));
+    const practice = family === "math" ? Array.from({ length: 4 }, () => mathProblem(r, band, grade, `${topic} ${unit?.title || ""}`)) : [];
+    const young = band === "pre-primary" || (band === "primary" && grade <= 2);
+    return {
+      topic,
+      className,
+      subject: subjectName,
+      minutes,
+      unit: unit?.title || "",
+      objectives: [
+        `Students will be able to explain ${topic.toLowerCase()} in their own words.`,
+        unit ? `Connect it to the big idea: ${unit.idea}` : `Give at least two examples of ${topic.toLowerCase()}.`,
+        family === "math" ? "Solve practice problems correctly and check their answers." : `Answer short questions about ${topic.toLowerCase()}.`,
+      ],
+      materials: ["Whiteboard and markers", young ? "Picture cards / real objects" : "Textbook and notebook", family === "science" || family === "biology" || family === "physics" || family === "chemistry" ? "Simple demonstration material or a chart" : "Chart paper", "Projector (optional) — a recorded lecture can be shown from Distance Learning"],
+      steps: [
+        { min: split(0.12), title: "Warm-up", detail: `Ask 2–3 quick questions to recall the last lesson${unit ? ` (${unit.title})` : ""}. Show a picture or real example linked to ${topic.toLowerCase()}.` },
+        { min: split(0.25), title: "Explain", detail: `Introduce ${topic.toLowerCase()} step by step on the board.${unit ? ` Key idea: ${unit.idea}` : ""} Write 3 key words and their meanings.` },
+        { min: split(0.25), title: "Guided practice", detail: family === "math" ? `Solve the first practice problem together, then let pairs solve the next one: ${practice[0]?.q || ""}` : `Work through one example together; ask students to give another example of their own.` },
+        { min: split(0.25), title: young ? "Activity / game" : "Group activity", detail: young ? "Sorting or matching game with picture cards; every child answers once." : `In groups of 4, students make a mind-map of ${topic.toLowerCase()} and present one point each.` },
+        { min: split(0.13), title: "Wrap-up and check", detail: "Exit ticket: each student writes one thing they learnt and one question. Collect and check." },
+      ],
+      assessment: family === "math" ? practice.map((p) => p.q) : [templated(r, family, "short", topic), templated(r, family, "short", topic), `Give an example of ${topic.toLowerCase()} from daily life.`],
+      answers: practice.map((p) => p.a),
+      homework: family === "math" ? `Solve: ${practice.slice(2).map((p) => p.q).join("  |  ")}` : `${templated(r, family, "short", topic)} Also learn the key words.`,
+      differentiation: "Weaker students: give worked examples and sentence starters. Faster students: one challenge question or explain to a partner.",
+    };
+  },
+
+  /** Generate a question paper with an answer key. */
+  async paper(input: PaperInput): Promise<Paper> {
+    const { cls, subject, band, grade, family } = await load(input.classId, input.subjectId);
+    const seed = input.seed || Math.floor(Math.random() * 1e9);
+    const r = rng(seed);
+    const syl = await Syllabus.findOne({ classId: cls._id, subjectId: subject._id, academicYear: academicYearNow() }).lean<{ units: ISyllabusUnit[] } | null>();
+    let units: { title: string; topics: string[] }[] = syl?.units?.length ? syl.units : unitsFor(family, band, grade);
+    if (input.units?.length) units = units.filter((_, i) => input.units!.includes(i + 1));
+    if (!units.length) throw new ServiceError("VALIDATION", "Choose at least one unit", 400);
+    const topics = units.flatMap((u) => u.topics.map((t) => ({ t, unit: u.title })));
+    const young = band === "pre-primary" || (band === "primary" && grade <= 2);
+    const total = input.totalMarks || (young ? 25 : band === "primary" ? 50 : 75);
+    const nMcq = input.mcq ?? (young ? 5 : Math.round(total * 0.2));
+    const nShort = input.short ?? (young ? 5 : Math.round((total * 0.4) / (band === "primary" ? 2 : 3)));
+    const shortMarks = band === "primary" || young ? 2 : 3;
+    const longCount = input.long ?? (young ? 1 : 3);
+    const longMarks = Math.max(2, Math.round((total - nMcq - nShort * shortMarks) / Math.max(1, longCount)));
+    const unitNames = units.map((u) => u.title);
+    const bank = await Question.find({ subjectId: subject._id, $or: [{ classId: cls._id }, { classId: null }, { classId: { $exists: false } }], ...(input.units?.length ? { $and: [{ $or: [{ unit: { $in: unitNames } }, { unit: null }, { unit: "" }] }] } : {}) }).lean<{ type: string; text: string; options?: string[]; answer?: string; marks: number }[]>();
+    const take = (type: string, n: number) => shuffle(r, bank.filter((b) => b.type === type)).slice(0, n);
+    let fromBank = 0;
+    let generated = 0;
+    const used = new Set<string>();
+    const nextTopic = () => {
+      const free = topics.filter((x) => !used.has(x.t));
+      const t = pick(r, free.length ? free : topics);
+      used.add(t.t);
+      return t.t;
+    };
+
+    // Section A — objective
+    const mcqs: PaperQ[] = take("mcq", nMcq).map((b) => ({ text: b.text, options: b.options, answer: b.answer, marks: 1, source: "bank" as const }));
+    fromBank += mcqs.length;
+    while (mcqs.length < nMcq) {
+      if (family === "math") {
+        const p = mathProblem(r, band, grade, nextTopic());
+        const right = p.a;
+        const wrong = [0, 1, 2].map((k) => {
+          const n = Number(String(right).replace(/[^0-9.-]/g, ""));
+          return Number.isFinite(n) && n ? String(Math.round(n + (k + 1) * (r() < 0.5 ? -1 : 1) * Math.max(1, Math.round(Math.abs(n) * 0.1)))) : `${right} (approx.)`;
+        });
+        const options = shuffle(r, [right, ...wrong]);
+        mcqs.push({ text: p.q, options, answer: right, marks: 1, source: "generated" });
+      } else {
+        const t = nextTopic();
+        mcqs.push({ text: `Write one correct sentence about: ${t}.`, marks: 1, source: "generated" });
+      }
+      generated++;
+    }
+    // Section B — short
+    const shorts: PaperQ[] = take("short", nShort).map((b) => ({ text: b.text, answer: b.answer, marks: shortMarks, source: "bank" as const }));
+    fromBank += shorts.length;
+    while (shorts.length < nShort) {
+      if (family === "math") {
+        const p = mathProblem(r, band, grade, nextTopic());
+        shorts.push({ text: p.q, answer: p.a, marks: shortMarks, source: "generated" });
+      } else shorts.push({ text: templated(r, family, "short", nextTopic()), marks: shortMarks, source: "generated" });
+      generated++;
+    }
+    // Section C — long
+    const longs: PaperQ[] = take("long", longCount).map((b) => ({ text: b.text, answer: b.answer, marks: longMarks, source: "bank" as const }));
+    fromBank += longs.length;
+    while (longs.length < longCount) {
+      if (family === "math") {
+        const a = mathProblem(r, band, grade, nextTopic());
+        const b = mathProblem(r, band, grade, nextTopic());
+        longs.push({ text: `(a) ${a.q}\n(b) ${b.q}`, answer: `(a) ${a.a}  (b) ${b.a}`, marks: longMarks, source: "generated" });
+      } else longs.push({ text: templated(r, family, "long", nextTopic()), marks: longMarks, source: "generated" });
+      generated++;
+    }
+    const s = await Settings.findOne().select("schoolName").lean<{ schoolName?: string } | null>();
+    const realTotal = mcqs.length + shorts.length * shortMarks + longs.length * longMarks;
+    return {
+      school: s?.schoolName || "School",
+      className: label(cls),
+      subject: subject.name,
+      term: input.term || "Examination",
+      minutes: input.minutes || (young ? 60 : band === "primary" ? 90 : 150),
+      totalMarks: realTotal,
+      seed,
+      fromBank,
+      generated,
+      sections: [
+        { title: `Section A — Objective (${mcqs.length} × 1 = ${mcqs.length})`, instructions: mcqs.some((m) => m.options) ? "Encircle the correct option." : "Answer each in one line.", questions: mcqs },
+        { title: `Section B — Short questions (${shorts.length} × ${shortMarks} = ${shorts.length * shortMarks})`, instructions: "Answer briefly.", questions: shorts },
+        { title: `Section C — Detailed questions (${longs.length} × ${longMarks} = ${longs.length * longMarks})`, instructions: longs.length > 2 ? `Attempt any ${longs.length - 1}; all carry equal marks.` : "Answer in detail.", questions: longs },
+      ],
+    };
+  },
+
+  /** Generate an editable review bank from the selected class syllabus. */
+  async seedQuestionBank(input: { classId: string; subjectId: string }, session: SessionUser) {
+    const draft = await this.paper({
+      classId: input.classId,
+      subjectId: input.subjectId,
+      totalMarks: 45,
+      mcq: 6,
+      short: 6,
+      long: 3,
+      term: "Review bank",
+      seed: Math.floor(Math.random() * 1_000_000_000),
+    });
+    await dbConnect();
+    const existing = await Question.find({
+      classId: input.classId,
+      subjectId: input.subjectId,
+    }).select("text").lean<{ text: string }[]>();
+    const known = new Set(existing.map((item) => item.text.trim().toLowerCase()));
+    const rows = draft.sections.flatMap((section) => section.questions.map((question) => ({
+      subjectId: input.subjectId,
+      classId: input.classId,
+      type: question.options?.length ? "mcq" : section.title.includes("Short") ? "short" : "long",
+      text: question.text.slice(0, 2000),
+      options: question.options?.slice(0, 6),
+      answer: question.answer?.slice(0, 2000),
+      marks: question.marks,
+      difficulty: "medium" as const,
+      createdBy: session.id,
+    }))).filter((question) => {
+      const key = question.text.trim().toLowerCase();
+      if (!key || known.has(key)) return false;
+      known.add(key);
+      return true;
+    });
+    if (rows.length) await Question.insertMany(rows);
+    return {
+      created: rows.length,
+      skipped: draft.sections.reduce((total, section) => total + section.questions.length, 0) - rows.length,
+      message: rows.length
+        ? "Draft review questions were added. Check and edit the answer keys before using them in an exam."
+        : "No new questions were added because matching questions already exist.",
+    };
+  },
+
+  /** Propose a date sheet for a class: one paper a day (or with gaps), skipping Sundays. */
+  async draftDateSheet(input: { classId: string; start: string; gapDays?: number; skipFriday?: boolean; startTime?: string; endTime?: string }) {
+    if (!isValidObjectId(input.classId)) throw new ServiceError("VALIDATION", "Choose the class", 400);
+    await dbConnect();
+    const cls = await ClassModel.findById(input.classId).populate("subjects", "name code").lean<ClassLite | null>();
+    if (!cls) throw new ServiceError("NOT_FOUND", "Class not found", 404);
+    const subjects = (cls.subjects || []) as SubjectLite[];
+    if (!subjects.length) throw new ServiceError("VALIDATION", "This class has no subjects. Add subjects in Classes first.", 400);
+    const start = new Date(`${input.start || new Date().toISOString().slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(start.getTime())) throw new ServiceError("VALIDATION", "Choose a valid start date", 400);
+    const gap = Math.max(1, Math.min(4, input.gapDays || 1));
+    // Heavier subjects get more preparation: spread maths/science/English apart.
+    const heavy = (s: SubjectLite) => /math|physic|chemist|biolog|science|english/i.test(s.name);
+    const order = [...subjects].sort((a, b) => Number(heavy(b)) - Number(heavy(a)));
+    const spaced: SubjectLite[] = [];
+    const light = order.filter((s) => !heavy(s));
+    for (const h of order.filter(heavy)) {
+      spaced.push(h);
+      const l = light.shift();
+      if (l) spaced.push(l);
+    }
+    spaced.push(...light);
+    const rows: { subjectId: string; subject: string; date: string; day: string; startTime: string; endTime: string }[] = [];
+    const d = new Date(start);
+    for (const s of spaced) {
+      while (d.getDay() === 0 || (input.skipFriday && d.getDay() === 5)) d.setDate(d.getDate() + 1);
+      rows.push({ subjectId: String(s._id), subject: s.name, date: d.toISOString().slice(0, 10), day: d.toLocaleDateString("en-GB", { weekday: "long" }), startTime: input.startTime || "08:30", endTime: input.endTime || "11:00" });
+      d.setDate(d.getDate() + gap);
+    }
+    return { classId: String(cls._id), className: label(cls), rows };
+  },
+
+  /** Put a drafted date sheet into the Exam Center (only fills subjects that have no date yet). */
+  async saveDateSheet(input: { classId: string; termId?: string; rows: { subjectId: string; date: string; startTime?: string; endTime?: string }[] }, session: SessionUser) {
+    await dbConnect();
+    const term = input.termId && isValidObjectId(input.termId)
+      ? await ExamTerm.findById(input.termId).lean<{ _id: unknown; academicYear: string; institutionCode: string } | null>()
+      : await ExamTerm.findOne({ status: { $in: ["active", "draft"] } }).sort({ startDate: -1 }).lean<{ _id: unknown; academicYear: string; institutionCode: string } | null>();
+    if (!term) throw new ServiceError("VALIDATION", "Create an exam term in Exams → Exam Center first", 400);
+    const s = await Settings.findOne().select("passPercent").lean<{ passPercent?: number } | null>();
+    const pass = s?.passPercent || 40;
+    let sched = await ExamSchedule.findOne({ termId: term._id, classId: input.classId });
+    if (!sched) sched = new ExamSchedule({ termId: term._id, classId: input.classId, academicYear: term.academicYear, institutionCode: term.institutionCode || "MAIN", rows: [], createdBy: session.id });
+    let filled = 0;
+    for (const r of input.rows || []) {
+      if (!isValidObjectId(r.subjectId)) continue;
+      const row = sched.rows.find((x: { subjectId: unknown }) => String(x.subjectId) === r.subjectId);
+      const date = new Date(`${r.date}T00:00:00Z`);
+      if (row) {
+        if (!row.examDate) {
+          row.examDate = date;
+          row.startTime = r.startTime;
+          row.endTime = r.endTime;
+          filled++;
+        }
+      } else {
+        sched.rows.push({ subjectId: r.subjectId, examDate: date, startTime: r.startTime, endTime: r.endTime, totalMarks: 100, passingMarks: pass, status: "draft" });
+        filled++;
+      }
+    }
+    sched.updatedBy = session.id;
+    await sched.save();
+    return { ok: true, filled, termId: String(term._id) };
+  },
+
+  /** Published / saved date sheets for classes (for the assistant). */
+  async dateSheets(classIds: unknown[]) {
+    await dbConnect();
+    const list = await ExamSchedule.find({ classId: { $in: classIds } }).populate("termId", "name academicYear startDate").populate("classId", "name section").populate("rows.subjectId", "name").sort({ updatedAt: -1 }).limit(20).lean();
+    return list;
+  },
+
+  /** Explain a topic like a tutor: key idea, sub-topics, practice and the school's own lectures/materials. */
+  async tutor(query: string, opts: { band?: Band; grade?: number; classId?: string; subjectId?: string } = {}) {
+    await dbConnect();
+    const scoped = opts.classId && opts.subjectId ? await load(opts.classId, opts.subjectId) : null;
+    if (scoped && !await ClassModel.exists({ _id: scoped.cls._id, subjects: scoped.subject._id })) {
+      throw new ServiceError("VALIDATION", "Choose a subject assigned to this class", 400);
+    }
+    const hits = searchKb(query).filter((hit) => !scoped || (hit.family === scoped.family && hit.band === scoped.band));
+    const top = hits[0];
+    const words = query.split(/\s+/).filter((w) => w.length > 3).slice(0, 4);
+    const re = words.length ? new RegExp(words.map(esc).join("|"), "i") : null;
+    const [lectures, materials, bank] = re
+      ? await Promise.all([
+          scoped ? [] : Lecture.find({ title: re }).select("title type recordingUrl meetingUrl courseId").limit(5).lean(),
+          scoped ? [] : Material.find({ $or: [{ title: re }, { description: re }] }).select("title url fileType").limit(5).lean(),
+          Question.find({ ...(scoped ? { classId: scoped.cls._id, subjectId: scoped.subject._id } : {}), $or: [{ text: re }, { unit: re }] }).select("text type answer options").limit(5).lean(),
+        ])
+      : [[], [], []];
+    const r = rng(query.length * 131);
+    const practice = top?.family === "math" ? Array.from({ length: 3 }, () => mathProblem(r, scoped?.band ?? opts.band ?? top.band, scoped?.grade ?? opts.grade ?? 5, `${query} ${top.unit.title}`)) : [];
+    return { query, top, also: hits.slice(1, 4), lectures, materials, bank, practice };
+  },
+
+  async listQuestions(filter: { subjectId?: string; classId?: string; classIds?: unknown[]; subjectIds?: unknown[]; type?: string }) {
+    await dbConnect();
+    const q: Record<string, unknown> = {};
+    if (filter.subjectId && isValidObjectId(filter.subjectId)) q.subjectId = filter.subjectId;
+    if (filter.classId && isValidObjectId(filter.classId)) q.classId = filter.classId;
+    if (!filter.subjectId && filter.subjectIds) q.subjectId = { $in: filter.subjectIds };
+    if (!filter.classId && filter.classIds) q.classId = { $in: filter.classIds };
+    if (filter.type && ["mcq", "short", "long"].includes(filter.type)) q.type = filter.type;
+    return Question.find(q).populate("subjectId", "name").populate("classId", "name section").sort({ createdAt: -1 }).limit(500).lean();
+  },
+
+  async addQuestion(input: { subjectId: string; classId?: string; unit?: string; type: "mcq" | "short" | "long"; text: string; options?: string[]; answer?: string; marks?: number; difficulty?: string }, session: SessionUser) {
+    if (!isValidObjectId(input.subjectId)) throw new ServiceError("VALIDATION", "Choose the subject", 400);
+    if (!input.text || input.text.trim().length < 3) throw new ServiceError("VALIDATION", "Write the question", 400);
+    if (!["mcq", "short", "long"].includes(input.type)) throw new ServiceError("VALIDATION", "Choose the question type", 400);
+    const options = input.type === "mcq" ? (input.options || []).map((o) => String(o).trim()).filter(Boolean).slice(0, 6) : undefined;
+    if (input.type === "mcq" && (!options || options.length < 2)) throw new ServiceError("VALIDATION", "An MCQ needs at least two options", 400);
+    await dbConnect();
+    return Question.create({
+      subjectId: input.subjectId,
+      classId: input.classId && isValidObjectId(input.classId) ? input.classId : undefined,
+      unit: input.unit?.slice(0, 200),
+      type: input.type,
+      text: input.text.trim().slice(0, 2000),
+      options,
+      answer: input.answer?.slice(0, 2000),
+      marks: Number(input.marks) || (input.type === "mcq" ? 1 : input.type === "short" ? 2 : 5),
+      difficulty: ["easy", "hard"].includes(String(input.difficulty)) ? input.difficulty : "medium",
+      createdBy: session.id,
+    });
+  },
+
+  async removeQuestion(id: string, session: SessionUser) {
+    if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad question id", 400);
+    await dbConnect();
+    if (session.role === "teacher") {
+      const [teacher, question] = await Promise.all([
+        resolveTeacher(session),
+        Question.findById(id).select("classId subjectId").lean(),
+      ]);
+      if (!question) throw new ServiceError("NOT_FOUND", "Question not found", 404);
+      if (!teacher?.subjects?.some((subjectId: unknown) => String(subjectId) === String(question.subjectId)) ||
+          (question.classId && !teacher.classes?.some((classId: unknown) => String(classId) === String(question.classId)))) {
+        throw new ServiceError("FORBIDDEN", "This question is not assigned to you", 403);
+      }
+    }
+    await Question.deleteOne({ _id: id });
+    return { ok: true };
+  },
+
 };

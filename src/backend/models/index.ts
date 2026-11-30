@@ -16,6 +16,10 @@ export { SemesterRegistration } from "./SemesterRegistration";
 export { Settings } from "./Settings";
 export { MessageAttachment } from "./MessageAttachment";
 export { AcademicSession } from "./AcademicSession";
+// Normalized Mongo collections are registered first, then populated from legacy
+// documents before the PostgreSQL data transfer begins.
+export { Campus, StudentEnrollment, Guardian, StudentGuardian, StudentDocument } from "./AcademicFoundation";
+export { FeeHead, FeeInvoice, FeeInvoiceLine, FeeReceipt, FeePaymentAllocation, StudentConcession } from "./FeeFoundation";
 export { ExamTypeMaster, ExamTerm, ExamSchedule } from "./ExamWorkflow";
 export { LedgerEntry } from "./Ledger";
 export { Account, Voucher, AccountingCounter, type VoucherStatus, type VoucherType } from "./Accounting";
@@ -23,7 +27,7 @@ export { InventoryItem, StockVoucher, type StockVoucherType } from "./Inventory"
 export { LeaveRequest, Payslip } from "./HR";
 export { Notice } from "./Notice";
 export { Homework } from "./Homework";
-export { Course, Lecture, Enrollment, Diploma } from "./ELearning";
+export { Course, Lecture, Enrollment, Diploma, Syllabus, Question } from "./ELearning";
 export { SiteContent, Admission } from "./Site";
 export { Staff } from "./Staff";
 export {
@@ -67,4 +71,4 @@ export {
   AiJob,
 } from "./CampusModules";
 export { Visitor, Inquiry } from "./FrontDesk";
-export { ChatThread } from "./Chat";
+export { ChatThread, AssistantChat, AssistantLog, AssistantMemory, KnowledgeDoc, KnowledgeChunk } from "./Chat";

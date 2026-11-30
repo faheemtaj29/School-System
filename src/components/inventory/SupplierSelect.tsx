@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { PartyForm, type ChartAccount, type CreatedParty } from "@/components/accounting/AccountForms";
-import { inputClass } from "@/components/ui";
+import { inputClass, Backdrop } from "@/components/ui";
 
 type Party = { _id: string; name: string; code?: string };
 
@@ -70,7 +70,7 @@ export function SupplierSelect({
       </div>
       {open
         ? createPortal(
-        <div className="modal-backdrop" style={{ zIndex: 80 }} onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}>
+        <Backdrop style={{ zIndex: 80 }} onClose={() => setOpen(false)}>
           <div className="modal wide" role="dialog" aria-label="Add supplier">
             <div className="modal-head">
               <div>
@@ -83,7 +83,7 @@ export function SupplierSelect({
               <PartyForm partyType="supplier" groups={groups} onSaved={saved} onCancel={() => setOpen(false)} />
             </div>
           </div>
-        </div>,
+        </Backdrop>,
         document.body
       )
         : null}

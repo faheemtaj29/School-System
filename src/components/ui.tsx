@@ -419,7 +419,7 @@ function PortalAccessDialog({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <Backdrop onClose={onClose}>
       <div className="modal" role="dialog" aria-label={`Login for ${who}`}>
         <div className="modal-head">
           <div>
@@ -464,7 +464,7 @@ function PortalAccessDialog({
           />
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }
 
@@ -567,6 +567,34 @@ export function RowMenu({ children }: { children: ReactNode }) {
   );
 }
 
+/**
+ * The dark layer behind a modal. Drawn on <body> (so a parent card can never clip it) and
+ * closes only on a real click on the empty area — not when the scrollbar is dragged or a
+ * text selection ends outside the box.
+ */
+export function Backdrop({ onClose, children, style }: { onClose: () => void; children: ReactNode; style?: React.CSSProperties }) {
+  const down = useRef(false);
+  const node = (
+    <div
+      className="modal-backdrop"
+      style={style}
+      onMouseDown={(e) => {
+        const el = e.currentTarget;
+        const box = el.getBoundingClientRect();
+        // Clicks on the scrollbar land outside clientWidth / clientHeight.
+        down.current = e.target === el && e.clientX - box.left < el.clientWidth && e.clientY - box.top < el.clientHeight;
+      }}
+      onMouseUp={(e) => {
+        if (down.current && e.target === e.currentTarget) onClose();
+        down.current = false;
+      }}
+    >
+      {children}
+    </div>
+  );
+  return typeof document === "undefined" ? node : createPortal(node, document.body);
+}
+
 export function ModalForm({
   title,
   subtitle,
@@ -602,7 +630,7 @@ export function ModalForm({
   }
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <Backdrop onClose={onClose}>
       <div
         className={`modal${wide ? " wide" : ""}`}
       >
@@ -629,6 +657,6 @@ export function ModalForm({
           </div>
         </form>
       </div>
-    </div>
+    </Backdrop>
   );
 }

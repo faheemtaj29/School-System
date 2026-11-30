@@ -20,6 +20,7 @@ export const ACADEMIC_PAGES = [
   "/attendance",
   "/homework",
   "/exams",
+  "/academics",
   "/reports",
   "/campus",
   "/approvals",

@@ -1,5 +1,6 @@
 "use client";
 
+import { Backdrop } from "@/components/ui";
 import Link from "next/link";
 import { useRef, useState } from "react";
 
@@ -73,7 +74,7 @@ export function ImportStudents({ open, onClose, onDone }: { open: boolean; onClo
   const rows = check ? (only === "problems" ? check.rows.filter((r) => r.errors.length || r.warnings.length) : check.rows) : [];
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+    <Backdrop onClose={onClose}>
       <div className="modal wide imp">
         <div className="modal-head">
           <div>
@@ -191,6 +192,6 @@ export function ImportStudents({ open, onClose, onDone }: { open: boolean; onClo
           )}
         </div>
       </div>
-    </div>
+    </Backdrop>
   );
 }

@@ -8,12 +8,17 @@ if (action !== "build" && action !== "start") {
 }
 
 const nextBin = fileURLToPath(new URL("../node_modules/next/dist/bin/next", import.meta.url));
+// Local previews remain private by default. The school service explicitly sets
+// SCHOOL_SERVER_HOST=0.0.0.0 so other computers on the trusted LAN can use it.
+const host = process.env.SCHOOL_SERVER_HOST || "127.0.0.1";
 const args = action === "build"
   ? [nextBin, "build", "--webpack"]
-  : [nextBin, "start", "--hostname", "127.0.0.1", "--port", process.argv[3] || "3002"];
+  : [nextBin, "start", "--hostname", host, "--port", process.argv[3] || "3002"];
 const child = spawn(process.execPath, args, {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
-  env: { ...process.env, SCHOOL_DEV_DIST_DIR: ".next-local-prod" },
+  // Never reuse the interactive/dev build output. Windows may keep that folder
+  // locked after an interrupted build; production gets its own clean artifact.
+  env: { ...process.env, SCHOOL_DEV_DIST_DIR: ".next-production" },
   stdio: "inherit",
 });
 child.on("error", (error) => { console.error(error); process.exitCode = 1; });

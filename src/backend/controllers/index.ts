@@ -27,3 +27,4 @@ export {
 export { homeworkController } from "./homework.controller";
 export { frontDeskController } from "./frontdesk.controller";
 export { chatController } from "./chat.controller";
+export { assistantController } from "./assistant.controller";
