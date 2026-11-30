@@ -3,7 +3,7 @@ import { dbConnect } from "@/backend/config/database";
 import { Homework } from "@/backend/models/Homework";
 import { ClassModel } from "@/backend/models/Class";
 import { parseOptionalDate } from "@/backend/lib/http";
-import { resolveChildren } from "@/backend/lib/portal";
+import { canAccessClass, resolveChildren } from "@/backend/lib/portal";
 import { ServiceError, type SessionUser } from "@/backend/types";
 
 export type HomeworkInput = {
@@ -71,6 +71,9 @@ export const homeworkService = {
     await dbConnect();
     const { assigned, due } = validate(data);
     if (!(await ClassModel.exists({ _id: data.classId }))) throw new ServiceError("NOT_FOUND", "Class not found", 404);
+    if (actor.role === "teacher" && !(await canAccessClass(actor, data.classId))) {
+      throw new ServiceError("FORBIDDEN", "You are not assigned to this class", 403);
+    }
     return Homework.create({
       kind: data.kind,
       title: data.title,
@@ -91,6 +94,9 @@ export const homeworkService = {
     if (!existing) throw new ServiceError("NOT_FOUND", "Entry not found", 404);
     this.assertOwner(existing, actor);
     const { assigned, due } = validate(data);
+    if (actor.role === "teacher" && !(await canAccessClass(actor, data.classId))) {
+      throw new ServiceError("FORBIDDEN", "You are not assigned to this class", 403);
+    }
     existing.set({
       kind: data.kind,
       title: data.title,

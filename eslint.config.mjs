@@ -7,7 +7,7 @@ const eslintConfig = defineConfig([
   ...nextTs,
   // Node CommonJS maintenance scripts legitimately use require().
   {
-    files: ["scripts/**/*.cjs", "scripts/**/*.js"],
+    files: ["scripts/**/*.cjs", "scripts/**/*.js", "deploy/**/*.cjs", "deploy/**/*.js"],
     rules: { "@typescript-eslint/no-require-imports": "off" },
   },
   // Data-loading effects (fetch on mount, then setState) are used throughout the
@@ -20,6 +20,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
+    ".next*/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

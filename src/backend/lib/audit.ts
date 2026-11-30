@@ -5,7 +5,7 @@
 import { AuditEvent } from "@/backend/models/Platform";
 import type { SessionUser } from "@/backend/types";
 
-export type AuditModule = "accounting" | "inventory" | "ai" | "programs" | "fees" | "hr" | "attendance" | "teachers" | "staff" | "frontdesk";
+export type AuditModule = "accounting" | "inventory" | "ai" | "programs" | "fees" | "hr" | "attendance" | "teachers" | "staff" | "frontdesk" | "settings";
 
 /** A readable name from a form body, for audit summaries. */
 export function nameOf(data: unknown) {

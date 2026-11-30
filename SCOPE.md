@@ -33,19 +33,23 @@ accounting, reports/print, notices and settings.
 
 | Area | Status |
 |------|--------|
-| Auth (JWT cookie) | ✅ |
-| Roles (admin/teacher/…) | 🟡 |
-| Multi-campus | ⬜ |
+| Auth (JWT cookie, DB-revalidated every request) | ✅ |
+| Roles (admin/teacher/custom access roles) | ✅ |
+| Multi-campus | ✅ (`/api/campus`, `/campus`) |
 | Notifications SMS/WhatsApp | 🟡 (toggles in Settings) |
-| File uploads | ⬜ |
-| Audit log | ⬜ |
+| File uploads | ✅ (student/staff photos, logos, lecture uploads) |
+| Audit log | ✅ (`AuditEvent`, audit views in accounting/inventory/platform) |
+| Signed, expiring share links | ✅ (30 days) |
+| Global security headers | ✅ |
 
 ---
 
-## Planned next
+## Live but incomplete / planned next
 
-Timetable · Homework · Parent/Student portals · Online payments · Library ·
-Transport · Hostel · Certificate generator · Advanced RBAC
+Timetable, Transport, Hostel, Library and Certificate generator exist as modules in
+`CampusModules.ts` but are not yet exposed as complete workflows. Online payments are
+planned. RBAC is live (custom access roles + permissions) but some newer route files
+still keep authorization inline and are being moved behind the service layer.
 
 ---
 

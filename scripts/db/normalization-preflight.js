@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-require-imports */
 // Read-only: no model registration, index creation, database writes or PII output.
 const { MongoClient } = require('mongodb');
 const path = require('node:path');

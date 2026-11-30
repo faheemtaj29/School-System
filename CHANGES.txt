@@ -1,13 +1,40 @@
-School System — update 2026-10-28 07:39
-Latest commit: cf36153 Merge remote-tracking branch 'origin/main' into claude/wonderful-meitner-1ofn6k
+School System — audit & hardening pass 2026-11-30
+Base commit: e0f79fc Update school modules and Windows server packaging
 
-== What changed since the previous ZIP ==
-- Merge remote-tracking branch 'origin/main' into claude/wonderful-meitner-1ofn6k
-- Create azure-webapps-node.yml
+== What changed in this pass ==
+Security
+- JWT_SECRET in .env.local rotated to a fresh 64-hex value (all old sessions invalid).
+  Only distribute .env.local.example — never the real .env.local or backups/.
+- Next.js upgraded 16.3.1 -> 16.4.6 (critical RCE advisories), mongoose -> 9.13.1,
+  eslint-config-next aligned; npm audit: 0 vulnerabilities.
+- Every session is re-resolved from MongoDB on each request — deactivated/demoted users
+  lose access immediately.
+- Teacher access is class-scoped (attendance writes, student notes/photos/semester,
+  homework and question bank edits).
+- Parent/student result cards are restricted to their own children (IDOR closed).
+- Login lockout is account-based; spoofable X-Forwarded-For is ignored unless
+  TRUST_PROXY=1.
+- Signed share/challan links now expire after 30 days (legacy links accepted until
+  2027-01-01).
+- Added global security headers; PDF sandbox enabled on Linux; document-send errors are
+  logged instead of echoed; backup downloads are audit-logged.
+- Zod validation added to tax and party write endpoints.
 
-== Files changed (A = new, M = modified, D = deleted) ==
-A	.github/workflows/azure-webapps-node.yml
+Code health
+- ESLint now ignores all .next* build folders; npm run lint passes (0 errors).
+- Fixed the unescaped entity, unused variables, missing hook dependency and the
+  deploy/restore lint errors.
+- Removed duplicate Mongoose index declarations; moved themeColor to the viewport export.
+- Enabled the payroll-ledger journal-balancing suite in `npm run test` (12 tests pass).
+- Regenerated API/backend docs; corrected SCOPE.md statuses.
 
-How to use: extract, copy your .env.local into the folder, then
+== Checks ==
+npm run lint    -> pass (0 errors, 46 intentional warnings)
+npm run typecheck -> pass
+npm run build   -> pass (171 pages)
+npm run test    -> 12/12 pass
+npm audit       -> 0 vulnerabilities
+
+How to use: extract, copy your own .env.local into the folder with a fresh JWT_SECRET, then
   npm install && npm run db:migrate && npm run dev
-To send to GitHub from this folder:  git push origin main
+Never distribute a folder containing a real .env.local, backups/ or .next* build output.

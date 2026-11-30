@@ -4,6 +4,8 @@
  * Good enough to slow down password guessing on a single server process.
  * For multi-instance deployments swap the Map for a shared store (e.g. Redis).
  */
+import { env } from "@/backend/config/env";
+
 type Bucket = { count: number; resetAt: number };
 
 const buckets = new Map<string, Bucket>();
@@ -41,8 +43,14 @@ export function resetRateLimit(key: string) {
   buckets.delete(key);
 }
 
-/** Best-effort client IP from proxy headers. */
+/**
+ * Best-effort client IP. Proxy headers are spoofable by a direct client, so they are
+ * only honoured when the deployment explicitly declares a trusted reverse proxy
+ * (`TRUST_PROXY=1`). Otherwise every caller shares the "unknown" bucket, which is
+ * safe for spam protection and still avoids trusting attacker-controlled data.
+ */
 export function clientIp(req: Request): string {
+  if (!env.trustProxy) return "unknown";
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
   return req.headers.get("x-real-ip") || "unknown";

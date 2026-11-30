@@ -7,6 +7,21 @@ const nextConfig: NextConfig = {
   turbopack: { root: process.cwd() },
   // PDF reading for the assistant's document learning runs as plain Node code.
   serverExternalPackages: ["unpdf"],
+  // Baseline browser hardening. A strict CSP is intentionally not set here because the
+  // app renders school-themed inline CSS and printable documents; add one only after
+  // auditing those inline scripts/styles.
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "X-Content-Type-Options", value: "nosniff" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+        { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
+      ],
+    }];
+  },
   // Allow a second local preview without sharing Next's dev lock or build output.
   ...(process.env.SCHOOL_DEV_DIST_DIR ? { distDir: process.env.SCHOOL_DEV_DIST_DIR } : {}),
 };

@@ -24,12 +24,25 @@ function normalizePermissions(values: string[]): AccessPermission[] {
   return [...new Set(values.filter((value) => allowed.has(value)))] as AccessPermission[];
 }
 
-/** A custom staff login is resolved from MongoDB for every protected API request. */
+/**
+ * Re-resolve every session from MongoDB on each protected request.
+ *
+ * Previously only custom staff roles were re-checked, so a built-in admin/teacher/
+ * student/parent JWT stayed valid for its full 7-day lifetime even after the account
+ * was deactivated, deleted, demoted or had its owner flag revoked.
+ */
 export async function liveAccess(session: SessionUser): Promise<SessionUser | null> {
-  if (!session.accessRoleKey) return session;
   await dbConnect();
-  const user = await User.findById(session.id).select("name email role isActive accessRoleKey").lean();
-  if (!user?.isActive || user.role !== "staff" || !user.accessRoleKey) return null;
+  const user = await User.findById(session.id).select("name email role isActive isOwner accessRoleKey").lean();
+  if (!user || user.isActive === false || user.role !== session.role) return null;
+
+  // Built-in roles keep their role, but name/email/owner are refreshed from the DB.
+  if (!session.accessRoleKey) {
+    return { ...session, name: user.name, email: user.email, isOwner: user.isOwner === true };
+  }
+
+  // Custom staff roles must still be active and hold an active access role.
+  if (user.role !== "staff" || !user.accessRoleKey) return null;
   const role = await AccessRole.findOne({ key: user.accessRoleKey, isActive: true }).lean();
   if (!role) return null;
   return { id: String(user._id), email: user.email, name: user.name, role: user.role,

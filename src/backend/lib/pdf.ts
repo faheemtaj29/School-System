@@ -34,7 +34,11 @@ export async function renderPdf(path: string, cookie: string, internalBase: stri
   const executablePath = findBrowser();
   if (!executablePath) throw new Error("No Chrome or Edge found on this computer. Install Google Chrome, or set CHROME_PATH in .env.local");
   const puppeteer = (await import("puppeteer-core")).default;
-  const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu"] });
+  // Chrome's sandbox is unavailable on many Windows school PCs, so it stays off there.
+  // On Linux/cloud it is enabled by default; set PUPPETEER_SANDBOX=1 to force it on Windows.
+  const useSandbox = process.platform !== "win32" || process.env.PUPPETEER_SANDBOX === "1";
+  const args = ["--disable-gpu", ...(useSandbox ? [] : ["--no-sandbox"])];
+  const browser = await puppeteer.launch({ executablePath, headless: true, args });
   try {
     const page = await browser.newPage();
     const url = new URL(path, internalBase);

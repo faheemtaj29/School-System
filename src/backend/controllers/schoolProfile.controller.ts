@@ -6,6 +6,7 @@ import mongoose from "mongoose";
 import { NextResponse } from "next/server";
 import { dbConnect } from "@/backend/config/database";
 import { fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
+import { recordAudit } from "@/backend/lib/audit";
 import { settingsService } from "@/backend/services/settings.service";
 import { imageProblem, imageResponse } from "@/backend/lib/images";
 
@@ -84,6 +85,9 @@ export const schoolProfileController = {
         collections: data,
       };
       const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-");
+      // Backups contain credential hashes — record who exported them.
+      await recordAudit({ module: "settings", action: "backup", entity: "database", entityId: db.databaseName,
+        summary: `Full database backup downloaded (${collections.length} collections)`, actor: session });
       return new NextResponse(mongoose.mongo.BSON.EJSON.stringify(payload, { relaxed: false }), {
         headers: {
           "Content-Type": "application/json",

@@ -107,7 +107,8 @@ const AssistantActionSchema = new Schema(
     label: { type: String, required: true, maxlength: 300 },
     payload: { type: Schema.Types.Mixed, required: true },
     status: { type: String, enum: ["pending", "running", "completed", "failed", "expired"], default: "pending", index: true },
-    expiresAt: { type: Date, required: true, index: true },
+    // Indexed by the TTL index below; `index: true` here would duplicate it.
+    expiresAt: { type: Date, required: true },
     confirmedAt: Date,
     completedAt: Date,
     result: String,

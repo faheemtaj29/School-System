@@ -3,7 +3,8 @@
  */
 import { z } from "zod";
 import { firstZodError, fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
-import { canSeeStudent } from "@/backend/lib/portal";
+import { canAccessClass, canSeeStudent } from "@/backend/lib/portal";
+import { Student } from "@/backend/models/Student";
 import { studentProfileService } from "@/backend/services/studentProfile.service";
 
 type Ctx = { params: Promise<{ id: string }> };
@@ -68,9 +69,16 @@ export const studentProfileController = {
     const { session, error } = await requireAuth(["admin", "teacher"]);
     if (error) return error;
     try {
+      const id = (await ctx.params).id;
+      // A teacher may only mark attendance for students in an assigned class.
+      const student = await Student.findById(id).select("classId").lean();
+      if (!student) return jsonError("Student not found", 404);
+      if (!(await canAccessClass(session!, String(student.classId || "")))) {
+        return jsonError("You are not assigned to this student's class", 403);
+      }
       const parsed = markSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      const attendance = await studentProfileService.markAttendance((await ctx.params).id, parsed.data, session!.id);
+      const attendance = await studentProfileService.markAttendance(id, parsed.data, session!.id);
       return jsonOk({ attendance });
     } catch (e) {
       return fromServiceError(e);

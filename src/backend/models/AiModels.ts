@@ -63,7 +63,7 @@ const TaxSchema = new Schema<ITax>(
   { timestamps: true }
 );
 
-TaxSchema.index({ code: 1 });
+// `code` is already indexed by `unique: true` on the field — do not redeclare it here.
 TaxSchema.index({ isActive: 1, effectiveFrom: 1 });
 
 export const Tax = models.Tax || model<ITax>("Tax", TaxSchema);
@@ -547,8 +547,7 @@ const WhatsAppUserSchema = new Schema<IWhatsAppUser>({
   lastMessageAt: Date,
 });
 
-WhatsAppUserSchema.index({ phoneNumber: 1 });
-
+// `phoneNumber` is already indexed by `unique: true` on the field.
 export const WhatsAppUser =
   models.WhatsAppUser || model<IWhatsAppUser>("WhatsAppUser", WhatsAppUserSchema);
 

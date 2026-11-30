@@ -65,7 +65,11 @@ async function run(folder, mode) {
     for (const entry of entries.filter(item => item.type === 'collection')) {
       const collection = await db.createCollection(entry.name, entry.options);
       for await (const doc of documents(path.join(folder, entry.file))) await collection.insertOne(doc);
-      for (const { v, ns, ...index } of entry.indexes.filter(item => item.name !== '_id_')) {
+      for (const raw of entry.indexes.filter(item => item.name !== '_id_')) {
+        const index = { ...raw };
+        // Mongo backup dumps include `v`/`ns` metadata that createIndexes does not accept.
+        delete index.v;
+        delete index.ns;
         await collection.createIndexes([index]);
       }
       if (await collection.countDocuments() !== entry.count) throw new Error('Restored collection count mismatch');

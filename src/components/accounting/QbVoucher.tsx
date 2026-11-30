@@ -930,7 +930,7 @@ export function QbVoucher({
                 />
                 {isReceipt ? (
                   <small style={{ display: "block", marginTop: 4, color: "var(--text-dim)" }}>
-                    Receiving student fees? Use <a href="/fees" target="_blank" rel="noreferrer">Fees → Family payment</a>: one receipt for all of a parent's children, posted here automatically in the cash or bank book.
+                    Receiving student fees? Use <a href="/fees" target="_blank" rel="noreferrer">Fees → Family payment</a>: one receipt for all of a parent&apos;s children, posted here automatically in the cash or bank book.
                   </small>
                 ) : null}
               </div>

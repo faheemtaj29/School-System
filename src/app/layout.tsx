@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { settingsService } from "@/backend/services/settings.service";
 import { themeCss } from "@/lib/theme";
 import { PwaRegister } from "@/components/PwaRegister";
@@ -22,10 +22,14 @@ export async function generateMetadata(): Promise<Metadata> {
     title: { default: name, template: `%s · ${name}` },
     applicationName: name,
     manifest: "/manifest.webmanifest",
-    themeColor: "#14532d",
     description: `${name} — school management`,
     ...(icon ? { icons: { icon } } : {}),
   };
+}
+
+/** Next.js 16 requires themeColor in the viewport export, not in metadata. */
+export function generateViewport(): Viewport {
+  return { themeColor: "#14532d" };
 }
 
 /** Theme comes from Settings; a missing database must never block rendering. */

@@ -65,7 +65,11 @@ export const documentSendController = {
       void session;
       return jsonOk({ channel, ...result });
     } catch (e) {
-      if (e instanceof Error && !("code" in e)) return jsonError(e.message, 500);
+      if (e instanceof Error && !("code" in e)) {
+        // Raw messages can contain server paths and internal details — log, don't echo.
+        console.error("Document send failed:", e);
+        return jsonError("The document could not be prepared or sent. Please try again.", 500);
+      }
       return fromServiceError(e);
     }
   },

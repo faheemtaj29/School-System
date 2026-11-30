@@ -33,6 +33,11 @@ export const env = {
     return process.env.NODE_ENV === "production";
   },
 
+  /** Only trust X-Forwarded-For / X-Real-IP when deployed behind a known reverse proxy. */
+  get trustProxy() {
+    return process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY?.toLowerCase() === "true";
+  },
+
   /** Optional school-controlled OCR gateway for image-only scanned books. */
   get ocrServiceUrl() {
     return process.env.OCR_SERVICE_URL || "";

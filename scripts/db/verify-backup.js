@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* eslint-disable @typescript-eslint/no-require-imports */
 /**
  * Non-destructive backup integrity verification.
  * Checks the manifest, hashes, NDJSON syntax and document counts. It never connects to MongoDB.

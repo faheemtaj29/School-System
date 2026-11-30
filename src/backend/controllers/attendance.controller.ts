@@ -11,19 +11,8 @@ import {
 } from "@/backend/lib/http";
 import { attendanceService } from "@/backend/services/attendance.service";
 import { attendanceSchema } from "@/backend/validators/attendance.validator";
-import { resolveTeacher } from "@/backend/lib/portal";
+import { canAccessClass, resolveTeacher } from "@/backend/lib/portal";
 import { ClassModel } from "@/backend/models/Class";
-
-async function canAccessClass(session: { role: string; id: string; email: string }, classId: string) {
-  if (session.role === "admin") return true;
-  if (session.role !== "teacher") return false;
-  const teacher = await resolveTeacher(session as never);
-  if (!teacher) return false;
-  const assigned = (teacher.classes || []).some((id: unknown) => String(id) === classId);
-  if (assigned) return true;
-  const classTeacher = await ClassModel.exists({ _id: classId, classTeacher: teacher._id });
-  return Boolean(classTeacher);
-}
 
 export const attendanceController = {
   async list(req: Request) {

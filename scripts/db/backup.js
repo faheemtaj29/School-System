@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* eslint-disable @typescript-eslint/no-require-imports */
 /*
  * Non-destructive MongoDB backup script.
  * Creates NDJSON snapshots for every collection in the active database.

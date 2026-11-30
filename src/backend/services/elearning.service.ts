@@ -1363,6 +1363,13 @@ export const academicService = {
     const options = input.type === "mcq" ? (input.options || []).map((o) => String(o).trim()).filter(Boolean).slice(0, 6) : undefined;
     if (input.type === "mcq" && (!options || options.length < 2)) throw new ServiceError("VALIDATION", "An MCQ needs at least two options", 400);
     await dbConnect();
+    if (session.role === "teacher") {
+      const teacher = await resolveTeacher(session);
+      if (!teacher?.subjects?.some((subjectId: unknown) => String(subjectId) === String(input.subjectId)) ||
+          (input.classId && !teacher?.classes?.some((classId: unknown) => String(classId) === String(input.classId)))) {
+        throw new ServiceError("FORBIDDEN", "This subject/class is not assigned to you", 403);
+      }
+    }
     return Question.create({
       subjectId: input.subjectId,
       classId: input.classId && isValidObjectId(input.classId) ? input.classId : undefined,

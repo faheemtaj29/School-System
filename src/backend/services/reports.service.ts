@@ -199,6 +199,8 @@ export const reportsService = {
     classId?: string | null;
     examType?: string | null;
     branchCode?: string | null;
+    /** When set (parent/student portals), only these students may appear in the report. */
+    studentIds?: string[];
   }) {
     await dbConnect();
     const classFilter: Record<string, unknown> = {};
@@ -216,7 +218,13 @@ export const reportsService = {
 
     const exams = await Exam.find(examQuery).populate("subjectId", "name code credits").sort({ date: 1 }).lean();
     const historicalIds = exams.flatMap((exam) => (exam.results || []).map((result: { studentId: unknown }) => result.studentId));
-    const students = await Student.find({ $or: [{ classId: { $in: classIds }, status: "active" }, { _id: { $in: historicalIds } }] })
+    const studentFilter: Record<string, unknown> = {
+      $or: [{ classId: { $in: classIds }, status: "active" }, { _id: { $in: historicalIds } }],
+    };
+    if (opts.studentIds) {
+      studentFilter._id = { $in: opts.studentIds };
+    }
+    const students = await Student.find(studentFilter)
       .sort({ rollNumber: 1, firstName: 1 }).lean();
 
     const examsByClass = new Map<string, typeof exams>();

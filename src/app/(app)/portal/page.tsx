@@ -116,7 +116,7 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
         )}</ol> : <p>No syllabus is available for this subject yet.</p>}
         {subject.syllabus?.notes && <><h4>Teacher notes</h4><p style={{ whiteSpace: "pre-wrap" }}>{subject.syllabus.notes}</p></>}
         <h4>Visual lessons</h4>
-        {subject.visualLessons?.length ? <div className="student-lesson-grid">{subject.visualLessons.map((lesson, index) => <details key={lesson._id} className={`student-lesson ${lesson.completed ? "done" : ""}`}>
+        {subject.visualLessons?.length ? <div className="student-lesson-grid">{subject.visualLessons.map((lesson) => <details key={lesson._id} className={`student-lesson ${lesson.completed ? "done" : ""}`}>
           <summary><strong>{lesson.topic}</strong>{lesson.unit ? ` — ${lesson.unit}` : ""} · {lesson.language}</summary>
           <div className="student-lesson-body"><p>{lesson.summary}</p>
           {lesson.interactive ? <EarlyLessonPlayer item={lesson.interactive} /> : null}

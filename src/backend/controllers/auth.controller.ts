@@ -9,7 +9,7 @@ import {
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";
-import { clientIp, hitRateLimit, resetRateLimit } from "@/backend/lib/rateLimit";
+import { hitRateLimit, resetRateLimit } from "@/backend/lib/rateLimit";
 import { authService } from "@/backend/services/auth.service";
 import { liveAccess } from "@/backend/services/accessRole.service";
 import {
@@ -25,8 +25,10 @@ export const authController = {
       const body = await req.json();
       const parsed = loginSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      // Slow down password guessing: 10 attempts per 15 minutes per IP + email.
-      const limitKey = `login:${clientIp(req)}:${parsed.data.email.toLowerCase()}`;
+      // Account-based lockout: 10 attempts per 15 minutes per email.
+      // Deliberately not keyed on client IP — X-Forwarded-For is spoofable unless a
+      // trusted proxy is configured, and an attacker could otherwise dodge the limit.
+      const limitKey = `login:${parsed.data.email.toLowerCase()}`;
       const limit = hitRateLimit(limitKey, 10, 15 * 60 * 1000);
       if (!limit.allowed) {
         const res = jsonError("Too many login attempts. Please try again later.", 429);

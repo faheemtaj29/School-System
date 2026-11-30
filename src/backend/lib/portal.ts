@@ -4,6 +4,7 @@
 import { Teacher } from "@/backend/models/Teacher";
 import { Student } from "@/backend/models/Student";
 import { Staff } from "@/backend/models/Staff";
+import { ClassModel } from "@/backend/models/Class";
 import type { SessionUser } from "@/backend/types";
 
 export async function resolveTeacher(session: SessionUser) {
@@ -57,9 +58,27 @@ export async function resolveChildren(session: SessionUser) {
   return [];
 }
 
-/** Staff roles may see any student; students/parents only their own. */
+/** Office/admin staff may see any student; teachers only their assigned classes. */
 export async function canSeeStudent(session: SessionUser, studentId: string) {
-  if (["admin", "staff", "teacher"].includes(session.role)) return true;
+  if (session.role === "admin" || session.role === "staff") return true;
+  if (session.role === "teacher") {
+    const teacher = await resolveTeacher(session);
+    if (!teacher) return false;
+    const student = await Student.findById(studentId).select("classId").lean();
+    if (!student?.classId) return false;
+    if ((teacher.classes || []).some((id: unknown) => String(id) === String(student.classId))) return true;
+    return Boolean(await ClassModel.exists({ _id: student.classId, classTeacher: teacher._id }));
+  }
   const kids = await resolveChildren(session);
   return kids.some((k) => String(k._id) === String(studentId));
+}
+
+/** Teachers may act only on classes they teach or are assigned to. */
+export async function canAccessClass(session: { role: string; id: string; email: string }, classId: string) {
+  if (session.role === "admin") return true;
+  if (session.role !== "teacher") return false;
+  const teacher = await resolveTeacher(session as SessionUser);
+  if (!teacher) return false;
+  if ((teacher.classes || []).some((id: unknown) => String(id) === classId)) return true;
+  return Boolean(await ClassModel.exists({ _id: classId, classTeacher: teacher._id }));
 }

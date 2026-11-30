@@ -745,13 +745,23 @@ export const reportsController = {
       }
       switch (type) {
         case "result-cards": {
-          const classId = params.get("classId") || "all";
+          let classId = params.get("classId") || "all";
+          let studentIds: string[] | undefined;
+          if (session!.role === "student" || session!.role === "parent") {
+            // Parents/students must never receive classmates' cards via a supplied classId.
+            const { resolveChildren } = await import("@/backend/lib/portal");
+            const kids = await resolveChildren(session!);
+            studentIds = kids.map((k) => String(k._id));
+            if (!studentIds.length) return jsonError("No linked student profile", 400);
+            classId = "all";
+          }
           return jsonOk({
             report: "result-cards",
             data: await reportsService.resultCardsBatch({
               classId,
               examType: params.get("examType"),
               branchCode: params.get("branch"),
+              studentIds,
             }),
           });
         }

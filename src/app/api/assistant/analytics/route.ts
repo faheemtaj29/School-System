@@ -7,7 +7,7 @@ import { Syllabus } from "@/backend/models/ELearning";
 
 /** Admin-only feedback loop for improving the school-owned assistant. */
 export async function GET() {
-  const { session, error } = await requireAuth(["admin"]);
+  const { error } = await requireAuth(["admin"]);
   if (error) return error;
   try {
     await dbConnect();

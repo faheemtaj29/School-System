@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/* eslint-disable @typescript-eslint/no-require-imports */
 /** Read-only reconciliation for the Student Foundation backfill. */
 const fs = require("fs");
 const path = require("path");
