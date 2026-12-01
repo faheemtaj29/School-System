@@ -64,7 +64,8 @@ Improvement backlog (recommended order, one item per release)
    role gate; tightening it can lock staff out of delegated modules.
 7. Uploads: move lecture files out of public/uploads and serve them through an
    authorized route.
-8. Tests: add auth/RBAC, fee posting, journal balancing and result grading coverage.
+8. Updater diagnostics: `deploy/windows/Verify-Update.ps1` reports active/installed versions, scheduled tasks, services, port 3002 and package signatures without changing the installation.
+9. Tests: add auth/RBAC, fee posting, journal balancing and result grading coverage.
 9. Cosmetic-only changes never qualify as a release; visual work must follow Figma.
 
 Note for the release builder: this change is on GitHub main. The Windows pilot features

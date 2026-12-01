@@ -71,6 +71,11 @@ names and firewall display name, and records the choice in
 the data folder and the update `product` identifier are deliberately unchanged so signed
 updates keep working. See `DESIGN.md` for the UI-change policy.
 
+## Diagnosing a server update
+Run `deploy/windows/Verify-Update.ps1` from the installed tools folder (as Administrator) to check the
+active version, installed versions, scheduled tasks, services, port 3002 and the signature of a
+local update ZIP. It never changes the installation.
+
 ## Fast local use
 
 `npm run dev` compiles each page and API route when it is first opened, so the first click after starting it or changing code can take several seconds. For normal school use, build the optimized app once and then start it:
