@@ -1,4 +1,4 @@
-# Sabaq — Modern School Management System (Full Scope)
+# School Management System (Full Scope) — white-label ready
 
 All-in-one school ERP covering forms, academics, finance, HR, inventory,
 accounting, reports/print, notices and settings.

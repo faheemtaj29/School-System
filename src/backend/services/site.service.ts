@@ -44,13 +44,19 @@ export const siteService = {
       const created = await SiteContent.create(settings?.schoolName ? { brandName: settings.schoolName } : {});
       doc = created.toObject();
     }
-    // Older seeded sites stored this placeholder as if it were a custom brand.
+    // Factory/demo names must never leak into a school's public site. The school's
+    // own Settings name is authoritative until an administrator saves a custom brand.
     const factory = SiteContent.schema.path("brandName").options.default;
     const storedBrand = doc.brandName?.trim();
-    if (
-      settings?.schoolName &&
-      (!storedBrand || storedBrand === factory || storedBrand === "Sabaq Model School")
-    ) {
+    const placeholders = new Set([
+      String(factory),
+      "Seek School & Academy",
+      "Seek School",
+      "Sabaq Model School",
+      "Sabaq School",
+      "My School",
+    ]);
+    if (settings?.schoolName && (!storedBrand || placeholders.has(storedBrand))) {
       doc = { ...doc, brandName: settings.schoolName };
     }
     return doc;

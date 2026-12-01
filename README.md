@@ -1,4 +1,4 @@
-# Sabaq — School Management System
+# School Management System (white-label)
 
 Full school management app built with **Next.js (App Router)**, **React**, **Mongoose/MongoDB**, and **related/nested forms**.
 

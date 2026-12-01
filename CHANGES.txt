@@ -1,3 +1,29 @@
+School System — v0.1.12 candidate (2026-12-01)
+
+Release policy: every release must contain at least one new feature AND at least one
+bug fix. The release notes must name both.
+
+New feature — white-label branding
+- PWA web manifest is now generated from the school's own Settings name and logo
+  (src/app/manifest.webmanifest/route.ts). The old static factory-name manifest is gone.
+- Display names no longer leak demo brands: login fallback and public-site brand default
+  are now "School Management System"; known placeholder brands are replaced by the
+  school's Settings name until an administrator saves a custom brand.
+
+Bug fixes
+- Installed app showed a hardcoded demo name in the web manifest even after the school
+  was renamed. Fixed by the dynamic manifest.
+- Login screen fell back to "Seek School & Academy" when settings were unavailable.
+  Fixed to a neutral generic name.
+- Public website kept seeded placeholder brands after a school rename. Fixed in
+  siteService.content().
+
+Note for the release builder: this change is on GitHub main. The Windows pilot features
+(v0.1.5-v0.1.11 rollback/backups/second-drive) must be merged from the pilot workspace
+before building the next artifact, otherwise those features regress.
+
+---
+
 School System — audit & hardening pass 2026-11-30
 Base commit: e0f79fc Update school modules and Windows server packaging
 

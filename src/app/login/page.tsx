@@ -110,7 +110,7 @@ function LoginInner() {
       <div className="auth-wrap auth-wrap-wide">
         <div className="auth-intro">
           <div className="kicker">Multi-portal campus system</div>
-          <h1>{schoolName || "Seek School & Academy"}</h1>
+          <h1>{schoolName || "School Management System"}</h1>
           <p>
             Separate portals for administrators, teachers, campus staff, students and parents - one school,
             every role.

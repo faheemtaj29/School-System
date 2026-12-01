@@ -1,4 +1,4 @@
-# Backend Guide — Sabaq School System
+# Backend Guide — School Management System
 
 This folder is the **server-side** of the app. Frontend UI lives in `src/app` and `src/components`.
 

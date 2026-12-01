@@ -57,7 +57,7 @@ const BlockSchema = new Schema<ISiteBlock>(
 
 const SiteContentSchema = new Schema<ISiteContent>(
   {
-    brandName: { type: String, default: "Seek School & Academy" },
+    brandName: { type: String, default: "School Management System" },
     tagline: { type: String, default: "Learning without limits" },
     heroTitle: { type: String, default: "Admissions are open for the new session" },
     heroSubtitle: {
