@@ -27,6 +27,7 @@ export { InventoryItem, StockVoucher, type StockVoucherType } from "./Inventory"
 export { LeaveRequest, Payslip } from "./HR";
 export { Notice } from "./Notice";
 export { Homework } from "./Homework";
+export { Timetable } from "./Timetable";
 export { Course, Lecture, Enrollment, Diploma, Syllabus, Question } from "./ELearning";
 export { SiteContent, Admission } from "./Site";
 export { Staff } from "./Staff";
