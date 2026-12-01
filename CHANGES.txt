@@ -19,6 +19,10 @@ Bug fixes
   siteService.content().
 
 Also in this candidate
+- Communication delivery: Messages → Settings now shows a Delivery setup panel with the
+  real state of email (SMTP), the WhatsApp/SMS gateway and PUBLIC_BASE_URL, plus exact
+  setup instructions. Applicant signup now explains the office-code fallback instead of
+  a bare "delivery unavailable" message. COMMUNICATION.md documents the full setup.
 - Windows branding helper `scripts/windows/Set-SchoolBrand.ps1` aligns Start menu folder,
   service display names and firewall display name with the buying school's name, without
   changing internal IDs or the update product identifier.

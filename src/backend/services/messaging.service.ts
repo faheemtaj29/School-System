@@ -11,6 +11,7 @@ import { MessageLog, type MessageKind } from "@/backend/models/Messaging";
 import { Settings, type MessagingConfig } from "@/backend/models/Settings";
 import { MessageAttachment } from "@/backend/models/MessageAttachment";
 import { env } from "@/backend/config/env";
+import { mailReady } from "@/backend/lib/mailer";
 import { Student } from "@/backend/models/Student";
 import { challanUrl, shareUrl } from "@/backend/lib/challanLink";
 import { examCenterService } from "@/backend/services/examCenter.service";
@@ -121,6 +122,9 @@ export const messagingService = {
       ...rest,
       schoolPhone,
       pdfReady: cfg.provider === "twilio" && cfg.channel === "whatsapp" && /^https:\/\/[^/]+/i.test(env.publicBaseUrl),
+      // Setup status for the admin screen — no secrets are exposed.
+      emailReady: mailReady(),
+      publicBaseUrlReady: /^https:\/\/[^/]+/i.test(env.publicBaseUrl),
       hasTwilioToken: Boolean(twilioToken),
       // The gateway link usually carries an API key; show only where it points.
       httpUrlHost: httpUrl ? (() => { try { return new URL(httpUrl.replace(/\{\w+\}/g, "x")).host; } catch { return "set"; } })() : "",

@@ -14,6 +14,8 @@ type Config = {
   countryCode: string;
   schoolPhone: string;
   pdfReady: boolean;
+  emailReady: boolean;
+  publicBaseUrlReady: boolean;
   twilioSid?: string;
   twilioFrom?: string;
   httpMethod?: "GET" | "POST";
@@ -516,6 +518,14 @@ function MessagingSettings({ config, onSave }: { config: Config; onSave: (patch:
 
   return (
     <div className="tp-grid">
+      <Panel title="Delivery setup" exportable={false}>
+        <ul className="setup-checks">
+          <li><b>Email</b> (verification codes, documents): {config.emailReady ? <span className="ok">Ready</span> : <span className="err">Not set</span>}. Add <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code> and optionally <code>SMTP_FROM</code> to <code>.env.local</code>, then restart the server.</li>
+          <li><b>WhatsApp / SMS</b>: {config.provider === "none" ? <>Manual click-to-send — no gateway. Applicant verification codes are issued by the school office from Website → Admission inquiries.</> : <>Automatic sending is enabled through {config.provider}.</>}</li>
+          <li><b>Public link</b> (result cards, challans, PDF attachments): {config.publicBaseUrlReady ? <span className="ok">Ready</span> : <span className="err">Not set</span>}. Set <code>PUBLIC_BASE_URL</code> to the school&apos;s public HTTPS address; localhost links cannot be opened by parents.</li>
+        </ul>
+        <p className="coa-hint">Until email or a gateway is configured, parent messages still work through WhatsApp click-to-send — the staff member chooses the recipient in WhatsApp and attaches the PDF when asked.</p>
+      </Panel>
       <Panel title="How messages are sent">
         <div className="af-grid">
           <label className="af-wide">
