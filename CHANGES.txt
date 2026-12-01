@@ -19,6 +19,10 @@ Bug fixes
   siteService.content().
 
 Also in this candidate
+- Updater health endpoint: `/api/public/school-health` now exists in repository source
+  (it was missing, which caused every local apply to fail "did not pass its MongoDB
+  health check"). It verifies the per-installation health key, pings MongoDB and
+  returns the running version from SCHOOL_RELEASE_VERSION.
 - Release history: new admin page (Release History) plus /api/settings/releases endpoint,
   backed by src/backend/data/releases.json, lists every published version with its date,
   feature and bug fixes. Installed version is shown when SCHOOL_VERSION/version.txt is set.
