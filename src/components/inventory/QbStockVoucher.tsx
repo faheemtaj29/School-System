@@ -56,21 +56,35 @@ function AddItemDialog({
   typed,
   categories,
   units,
+  locations,
+  suppliers,
+  branches,
+  campus,
   onCancel,
   onCreated,
 }: {
   typed: string;
   categories: string[];
   units: string[];
+  locations: string[];
+  suppliers: string[];
+  branches: { code: string; name: string }[];
+  campus: string;
   onCancel: () => void;
   onCreated: (item: Item) => void;
 }) {
   const [form, setForm] = useState({
+    sku: "",
     name: typed,
     category: categories[0] || "General",
     unit: units[0] || "pcs",
+    quantity: 0,
+    reorderLevel: 5,
     unitCost: "",
     salePrice: "",
+    branchCode: campus || (branches[0]?.code || "MAIN"),
+    location: locations[0] || "",
+    supplier: "",
   });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -79,7 +93,7 @@ function AddItemDialog({
     setErr("");
     setBusy(true);
     try {
-      const sku = `${form.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "ITEM"}-${Date.now().toString(36).slice(-5).toUpperCase()}`;
+      const sku = form.sku.trim() || `${form.name.replace(/[^A-Za-z0-9]/g, "").slice(0, 4).toUpperCase() || "ITEM"}-${Date.now().toString(36).slice(-5).toUpperCase()}`;
       const res = await fetch("/api/inventory", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -88,9 +102,13 @@ function AddItemDialog({
           name: form.name,
           category: form.category,
           unit: form.unit,
-          quantity: 0,
+          quantity: Number(form.quantity) || 0,
+          reorderLevel: Number(form.reorderLevel) || 0,
           unitCost: num(form.unitCost),
           salePrice: num(form.salePrice),
+          branchCode: form.branchCode,
+          location: form.location || undefined,
+          supplier: form.supplier || undefined,
         }),
       });
       const d = await res.json();
@@ -108,9 +126,15 @@ function AddItemDialog({
       <div className="qb-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Add product / item</h3>
         {err ? <div className="alert err">{err}</div> : null}
-        <label>Name</label>
-        <input className="qb-in" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <div>
+            <label>SKU (auto if blank)</label>
+            <input className="qb-in" value={form.sku} onChange={(e) => setForm({ ...form, sku: e.target.value })} />
+          </div>
+          <div>
+            <label>Name</label>
+            <input className="qb-in" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus required />
+          </div>
           <div>
             <label>Category</label>
             <select className="qb-in" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
@@ -124,15 +148,43 @@ function AddItemDialog({
             </select>
           </div>
           <div>
-            <label>Cost price</label>
-            <input type="number" min={0} className="qb-in qb-r" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} />
+            <label>Opening stock</label>
+            <input type="number" min={0} className="qb-in qb-r" value={form.quantity} onChange={(e) => setForm({ ...form, quantity: Number(e.target.value) })} />
+          </div>
+          <div>
+            <label>Reorder level</label>
+            <input type="number" min={0} className="qb-in qb-r" value={form.reorderLevel} onChange={(e) => setForm({ ...form, reorderLevel: Number(e.target.value) })} />
+          </div>
+          <div>
+            <label>Unit cost</label>
+            <input type="number" min={0} step="0.01" className="qb-in qb-r" value={form.unitCost} onChange={(e) => setForm({ ...form, unitCost: e.target.value })} />
           </div>
           <div>
             <label>Sale price</label>
-            <input type="number" min={0} className="qb-in qb-r" value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} />
+            <input type="number" min={0} step="0.01" className="qb-in qb-r" value={form.salePrice} onChange={(e) => setForm({ ...form, salePrice: e.target.value })} />
+          </div>
+          <div>
+            <label>Campus</label>
+            <select className="qb-in" value={form.branchCode} onChange={(e) => setForm({ ...form, branchCode: e.target.value })}>
+              {branches.map((b) => <option key={b.code} value={b.code}>{b.code} — {b.name}</option>)}
+            </select>
+          </div>
+          <div>
+            <label>Location</label>
+            <select className="qb-in" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })}>
+              <option value="">—</option>
+              {locations.map((l) => <option key={l}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <label>Supplier</label>
+            <select className="qb-in" value={form.supplier} onChange={(e) => setForm({ ...form, supplier: e.target.value })}>
+              <option value="">—</option>
+              {suppliers.map((s) => <option key={s}>{s}</option>)}
+            </select>
           </div>
         </div>
-        <p className="qb-note">An item code (SKU) is created for you. Stock comes in through a Purchase bill.</p>
+        <p className="qb-note">Same fields as the Products screen. Stock comes in through a Purchase bill.</p>
         <div className="qb-dialog-actions">
           <button type="button" className="qb-btn" onClick={onCancel}>Cancel</button>
           <button type="button" className="qb-btn green" disabled={busy || form.name.trim().length < 2} onClick={save}>
@@ -222,6 +274,7 @@ export function QbStockVoucher({
   const [branches, setBranches] = useState<{ code: string; name: string }[]>([]);
   const [categories, setCategories] = useState<string[]>([]);
   const [units, setUnits] = useState<string[]>([]);
+  const [locations, setLocations] = useState<string[]>([]);
   const [currency, setCurrency] = useState("Rs");
 
   const [partyId, setPartyId] = useState("");
@@ -264,6 +317,7 @@ export function QbStockVoucher({
         if (s.branches?.length) setBranches(s.branches);
         setCategories(s.optionLists?.inventoryCategories || []);
         setUnits(s.optionLists?.inventoryUnits || []);
+        setLocations(s.optionLists?.inventoryLocations || []);
       })
       .catch(() => {});
     if (hasParty) {
@@ -582,6 +636,10 @@ export function QbStockVoucher({
           typed={adding.typed}
           categories={categories}
           units={units}
+          locations={locations}
+          suppliers={parties.map((p) => p.name)}
+          branches={branches}
+          campus={campus}
           onCancel={() => setAdding(null)}
           onCreated={(item) => {
             const rowKey = adding.rowKey;

@@ -19,6 +19,10 @@ Bug fixes
   siteService.content().
 
 Also in this candidate
+- Inventory product form consistency: the quick "Add product" dialog in the stock voucher
+  now uses the same fields as the Products screen (SKU, name, category, unit, opening
+  stock, reorder level, cost/sale price, campus, location, supplier) instead of a
+  reduced form.
 - Data-entry audit: every checked form in accounting, inventory, students, fees, exams,
   HR, attendance, homework and notices reaches a service that writes to MongoDB. Fixed
   the gaps found: inventory vouchers now carry the linked party and post immediately,
