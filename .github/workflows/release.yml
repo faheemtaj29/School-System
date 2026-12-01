@@ -1,0 +1,144 @@
+name: Release update to schools
+
+# Every code push to main (from you, ChatGPT, or any other tool) is tested, packaged, checked,
+# signed and published automatically. The version number and the release notes are written for
+# you from the commit messages. Installed school servers install it through their automatic
+# update checks (and Settings > Software Updates). Failed or unverified builds are never published.
+# Documentation-only pushes do not create a release.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - '**/*.txt'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      latest: ${{ steps.v.outputs.latest }}
+      bump: ${{ steps.v.outputs.bump }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: |
+          git fetch --tags --force
+          top=$(node -p "require('./src/backend/data/releases.json')[0].version")
+          semver='^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$'
+          [[ "$top" =~ $semver ]] || { echo "::error::Top release entry is not MAJOR.MINOR.PATCH"; exit 1; }
+          latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' | sed 's/^v//' | sort -V | tail -1)
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
+          highest=$(printf '%s\n%s\n' "$top" "${latest:-0.0.0}" | sort -V | tail -1)
+          if [ -z "$latest" ] || { [ "$top" != "$latest" ] && [ "$highest" = "$top" ]; }; then
+            # The notes already name a version that has not been released: release exactly that.
+            echo "version=$top" >> "$GITHUB_OUTPUT"; echo "bump=false" >> "$GITHUB_OUTPUT"; echo "publish=true" >> "$GITHUB_OUTPUT"
+          elif [ "$(git rev-parse "v$latest^{commit}")" = "$(git rev-parse HEAD)" ]; then
+            echo "version=$latest" >> "$GITHUB_OUTPUT"; echo "bump=false" >> "$GITHUB_OUTPUT"; echo "publish=false" >> "$GITHUB_OUTPUT"
+            echo "v$latest is already built from this commit; nothing to do."
+          else
+            IFS=. read -r a b c <<< "$latest"
+            echo "version=$a.$b.$((c + 1))" >> "$GITHUB_OUTPUT"; echo "bump=true" >> "$GITHUB_OUTPUT"; echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      MONGODB_URI: mongodb://127.0.0.1:27017/school_system_ci
+      JWT_SECRET: ci-only-not-a-real-secret-0123456789abcdef0123456789abcdef
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Write release notes from the commit messages (automatic versions only)
+        if: needs.plan.outputs.bump == 'true'
+        shell: pwsh
+        run: |
+          git fetch --tags --force
+          $written = node scripts/release/auto-notes.mjs --latest ${{ needs.plan.outputs.latest }} --since v${{ needs.plan.outputs.latest }}
+          if ($LASTEXITCODE -or $written -ne $env:VERSION) { throw "Automatic release notes did not produce version $env:VERSION." }
+      - name: Install locked dependencies
+        run: npm ci
+      - name: Source gate (required features still present, release notes valid)
+        run: node scripts/release/verify-package.mjs --source . --version $env:VERSION
+      - name: Lint
+        run: npm run lint
+      - name: Type check
+        run: npm run typecheck
+      - name: Unit and gate tests
+        run: npm test
+      - name: Production build
+        run: npm run local:build
+        env:
+          SCHOOL_WINDOWS_PACKAGE: '1'
+          SCHOOL_RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      - name: Fetch pinned rclone
+        shell: pwsh
+        env:
+          RCLONE_URL: ${{ vars.SCHOOL_RCLONE_URL }}
+        run: |
+          if (!$env:RCLONE_URL) { throw 'Set the repository variable SCHOOL_RCLONE_URL (https URL of rclone.exe).' }
+          if ($env:RCLONE_URL -notmatch '^https://') { throw 'SCHOOL_RCLONE_URL must be https.' }
+          Invoke-WebRequest -Uri $env:RCLONE_URL -OutFile "$env:RUNNER_TEMP\rclone.exe"
+      - name: Build and sign update package
+        shell: pwsh
+        env:
+          SCHOOL_RELEASE_PRIVATE_KEY: ${{ secrets.SCHOOL_RELEASE_PRIVATE_KEY }}
+        run: |
+          if (!$env:SCHOOL_RELEASE_PRIVATE_KEY) { throw 'Add the SCHOOL_RELEASE_PRIVATE_KEY secret.' }
+          node scripts/release/build-update-package.mjs --version $env:VERSION --out dist/release --rclone "$env:RUNNER_TEMP\rclone.exe"
+      - name: Verify the finished ZIP from a clean extraction
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP 'verify'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          tar.exe -xf dist/release/school-update.zip -C $dir
+          if ($LASTEXITCODE) { throw 'Extraction failed.' }
+          node scripts/release/verify-package.mjs --package $dir --version $env:VERSION
+          if ($LASTEXITCODE) { throw 'Release gate failed.' }
+          $manifest = Get-Content dist/release/school-update.json -Raw | ConvertFrom-Json
+          $zip = Get-Item dist/release/school-update.zip
+          if ($manifest.version -ne $env:VERSION -or $manifest.bytes -ne $zip.Length -or $manifest.sha256 -ine (Get-FileHash $zip).Hash) { throw 'Manifest does not match the ZIP.' }
+          node deploy/windows/smoke.cjs $dir
+          if ($LASTEXITCODE) { throw 'Packaged server smoke test failed.' }
+      - name: Save the automatic release notes on main
+        if: needs.plan.outputs.bump == 'true'
+        shell: pwsh
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/backend/data/releases.json
+          git commit -m "Release $env:VERSION [skip ci]"
+          git push origin HEAD:main
+          if ($LASTEXITCODE) { throw 'Could not save the release notes on main (main may have changed). Nothing was published; push again.' }
+      - name: Publish release (draft first, so schools never see a partial release)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $sha = git rev-parse HEAD
+          $notes = node -p "const r=require('./src/backend/data/releases.json')[0]; '## ' + r.version + '\n\n**New:** ' + r.feature + '\n\n**Fixed:**\n' + r.bugFixes.map(x => '- ' + x).join('\n')"
+          Set-Content -Path "$env:RUNNER_TEMP\notes.md" -Value $notes
+          gh release create "v$env:VERSION" --draft --target $sha --title "v$env:VERSION" --notes-file "$env:RUNNER_TEMP\notes.md" dist/release/school-update.json dist/release/school-update.sig dist/release/school-update.zip
+          if ($LASTEXITCODE) { throw 'Could not create the draft release.' }
+          gh release edit "v$env:VERSION" --draft=false --latest
+          if ($LASTEXITCODE) { throw 'Could not publish the release.' }

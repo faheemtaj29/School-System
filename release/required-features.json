@@ -1,0 +1,41 @@
+{
+  "_comment": "Release gate. Every item here must exist in every release package. When a feature ships, add it here; removing it from the code then fails the release instead of silently disappearing.",
+  "files": [
+    "server.js",
+    "package.json",
+    "src/backend/data/releases.json",
+    "scripts/windows/sync.mjs",
+    "scripts/windows/Connect-DriveMirror.ps1",
+    "scripts/windows/Connect-PCBackup.ps1",
+    "scripts/windows/Install-BackupRuntime.ps1",
+    "scripts/windows/backup-runtime/backup.ps1",
+    "scripts/windows/backup-runtime/drive-mirror.ps1",
+    "scripts/windows/backup-runtime/pc-backup.ps1",
+    "scripts/windows/backup-runtime/maintenance.ps1",
+    "scripts/windows/backup-runtime/update.ps1",
+    "scripts/windows/backup-runtime/rollback.ps1",
+    "scripts/windows/backup-runtime/rclone.exe",
+    "scripts/windows/backup-runtime/rclone-license.txt",
+    "scripts/windows/node_modules/mongoose/package.json"
+  ],
+  "routes": [
+    "api/settings/backups",
+    "api/settings/backup",
+    "api/settings/software-updates",
+    "api/settings/releases",
+    "api/public/school-health",
+    "api/auth/login"
+  ],
+  "pages": [
+    "login",
+    "(app)/settings",
+    "(app)/release-history",
+    "(app)/dashboard"
+  ],
+  "sourceMarkers": [
+    { "file": "src/app/(app)/settings/page.tsx", "mustContain": ["SchoolBackups", "[\"backups\", \"Backups\"]", "SoftwareUpdates", "[\"updates\", \"Software Updates\"]"] },
+    { "file": "src/components/settings/SchoolBackups.tsx", "mustContain": ["googleDrive", "pcCopyPath"] },
+    { "file": "src/components/settings/SoftwareUpdates.tsx", "mustContain": ["software-updates"] }
+  ],
+  "forbidden": [".env", ".env.local", ".git", "uploads", "backups", ".next-production/cache"]
+}

@@ -2,6 +2,7 @@
 param()
 
 $ErrorActionPreference = 'Stop'
+throw 'This legacy helper targets a different updater and must not be used with the installed Sabaq School Server. Use Verify-Update.ps1 for read-only diagnostics.'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if (!([Security.Principal.WindowsPrincipal]::new($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     throw 'Run this helper in Windows PowerShell as Administrator.'

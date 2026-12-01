@@ -1,0 +1,64 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { checkReleaseNotes, verifyPackage, verifySource } from "./verify-package.mjs";
+
+const registry = {
+  files: ["server.js", "src/backend/data/releases.json"],
+  routes: ["api/settings/backups"],
+  pages: ["(app)/settings"],
+  sourceMarkers: [{ file: "settings.tsx", mustContain: ["SchoolBackups"] }],
+  forbidden: ["uploads"],
+};
+const notes = (v = "1.0.1") => JSON.stringify([{ version: v, publishedAt: "2026-12-02T00:00:00Z", feature: "A real new feature.", bugFixes: ["A real bug fix here."] }, { version: "1.0.0", publishedAt: "2026-12-01T00:00:00Z", feature: "x", bugFixes: [] }]);
+function payload(mutate = () => {}) {
+  const dir = mkdtempSync(path.join(tmpdir(), "gate-"));
+  const put = (rel, text = "x") => { const f = path.join(dir, rel); mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
+  put("server.js"); put("src/backend/data/releases.json", notes());
+  put(".next-production/BUILD_ID", "abc"); put(".next-production/static/abc/_buildManifest.js");
+  put(".next-production/static/chunks/a.js"); put(".next-production/static/css/a.css");
+  put(".next-production/server/app/api/settings/backups/route.js"); put(".next-production/server/app/(app)/settings/page.js");
+  mutate(put, dir);
+  return dir;
+}
+
+test("a complete package passes", () => {
+  const dir = payload();
+  assert.deepEqual(verifyPackage({ dir, version: "1.0.1", registry }), []);
+  rmSync(dir, { recursive: true });
+});
+test("missing backups API (the 0.2.x regression) fails", () => {
+  const dir = payload((_, d) => rmSync(path.join(d, ".next-production/server/app/api/settings/backups"), { recursive: true }));
+  assert.match(verifyPackage({ dir, version: "1.0.1", registry }).join("\n"), /api\/settings\/backups/);
+  rmSync(dir, { recursive: true });
+});
+test("static assets from a different build fail", () => {
+  const dir = payload((put) => put(".next-production/BUILD_ID", "zzz"));
+  assert.match(verifyPackage({ dir, version: "1.0.1", registry }).join("\n"), /Static assets do not match/);
+  rmSync(dir, { recursive: true });
+});
+test("secrets and uploads must not ship", () => {
+  const dir = payload((put) => { put(".env.local", "SECRET=1"); put("uploads/a.pdf"); });
+  const errors = verifyPackage({ dir, version: "1.0.1", registry }).join("\n");
+  assert.match(errors, /Environment file/); assert.match(errors, /Forbidden item/);
+  rmSync(dir, { recursive: true });
+});
+test("release notes need a feature, a bug fix and a higher version", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "notes-")); const f = path.join(dir, "r.json");
+  writeFileSync(f, JSON.stringify([{ version: "1.0.1", publishedAt: "2026-12-02", feature: "short", bugFixes: [] }]));
+  assert.equal(checkReleaseNotes(f, "1.0.1").length, 2);
+  writeFileSync(f, notes("1.0.0")); assert.match(checkReleaseNotes(f, "1.0.0").join(), /higher than/);
+  assert.match(checkReleaseNotes(f, "9.9.9").join(), /must start with/);
+  rmSync(dir, { recursive: true });
+});
+test("source gate catches a removed Backups tab", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "src-")); mkdirSync(path.join(dir, "src/backend/data"), { recursive: true });
+  writeFileSync(path.join(dir, "src/backend/data/releases.json"), notes());
+  writeFileSync(path.join(dir, "settings.tsx"), "no tab here");
+  assert.match(verifySource({ root: dir, version: "1.0.1", registry }).join(), /SchoolBackups/);
+  writeFileSync(path.join(dir, "settings.tsx"), "<SchoolBackups />");
+  assert.deepEqual(verifySource({ root: dir, version: "1.0.1", registry }), []);
+  rmSync(dir, { recursive: true });
+});

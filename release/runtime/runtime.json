@@ -1,0 +1,8 @@
+{
+  "mongoose": "9.13.1",
+  "rclone": {
+    "version": "1.55.0",
+    "sha256": "3e36b396c4cb71b8eaae2300c21bec26700b27ce5f6be83ef6b86d214e294c8b",
+    "note": "rclone.exe is not stored in git. CI downloads it from the URL in the repository variable SCHOOL_RCLONE_URL and the build refuses any file whose SHA-256 differs."
+  }
+}

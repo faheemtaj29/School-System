@@ -1,5 +1,39 @@
 # Centralized automatic update engine — status
 
+## Verified correction on 1 December 2026
+
+The installed Sabaq runtime uses the scheduled task `Sabaq School Maintenance`,
+the pointer `ProgramData\SabaqSchoolServer\version\active.txt`, and
+three signed release assets `school-update.json`, `school-update.sig` and
+`school-update.zip`. The checkout's separate SeekSchool build uses a different
+package/signature format and cannot update this Sabaq installation. The former
+repair helper targeted the wrong task and pointer, so it is disabled. The
+diagnostic helper now reads the installed task and pointer.
+
+The supplied maintenance log proves 0.2.0 was rolled back twice and 0.2.1 was
+installed. The installed 0.2.1 directory lacks `.next-production/static`;
+its login page was stuck loading. The user successfully rolled back to 0.1.11,
+with 0.2.1 held. The exact release-build step that omitted static assets is
+unverified. The legacy checkout smoke check now tests referenced login scripts,
+but this does not fix the separate Sabaq builder or protect already installed
+agents.
+
+The previous claim below that no task was registered is historical and is not
+established for the current installation. The current Sabaq maintenance task
+successfully executed the user's rollback. The earlier helper commands and
+release-verification claims are not a substitute for an end-to-end test of
+the current Sabaq release pipeline.
+
+For the Sabaq packaging step, run `deploy/windows/Stage-SabaqStatic.ps1` with
+`-BuildDirectory` pointing to the standalone build's source `.next-production`
+and `-PayloadDirectory` pointing to a fresh staged app. The script checks that
+both build IDs match before copying the static assets. After creating the final
+ZIP, extract it in a clean directory and run `node deploy/windows/smoke.cjs`
+with that directory as its argument. The check requests the login page and its
+referenced JavaScript and CSS against an isolated loopback server.
+Set `SCHOOL_SMOKE_BROWSER` to the Chrome or Chromium executable path to also
+verify that the login form renders in a headless browser.
+
 ## Root-cause report (why releases were not reaching installed systems)
 
 1. **No scheduled task was registered.** The installer did not finish (port 3002 was occupied by the development server during the first attempt), so `Sabaq School Server-Update` and `-Sync` tasks were never created. Automatic checks therefore never ran.

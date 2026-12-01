@@ -5,6 +5,8 @@ import { TaxSettings } from "@/components/settings/TaxSettings";
 import { StartFresh } from "@/components/settings/StartFresh";
 import { CampusLogo } from "@/components/settings/CampusLogo";
 import { DocumentSignatures } from "@/components/settings/DocumentSignatures";
+import { SoftwareUpdates } from "@/components/settings/SoftwareUpdates";
+import { SchoolBackups } from "@/components/settings/SchoolBackups";
 import { DEFAULT_CHALLAN_TERMS } from "@/lib/challanTerms";
 import { CURRENCIES, normalizeCurrency } from "@/lib/currency";
 import { FormEvent, useCallback, useEffect, useState } from "react";
@@ -211,8 +213,9 @@ export default function SettingsPage() {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [tab, setTab] = useState<
-    "profile" | "sessions" | "appearance" | "finance" | "branches" | "notify" | "platform"
+    "profile" | "sessions" | "appearance" | "finance" | "branches" | "notify" | "platform" | "backups" | "updates"
   >("profile");
+  const [canSeeServerTabs, setCanSeeServerTabs] = useState(false);
   const [newBranch, setNewBranch] = useState({ code: "", name: "", address: "", phone: "" });
   const [busy, setBusy] = useState(false);
   const [logoBusy, setLogoBusy] = useState(false);
@@ -269,6 +272,9 @@ export default function SettingsPage() {
       .then((r) => (r.ok ? r.json() : { addresses: [] }))
       .then((d) => setLanAddresses(d.addresses || []))
       .catch(() => setLanAddresses([]));
+    fetch("/api/settings/software-updates")
+      .then((response) => setCanSeeServerTabs(response.ok))
+      .catch(() => undefined);
   }, [load]);
 
   async function uploadLogo(file: File | undefined) {
@@ -481,6 +487,7 @@ export default function SettingsPage() {
   }
 
   const active = sessions.find((s) => s.status === "active");
+  const showSettingsForm = tab !== "backups" && tab !== "updates";
 
   return (
     <>
@@ -511,8 +518,10 @@ export default function SettingsPage() {
               ["branches", "Branches"],
               ["notify", "Notifications"],
               ["platform", "Platform"],
+              ["backups", "Backups"],
+              ["updates", "Software Updates"],
             ] as const
-          ).map(([key, label]) => (
+          ).filter(([key]) => canSeeServerTabs || (key !== "backups" && key !== "updates")).map(([key, label]) => (
             <button
               key={key}
               type="button"
@@ -523,9 +532,9 @@ export default function SettingsPage() {
             </button>
           ))}
         </div>
-        {err ? <div className="alert err">{err}</div> : null}
-        {msg ? <div className="alert ok">{msg}</div> : null}
-        <form onSubmit={save}>
+        {showSettingsForm && err ? <div className="alert err">{err}</div> : null}
+        {showSettingsForm && msg ? <div className="alert ok">{msg}</div> : null}
+        {showSettingsForm ? <form onSubmit={save}>
           {tab === "profile" ? (
             <>
               <div className="logo-uploader">
@@ -1513,7 +1522,7 @@ export default function SettingsPage() {
               </button>
             </div>
           ) : null}
-        </form>
+        </form> : null}
       </Panel>
 
       {/* Outside the settings form: taxes save on their own. */}
@@ -1522,6 +1531,8 @@ export default function SettingsPage() {
           <TaxSettings />
         </Panel>
       ) : null}
+      {tab === "backups" ? <SchoolBackups /> : null}
+      {tab === "updates" ? <SoftwareUpdates /> : null}
     </>
   );
 }
