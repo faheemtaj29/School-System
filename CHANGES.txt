@@ -18,6 +18,13 @@ Bug fixes
 - Public website kept seeded placeholder brands after a school rename. Fixed in
   siteService.content().
 
+Also in this candidate
+- Windows branding helper `scripts/windows/Set-SchoolBrand.ps1` aligns Start menu folder,
+  service display names and firewall display name with the buying school's name, without
+  changing internal IDs or the update product identifier.
+- `DESIGN.md` records the UI policy: no whole-system redesign, changes follow approved
+  Figma frames, branding is data from Settings, not hardcoded text.
+
 Note for the release builder: this change is on GitHub main. The Windows pilot features
 (v0.1.5-v0.1.11 rollback/backups/second-drive) must be merged from the pilot workspace
 before building the next artifact, otherwise those features regress.

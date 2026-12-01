@@ -55,6 +55,22 @@ npm run dev
 
 6. Go to **Initial setup** and create the first admin with a unique strong password.
 
+## Branding a sold installation
+
+The school's own name and logo come from **Settings → School Profile** and drive the app
+title, login screen, print documents, website and the installed PWA manifest. For a
+Windows server installation, user-visible system names can be aligned once with:
+
+```powershell
+& "$env:ProgramFiles\Sabaq School Server\versions\<version>\scripts\windows\Set-SchoolBrand.ps1" -Name "School Name"
+```
+
+Run it in elevated Windows PowerShell. It renames the Start menu folder, service display
+names and firewall display name, and records the choice in
+`ProgramData\SabaqSchoolServer\brand.json`. Internal service IDs, scheduled task names,
+the data folder and the update `product` identifier are deliberately unchanged so signed
+updates keep working. See `DESIGN.md` for the UI-change policy.
+
 ## Fast local use
 
 `npm run dev` compiles each page and API route when it is first opened, so the first click after starting it or changing code can take several seconds. For normal school use, build the optimized app once and then start it:
