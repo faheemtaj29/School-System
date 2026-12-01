@@ -22,6 +22,11 @@ Also in this candidate
 - Release history: new admin page (Release History) plus /api/settings/releases endpoint,
   backed by src/backend/data/releases.json, lists every published version with its date,
   feature and bug fixes. Installed version is shown when SCHOOL_VERSION/version.txt is set.
+- Sections management: Classes page now lists sections grouped by class name with
+  add/edit/delete (uses the existing class form), so sections can be created and
+  updated instead of only being imported. A separate Section collection is deferred
+  because changing classId references across students, attendance, exams, fees,
+  homework and timetable would be a breaking migration.
 - Inventory product form consistency: the quick "Add product" dialog in the stock voucher
   now uses the same fields as the Products screen (SKU, name, category, unit, opening
   stock, reorder level, cost/sale price, campus, location, supplier) instead of a

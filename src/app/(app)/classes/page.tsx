@@ -49,6 +49,7 @@ export default function ClassesPage() {
   const [stageFilter, setStageFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ClassItem | null>(null);
+  const [prefillName, setPrefillName] = useState("");
 
   const [yearFilter, setYearFilter] = useState("");
 
@@ -224,6 +225,18 @@ export default function ClassesPage() {
       return true;
     }), [classes, stageFilter, yearFilter]);
   const classPagination = usePaginatedList(visibleClasses);
+  const sectionsByClass = useMemo(() => {
+    const map = new Map<string, ClassItem[]>();
+    for (const c of classes) {
+      const key = `${c.name}||${c.academicYear}`;
+      const list = map.get(key) || [];
+      list.push(c);
+      map.set(key, list);
+    }
+    return [...map.entries()]
+      .map(([key, items]) => ({ key, name: items[0].name, academicYear: items[0].academicYear, sections: [...items].sort((a, b) => a.section.localeCompare(b.section)) }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [classes]);
   const grouped = useMemo(() => {
     const map = new Map<string, ClassItem[]>();
     for (const c of classPagination.pageItems) {
@@ -256,6 +269,7 @@ export default function ClassesPage() {
         actionLabel="Add Class"
         onAction={() => {
           setEditing(null);
+          setPrefillName("");
           setOpen(true);
         }}
       />
@@ -578,6 +592,7 @@ export default function ClassesPage() {
                         className="link-btn"
                         onClick={() => {
                           setEditing(c);
+                          setPrefillName("");
                           setOpen(true);
                         }}
                       >
@@ -612,6 +627,61 @@ export default function ClassesPage() {
       ) : null}
 
 
+      <Panel title="Sections (by class)" meta={`${sectionsByClass.length} CLASS NAMES`}>
+        <p className="muted small" style={{ marginTop: 0 }}>
+          Each row is a section of a class. Edit renames only that section; Add section creates a new section for the same class name and session.
+        </p>
+        {sectionsByClass.length ? (
+          <div className="table-scroll">
+            <table className="reg">
+              <thead>
+                <tr>
+                  <th>Class</th>
+                  <th>Session</th>
+                  <th>Sections</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {sectionsByClass.map((group) => (
+                  <tr key={group.key}>
+                    <td><strong>{group.name}</strong></td>
+                    <td>{group.academicYear}</td>
+                    <td>
+                      {group.sections.map((section) => (
+                        <span key={section._id} style={{ display: "inline-flex", alignItems: "center", gap: 6, margin: "2px 6px 2px 0" }}>
+                          <button type="button" className="link-btn" onClick={() => { setEditing(section); setPrefillName(""); setOpen(true); }}>
+                            {section.section}
+                          </button>
+                          <button type="button" className="link-btn danger" onClick={() => remove(section._id)} title="Delete this section">
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => {
+                          setEditing(null);
+                          setPrefillName(group.name);
+                          setOpen(true);
+                        }}
+                      >
+                        Add section
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <EmptyState message="No classes yet. Import the curriculum or add a class first." />
+        )}
+      </Panel>
+
       <ClassForm
         open={open}
         onClose={() => setOpen(false)}
@@ -620,6 +690,7 @@ export default function ClassesPage() {
         teachers={teachers}
         subjects={subjects}
         defaultYear={year}
+        defaultName={prefillName}
       />
     </>
   );

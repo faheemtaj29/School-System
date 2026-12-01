@@ -24,6 +24,7 @@ export function ClassForm({
   teachers,
   subjects = [],
   defaultYear,
+  defaultName,
 }: {
   open: boolean;
   onClose: () => void;
@@ -32,9 +33,10 @@ export function ClassForm({
   teachers: TeacherItem[];
   subjects?: SubjectItem[];
   defaultYear?: string;
+  defaultName?: string;
 }) {
   const empty = {
-    name: "",
+    name: defaultName || "",
     section: "",
     academicYear: defaultYear || new Date().getFullYear().toString(),
     room: "",
