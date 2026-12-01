@@ -89,17 +89,27 @@ export function TaxSettings() {
   }
 
   async function toggle(t: Tax) {
-    await fetch(`/api/taxes/${t._id}`, {
+    const res = await fetch(`/api/taxes/${t._id}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isActive: !t.isActive }),
     });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setMsg({ ok: false, text: d.error || "Could not change the tax status" });
+      return;
+    }
     load();
   }
 
   async function remove(t: Tax) {
     if (!confirm(`Remove ${t.name}?\nIts account (${t.accountName}) stays in the chart of accounts with everything already posted.`)) return;
-    await fetch(`/api/taxes/${t._id}`, { method: "DELETE" });
+    const res = await fetch(`/api/taxes/${t._id}`, { method: "DELETE" });
+    if (!res.ok) {
+      const d = await res.json().catch(() => ({}));
+      setMsg({ ok: false, text: d.error || "Could not remove the tax" });
+      return;
+    }
     load();
   }
 

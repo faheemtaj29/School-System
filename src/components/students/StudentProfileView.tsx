@@ -218,6 +218,7 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
     if (!data || !confirm("Delete this note?")) return;
     const res = await fetch(`/api/students/${id}/notes?note=${n._id}`, { method: "DELETE" });
     if (res.ok) setData({ ...data, notes: data.notes.filter((x) => x._id !== n._id) });
+    else setNoteErr((await res.json().catch(() => ({}))).error || "Could not delete the note");
   }
 
   async function mark(date: string, status: Status) {
@@ -230,6 +231,7 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
     const d = await res.json();
     setMarking("");
     if (res.ok && data) setData({ ...data, attendance: d.attendance });
+    else setNoteErr(d.error || "Could not save attendance");
   }
 
   // Calendar for the chosen month (Monday first).

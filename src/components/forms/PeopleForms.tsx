@@ -175,20 +175,23 @@ export function StudentForm({ open, onClose, onSaved, initial, classes }: Props)
       if (validLines.length > 0) {
         const studentId = data.student?._id;
         if (studentId) {
-          const total = validLines.reduce((s, l) => s + Number(l.amount), 0);
-          await fetch("/api/fees", {
+          // The standard fee endpoint derives the total from its lines; `kind` and
+          // `amount` were ignored by the validator and are no longer sent.
+          const feeRes = await fetch("/api/fees", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              kind: "single",
               studentId,
               title: "Admission Fees",
               dueDate: feeDue,
-              amount: total,
               lines: validLines.map((l) => ({ head: l.head, amount: Number(l.amount) })),
               branchCode: form.branchCode || "",
             }),
           });
+          if (!feeRes.ok) {
+            const feeData = await feeRes.json().catch(() => ({}));
+            setError(`Student saved, but the admission fee voucher could not be created: ${feeData.error || "unknown error"}. Create it from Fees.`);
+          }
         }
       }
     }

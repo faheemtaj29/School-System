@@ -19,6 +19,14 @@ Bug fixes
   siteService.content().
 
 Also in this candidate
+- Data-entry audit: every checked form in accounting, inventory, students, fees, exams,
+  HR, attendance, homework and notices reaches a service that writes to MongoDB. Fixed
+  the gaps found: inventory vouchers now carry the linked party and post immediately,
+  admission fee vouchers no longer send ignored fields and surface failures, and
+  single-student attendance/note/tax actions now report errors instead of failing silently.
+- Merged the Library and Timetable modules from claude/cool-cray-m5533z into main;
+  excluded that branch's car dealership/marketplace commits. Conflicts in CSS/navigation
+  were resolved by keeping the existing design and adding only the new nav entries.
 - Communication delivery: Messages → Settings now shows a Delivery setup panel with the
   real state of email (SMTP), the WhatsApp/SMS gateway and PUBLIC_BASE_URL, plus exact
   setup instructions. Applicant signup now explains the office-code fallback instead of

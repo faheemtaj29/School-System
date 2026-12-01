@@ -194,12 +194,15 @@ const voucherBlank = {
   branchCode: "",
   toBranchCode: "",
   partyName: "",
+  partyId: "",
+  partyType: "",
+  paymentMode: "cash",
   reference: "",
   narration: "",
   discountAmount: 0,
   taxAmount: 0,
   items: [blankLine()],
-  postNow: false,
+  postNow: true,
 };
 
 export default function InventoryPage() {
@@ -504,7 +507,15 @@ export default function InventoryPage() {
     const res = await fetch("/api/inventory", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "voucher", voucher: voucherForm }),
+      body: JSON.stringify({
+        kind: "voucher",
+        voucher: {
+          ...voucherForm,
+          partyType: config.party === "Supplier" ? "supplier" : voucherForm.partyId ? "customer" : "",
+          partyId: voucherForm.partyId || undefined,
+          paymentMode: config.money ? voucherForm.paymentMode : undefined,
+        },
+      }),
     });
     const data = await res.json();
     if (!res.ok) {
@@ -1344,6 +1355,7 @@ export default function InventoryPage() {
                 <SupplierSelect
                   value={voucherForm.partyName}
                   onChange={(partyName) => setVoucherForm({ ...voucherForm, partyName })}
+                  onPick={(party) => setVoucherForm((v) => ({ ...v, partyId: party?._id || "", partyName: party?.name || v.partyName }))}
                   required={config.partyRequired}
                 />
               ) : (

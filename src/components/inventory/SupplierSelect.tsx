@@ -16,11 +16,14 @@ type Party = { _id: string; name: string; code?: string };
 export function SupplierSelect({
   value,
   onChange,
+  onPick,
   placeholder = "Select supplier",
   required,
 }: {
   value: string;
   onChange: (name: string) => void;
+  /** Receives the saved party record so stock vouchers can link their ledger account. */
+  onPick?: (party: Party | null) => void;
   placeholder?: string;
   required?: boolean;
 }) {
@@ -51,6 +54,7 @@ export function SupplierSelect({
   function saved(party: CreatedParty) {
     setParties((current) => [...current, { _id: party._id, name: party.name, code: party.code }]);
     onChange(party.name);
+    onPick?.(party);
     setOpen(false);
     load();
   }
@@ -58,7 +62,11 @@ export function SupplierSelect({
   return (
     <>
       <div className="select-add-row">
-        <select className={inputClass} value={value} onChange={(e) => onChange(e.target.value)} required={required}>
+        <select className={inputClass} value={value} onChange={(e) => {
+          const name = e.target.value;
+          onChange(name);
+          onPick?.(parties.find((p) => p.name === name) || null);
+        }} required={required}>
           <option value="">{placeholder}</option>
           {shown.map((name) => (
             <option key={name} value={name}>{name}</option>
