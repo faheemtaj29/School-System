@@ -201,6 +201,7 @@ const navGroups: NavGroup[] = [
       { href: "/notices", label: "Notices & Events", Icon: NoticeIcon },
       { href: "/settings", label: "Settings", Icon: SettingsIcon, roles: ["admin"] },
       { href: "/ai-control", label: "AI Control Center", Icon: HelpIcon, roles: ["admin"] },
+      { href: "/release-history", label: "Release History", Icon: HelpIcon, roles: ["admin"] },
       { href: "/roles", label: "Roles & Logins", Icon: PersonIcon, roles: ["admin"] },
       { href: "/help", label: "Help & Guide", Icon: HelpIcon },
     ],

@@ -19,6 +19,9 @@ Bug fixes
   siteService.content().
 
 Also in this candidate
+- Release history: new admin page (Release History) plus /api/settings/releases endpoint,
+  backed by src/backend/data/releases.json, lists every published version with its date,
+  feature and bug fixes. Installed version is shown when SCHOOL_VERSION/version.txt is set.
 - Inventory product form consistency: the quick "Add product" dialog in the stock voucher
   now uses the same fields as the Products screen (SKU, name, category, unit, opening
   stock, reorder level, cost/sale price, campus, location, supplier) instead of a

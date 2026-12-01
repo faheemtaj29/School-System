@@ -1,0 +1,12 @@
+[
+  { "version": "0.1.11", "publishedAt": "2026-11-30T09:15:16Z", "feature": "Restores the Windows pilot Backup and Rollback controls alongside the v0.1.10 security hardening.", "bugFixes": ["No database migration; merged build of pilot workspace and GitHub main at 8eb3033."] },
+  { "version": "0.1.10", "publishedAt": "2026-11-30T08:52:08Z", "feature": "Security hardening: white-label branding, communication delivery setup, AI Control Center UX, fee automation (hostel, absence penalty, generic charge), data-entry audit fixes, Library and Timetable modules.", "bugFixes": ["Data-entry gaps (inventory party link, admission fee response, silent failures), AI status UX, manifest theme."] },
+  { "version": "0.1.9", "publishedAt": "2026-11-30T08:35:06Z", "feature": "Choose a second drive or USB for verified backups; encrypted snapshots with retry when the drive is missing.", "bugFixes": ["No database migration."] },
+  { "version": "0.1.8", "publishedAt": "2026-11-30T08:26:02Z", "feature": "Software Updates transparency: progress statuses, overdue check, GitHub rate-limit reporting.", "bugFixes": ["Manual check error handling."] },
+  { "version": "0.1.7", "publishedAt": "2026-11-30T08:14:28Z", "feature": "Backups tab refinement; separate Backups tab in Settings.", "bugFixes": ["No database migration."] },
+  { "version": "0.1.6", "publishedAt": "2026-11-30T08:07:23Z", "feature": "Backups tab with separate PC and Google Drive status, Back up now, daily/weekly scheduling.", "bugFixes": ["No database migration."] },
+  { "version": "0.1.5", "publishedAt": "2026-11-30T07:59:39Z", "feature": "Confirmation-based rollback to the last retained successful release; maintenance runtime authorization.", "bugFixes": ["Rollback skips the version rolled back from until a newer signed version is published."] },
+  { "version": "0.1.4", "publishedAt": "2026-11-30T07:47:12Z", "feature": "Backups panel with separate PC and Google Drive status, Back up now, optional scheduling.", "bugFixes": ["No database migration."] },
+  { "version": "0.1.3", "publishedAt": "2026-11-30T07:36:16Z", "feature": "Interval controls alignment on Software Updates.", "bugFixes": ["No database migration."] },
+  { "version": "0.1.1", "publishedAt": "2026-11-30T07:14:37Z", "feature": "Admin Software Updates page: installed version, automatic GitHub status check, optional Check now.", "bugFixes": ["Windows server independently checks, downloads, verifies and installs signed updates."] }
+]
