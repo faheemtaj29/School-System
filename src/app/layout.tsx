@@ -28,8 +28,15 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 /** Next.js 16 requires themeColor in the viewport export, not in metadata. */
-export function generateViewport(): Viewport {
-  return { themeColor: "#14532d" };
+export async function generateViewport(): Promise<Viewport> {
+  let themeColor = "#14532d";
+  try {
+    const s = await settingsService.get();
+    if (s.theme?.primary) themeColor = s.theme.primary;
+  } catch {
+    // A missing database must never block rendering.
+  }
+  return { themeColor };
 }
 
 /** Theme comes from Settings; a missing database must never block rendering. */

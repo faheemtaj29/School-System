@@ -17,9 +17,11 @@ function shortName(name: string) {
 export async function GET() {
   let name = "School Management System";
   let icon = "/favicon.ico";
+  let themeColor = "#14532d";
   try {
     const settings = await settingsService.get();
     if (settings.schoolName?.trim()) name = settings.schoolName.trim();
+    if (settings.theme?.primary) themeColor = settings.theme.primary;
     if (settings.logoUpdatedAt) {
       icon = `/api/settings/logo?v=${new Date(settings.logoUpdatedAt).getTime()}`;
     }
@@ -33,7 +35,7 @@ export async function GET() {
     start_url: "/login",
     display: "standalone",
     background_color: "#f6f8f7",
-    theme_color: "#14532d",
+    theme_color: themeColor,
     icons: [{ src: icon, sizes: "any", type: "image/png" }],
   }), {
     headers: {
