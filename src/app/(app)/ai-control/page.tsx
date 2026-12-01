@@ -20,12 +20,30 @@ export default function AiControlPage() {
   const [data, setData] = useState<Data>();
   const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [testResult, setTestResult] = useState<{ healthy: boolean; latencyMs?: number; coldLatencyMs?: number; warmLatencyMs?: number; message: string }>();
-  useEffect(() => { void fetch("/api/assistant/analytics").then(async (response) => {
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not load AI analytics");
-    setData(body);
-  }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not load AI analytics")); }, []);
+  const load = async () => {
+    try {
+      const response = await fetch("/api/assistant/analytics");
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Could not load AI analytics");
+      setData(body);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load AI analytics");
+    }
+  };
+  useEffect(() => { void load(); }, []);
+  const installModel = async () => {
+    setInstalling(true); setError("");
+    try {
+      const response = await fetch("/api/assistant", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pullModel: true }) });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || "Could not install the configured model");
+      await load();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not install the configured model");
+    } finally { setInstalling(false); }
+  };
   const format = (at: string) => new Date(at).toLocaleString("en-PK", { dateStyle: "medium", timeStyle: "short" });
   const testModel = async () => {
     setTesting(true); setTestResult(undefined); setError("");
@@ -43,7 +61,9 @@ export default function AiControlPage() {
     {!data ? <p>Loading AI analytics.</p> : <>
       <Panel title="Model status" meta={data.status.ai ? "READY" : data.status.status.toUpperCase()} exportable={false}>
         <p>{data.status.ai ? `Local model ${data.status.model || ""} is available${data.status.api ? ` through ${data.status.api} API` : ""}.${data.status.queue ? ` AI queue: ${data.status.queue.active} running, ${data.status.queue.waiting} waiting (limit ${data.status.queue.concurrency}).` : ""}` : data.status.status === "not_configured" ? "No local model is configured. The assistant is using rules and approved school sources." : `${data.status.reason || "The configured model is not currently available."} The assistant remains in safe school-data mode.`}</p>
-        <button type="button" className="btn secondary" disabled={testing} onClick={() => void testModel()}>{testing ? "Testing local AI…" : "Run live AI test"}</button>
+        {!data.status.configured ? <p className="muted">Local AI is off. Set <code>AI_ASSISTANT_MODEL</code> and <code>AI_ASSISTANT_LOCAL_PORT</code> (or <code>AI_ASSISTANT_BASE_URL</code>) in the server environment and restart it. Until then the assistant answers only from this school&apos;s rules and approved sources.</p> : null}
+        {data.status.status === "model_missing" ? <><p className="muted">The configured model {data.status.model || ""} is not installed on the local AI server. Install it first, then run the live test.</p><button type="button" className="btn secondary" disabled={installing} onClick={() => void installModel()}>{installing ? "Installing model…" : "Install configured model"}</button></> : null}
+        <button type="button" className="btn secondary" disabled={testing || !data.status.configured} onClick={() => void testModel()}>{testing ? "Testing local AI…" : "Run live AI test"}</button>
         {testResult ? <p className={testResult.healthy ? "alert ok" : "alert err"}>{testResult.healthy ? "Live model test passed" : "Live model test failed"}{testResult.warmLatencyMs ? ` — cold ${testResult.coldLatencyMs} ms, warm ${testResult.warmLatencyMs} ms` : testResult.latencyMs ? ` in ${testResult.latencyMs} ms` : ""}: {testResult.message}</p> : null}
       </Panel>
       <div className="kpi-grid">

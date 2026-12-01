@@ -25,6 +25,24 @@ Also in this candidate
 - `DESIGN.md` records the UI policy: no whole-system redesign, changes follow approved
   Figma frames, branding is data from Settings, not hardcoded text.
 
+Improvement backlog (recommended order, one item per release)
+1. Data-entry persistence audit: accounting, inventory, students, fees, exams, HR,
+   attendance — confirm every form reaches a service that writes to MongoDB.
+2. Library + Timetable modules: cherry-pick from claude/cool-cray-m5533z only (exclude the
+   car dealership/marketplace commits), then verify DB writes and tests.
+3. AI Control Center: local model readiness UX. Fixed here — the live test is disabled
+   when no model is configured, setup env vars are shown, and a model_missing status now
+   offers the existing install-model action instead of a bare failure message.
+4. Windows branding for fresh installs: add a brand parameter to the installer so the
+   school name is correct from first boot, not only after running Set-SchoolBrand.ps1.
+5. Dual data model: retire or finish the staged AcademicFoundation/FeeFoundation migration.
+6. Custom-role authorization: decide whether custom staff roles must also satisfy the
+   role gate; tightening it can lock staff out of delegated modules.
+7. Uploads: move lecture files out of public/uploads and serve them through an
+   authorized route.
+8. Tests: add auth/RBAC, fee posting, journal balancing and result grading coverage.
+9. Cosmetic-only changes never qualify as a release; visual work must follow Figma.
+
 Note for the release builder: this change is on GitHub main. The Windows pilot features
 (v0.1.5-v0.1.11 rollback/backups/second-drive) must be merged from the pilot workspace
 before building the next artifact, otherwise those features regress.
