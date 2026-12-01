@@ -522,6 +522,40 @@ export const campusService = {
     return { month, created, skipped };
   },
 
+  /** One hostel voucher per active resident for the month; students already billed are skipped. */
+  async billHostel(month: string, dueDate: string) {
+    await dbConnect();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ServiceError("VALIDATION", "Month must be YYYY-MM", 400);
+    const allocations = await HostelAllocation.find({ status: "active", studentId: { $exists: true, $ne: null } }).lean();
+    const title = `Hostel fee ${month}`;
+    let created = 0;
+    let skipped = 0;
+    const seen = new Set<string>();
+    for (const allocation of allocations) {
+      const studentId = String(allocation.studentId);
+      if (seen.has(studentId)) { skipped += 1; continue; }
+      seen.add(studentId);
+      const room = await HostelRoom.findById(allocation.roomId).lean();
+      const amount = Number(room?.monthlyFee || 0);
+      if (!amount) { skipped += 1; continue; }
+      if (await Fee.findOne({ studentId: allocation.studentId, billingMonth: month, title }).lean()) {
+        skipped += 1;
+        continue;
+      }
+      const fee = await feeService.create({
+        studentId,
+        title,
+        lines: [{ head: "Hostel fee", amount }],
+        dueDate,
+        status: "pending",
+        paidAmount: 0,
+      });
+      await Fee.updateOne({ _id: fee._id }, { billingMonth: month });
+      created += 1;
+    }
+    return { month, created, skipped };
+  },
+
   async createVehicle(data: {
     code?: string;
     plateNo: string;

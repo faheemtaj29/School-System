@@ -259,6 +259,11 @@ export const campusController = {
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
         return jsonOk(await campusService.billTransport(parsed.data.month, parsed.data.dueDate));
       }
+      if (mod === "hostel-bill") {
+        const parsed = z.object({ month: z.string().min(1), dueDate: z.string().min(1) }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk(await campusService.billHostel(parsed.data.month, parsed.data.dueDate));
+      }
       if (mod === "room") {
         const parsed = roomSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));

@@ -37,6 +37,11 @@ Also in this candidate
 - `DESIGN.md` records the UI policy: no whole-system redesign, changes follow approved
   Figma frames, branding is data from Settings, not hardcoded text.
 
+Also in this candidate
+- Fee automation: added `billHostel` (monthly hostel vouchers), `billAbsencePenalty` (per absent student), and a generic `billCharge` for exam, sports, trip or any other head. All of these create normal fee vouchers, so COA posting, receipts, family payments and reports keep working.
+- Absence penalty, hostel billing and generic charges reuse the existing fee service, so accounts are created automatically and no parallel system was added.
+- Data-entry audit fixes (inventory party link, admission fee response, silent failures) are included above.
+
 Improvement backlog (recommended order, one item per release)
 1. Data-entry persistence audit: accounting, inventory, students, fees, exams, HR,
    attendance — confirm every form reaches a service that writes to MongoDB.

@@ -9,6 +9,8 @@ import {
   requireAuth,
 } from "@/backend/lib/http";
 import { recordAudit } from "@/backend/lib/audit";
+import { dbConnect } from "@/backend/config/database";
+import { Student } from "@/backend/models/Student";
 import { feeService } from "@/backend/services/fee.service";
 import { feeBillingService } from "@/backend/services/feeBilling.service";
 import { resolveChildren } from "@/backend/lib/portal";
@@ -96,6 +98,22 @@ export const feeController = {
           { instance: await feeService.requestWaiver(parsed.data, session!) },
           201
         );
+      }
+      if (body.kind === "absence-penalty") {
+        const parsed = z.object({ date: z.string(), classIds: z.array(z.string()).min(1), amount: z.coerce.number().positive(), dueDate: z.string().min(1) }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk(await feeService.billAbsencePenalty(parsed.data.date, parsed.data.classIds, parsed.data.amount, parsed.data.dueDate), 201);
+      }
+      if (body.kind === "charge") {
+        const parsed = z.object({ head: z.string().min(1), amount: z.coerce.number().positive(), studentIds: z.array(z.string()).min(1).optional(), classIds: z.array(z.string()).optional(), dueDate: z.string().min(1), title: z.string().optional() }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        let studentIds = parsed.data.studentIds || [];
+        if (!studentIds.length && parsed.data.classIds?.length) {
+          await dbConnect();
+          const students = await Student.find({ classId: { $in: parsed.data.classIds }, status: "active" }).select("_id").lean();
+          studentIds = students.map((s) => String(s._id));
+        }
+        return jsonOk(await feeService.billCharge(parsed.data.head, parsed.data.amount, studentIds, parsed.data.dueDate, parsed.data.title), 201);
       }
       const parsed = feeSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));

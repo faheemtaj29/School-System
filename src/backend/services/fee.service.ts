@@ -5,6 +5,7 @@
 import { dbConnect } from "@/backend/config/database";
 import { Fee } from "@/backend/models/Fee";
 import { Student } from "@/backend/models/Student";
+import { Attendance } from "@/backend/models/Attendance";
 import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError } from "@/backend/types";
 import type { BulkFeeInput, FeeInput, InstallmentFeeInput } from "@/backend/validators/fee.validator";
@@ -245,6 +246,46 @@ export const feeService = {
     });
     await syncFeeLedger(item);
     return Fee.findById(item._id).populate(studentPopulate).lean();
+  },
+
+  /** One absence-penalty voucher per absent student on a date; already-billed ones are skipped. */
+  async billAbsencePenalty(date: string, classIds: string[], amount: number, dueDate: string) {
+    await dbConnect();
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) throw new ServiceError("VALIDATION", "Date must be YYYY-MM-DD", 400);
+    if (!Array.isArray(classIds) || !classIds.length) throw new ServiceError("VALIDATION", "Choose at least one class", 400);
+    if (!(amount > 0)) throw new ServiceError("VALIDATION", "Penalty amount must be greater than zero", 400);
+    const m = /^\\d{4}-\\d{2}-\\d{2}$/.exec(date)!;
+    const day = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    const next = new Date(day.getTime() + 86400000);
+    const sheets = await Attendance.find({ date: { $gte: day, $lt: next }, classId: { $in: classIds } }).lean();
+    const absentIds = [...new Set(sheets.flatMap((sh) => (sh.records || []).filter((r: { status: string }) => r.status === "absent").map((r: { studentId: unknown }) => String(r.studentId))))];
+    const title = `Absence penalty ${date}`;
+    let created = 0;
+    let skipped = 0;
+    for (const studentId of absentIds) {
+      if (await Fee.findOne({ studentId, title }).lean()) { skipped += 1; continue; }
+      await this.create({ studentId, title, lines: [{ head: "Absence penalty", amount }], dueDate, status: "pending", paidAmount: 0 });
+      created += 1;
+    }
+    return { date, created, skipped };
+  },
+
+  /** Bill any one-off charge (exam, sports, trip, hostel, custom) to a list of students. */
+  async billCharge(head: string, amount: number, studentIds: string[], dueDate: string, title?: string) {
+    await dbConnect();
+    const cleanHead = String(head || "").trim();
+    if (!cleanHead) throw new ServiceError("VALIDATION", "Choose the fee head", 400);
+    if (!(amount > 0)) throw new ServiceError("VALIDATION", "Amount must be greater than zero", 400);
+    if (!Array.isArray(studentIds) || !studentIds.length) throw new ServiceError("VALIDATION", "Choose at least one student", 400);
+    const voucherTitle = title?.trim() || cleanHead;
+    let created = 0;
+    let skipped = 0;
+    for (const studentId of studentIds) {
+      if (await Fee.findOne({ studentId, title: voucherTitle }).lean()) { skipped += 1; continue; }
+      await this.create({ studentId, title: voucherTitle, lines: [{ head: cleanHead, amount }], dueDate, status: "pending", paidAmount: 0 });
+      created += 1;
+    }
+    return { head: cleanHead, title: voucherTitle, created, skipped };
   },
 
   async update(id: string, data: FeeInput) {
