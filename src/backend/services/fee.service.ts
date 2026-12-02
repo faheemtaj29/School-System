@@ -10,11 +10,13 @@ import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError } from "@/backend/types";
 import type { BulkFeeInput, FeeInput, InstallmentFeeInput } from "@/backend/validators/fee.validator";
 import { accountingService } from "@/backend/services/accounting.service";
-import { DISCOUNT_DEFAULTS } from "@/backend/services/student.service";
+import { applyConcession, cleanLines, concessionFor, DISCOUNT_DEFAULTS, roundMoney } from "@/backend/lib/feeMath";
 import { Settings } from "@/backend/models/Settings";
 import { platformService } from "@/backend/services/platform.service";
 import { taxService } from "@/backend/services/tax.service";
 import type { SessionUser } from "@/backend/types";
+
+export { applyConcession, cleanLines, concessionFor, DISCOUNT_DEFAULTS, roundMoney };
 
 const studentPopulate = {
   path: "studentId",
@@ -23,62 +25,11 @@ const studentPopulate = {
   populate: { path: "classId", select: "name section branchCode" },
 } as const;
 
-function roundMoney(value: number) {
-  return Math.round(value * 100) / 100;
-}
-
-function cleanLines(lines: { head: string; amount: number; taxCode?: string; taxAccount?: string }[]) {
-  const cleaned = lines
-    .map((line) => ({
-      head: line.head.trim(),
-      amount: roundMoney(Number(line.amount) || 0),
-      taxCode: line.taxCode,
-      taxAccount: line.taxAccount,
-    }))
-    .filter((line) => line.head);
-  if (!cleaned.length) {
-    throw new ServiceError("VALIDATION", "Add at least one fee head", 400);
-  }
-  if (cleaned.every((line) => line.amount <= 0)) {
-    throw new ServiceError("VALIDATION", "Enter an amount on at least one fee head", 400);
-  }
-  return cleaned;
-}
-
 function titleFromLines(lines: { head: string; amount: number; taxCode?: string }[], fallback?: string) {
   const named = lines.filter((l) => l.amount > 0 && !l.taxCode).map((l) => l.head);
   if (fallback?.trim()) return fallback.trim();
   if (named.length <= 2) return named.join(" + ");
   return `${named[0]} + ${named.length - 1} more`;
-}
-
-function concessionFor(student: {
-  discountType?: string | null;
-  discountPercent?: number | null;
-}) {
-  const type = student.discountType || "none";
-  if (type === "none") return { type, percent: 0 };
-  const percent =
-    student.discountPercent != null && student.discountPercent > 0
-      ? student.discountPercent
-      : DISCOUNT_DEFAULTS[type] ?? 0;
-  return { type, percent };
-}
-
-function applyConcession(
-  gross: number,
-  student: { discountType?: string | null; discountPercent?: number | null }
-) {
-  const { type, percent } = concessionFor(student);
-  const discountAmount = roundMoney((gross * percent) / 100);
-  const amount = roundMoney(Math.max(0, gross - discountAmount));
-  return {
-    originalAmount: gross,
-    amount,
-    discountPercent: percent,
-    discountAmount,
-    discountType: type,
-  };
 }
 
 function toPayload(

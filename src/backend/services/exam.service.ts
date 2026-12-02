@@ -8,13 +8,11 @@ import { Student } from "@/backend/models/Student";
 import { ServiceError } from "@/backend/types";
 import { setupRevision } from "@/backend/lib/setupHistory";
 import type { ExamInput, MarksheetInput } from "@/backend/validators/exam.validator";
+import { gradeFromPct, sumComponents } from "@/backend/lib/examMath";
+
+export { gradeFromPct, sumComponents };
 
 type HistoryActor = { name?: string };
-
-function sumComponents(c?: { theory?: number; viva?: number; assignment?: number; attendance?: number; project?: number } | null) {
-  if (!c) return 0;
-  return (c.theory ?? 0) + (c.viva ?? 0) + (c.assignment ?? 0) + (c.attendance ?? 0) + (c.project ?? 0);
-}
 
 function toPayload(data: ExamInput) {
   return {
@@ -126,16 +124,6 @@ export const examService = {
     await dbConnect();
     const cls = await ClassModel.findById(input.classId).lean();
     if (!cls) throw new ServiceError("NOT_FOUND", "Class not found", 404);
-
-    const gradeFromPct = (pct: number) => {
-      if (pct >= 90) return "A+";
-      if (pct >= 80) return "A";
-      if (pct >= 70) return "B+";
-      if (pct >= 60) return "B";
-      if (pct >= 50) return "C";
-      if (pct >= 40) return "D";
-      return "F";
-    };
 
     const ops = input.subjects.map((sub) => {
       const results = sub.students.map((s) => {

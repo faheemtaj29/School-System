@@ -2,6 +2,7 @@
  * Student CRUD, class filter and automatic promotion of passed learners.
  */
 import { dbConnect } from "@/backend/config/database";
+import { DISCOUNT_DEFAULTS } from "@/backend/lib/feeMath";
 import { Types } from "mongoose";
 import { Student } from "@/backend/models/Student";
 import { ClassModel } from "@/backend/models/Class";
@@ -41,15 +42,7 @@ async function placementSnapshot(
 }
 
 /** Default fee concessions — used when percent is left blank on the form. */
-export const DISCOUNT_DEFAULTS: Record<string, number> = {
-  none: 0,
-  teacher_child: 50,
-  staff_child: 40,
-  sibling: 25,
-  merit: 100,
-  need_based: 30,
-  custom: 0,
-};
+export { DISCOUNT_DEFAULTS };
 
 function resolveDiscount(data: StudentInput) {
   const type = data.discountType || "none";

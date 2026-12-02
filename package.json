@@ -14,7 +14,7 @@
     "production:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-production.ps1",
     "backup:verify": "node scripts/db/verify-backup.js",
     "db:verify:student-foundation": "node scripts/db/verify-student-foundation.js",
-    "test": "node --test scripts/**/*.test.js scripts/release/verify-package.test.mjs scripts/release/auto-notes.test.mjs",
+    "test": "node --experimental-strip-types --test scripts/**/*.test.js scripts/**/*.test.mjs scripts/release/verify-package.test.mjs scripts/release/auto-notes.test.mjs",
     "release:gate": "node scripts/release/verify-package.mjs --source . --version",
     "db:migrate": "node scripts/migrations/run.js up",
     "db:migrate:status": "node scripts/migrations/run.js status",
