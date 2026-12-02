@@ -7,8 +7,8 @@ import { requireAuth, jsonError, jsonOk, fromServiceError } from "@/backend/lib/
 const MATERIAL_EXT = /\.(pdf|docx?|xlsx?|csv|pptx?|txt|rtf|odt|ods|odp|png|jpe?g|gif|webp|mp4|webm|mov|mp3|m4a|wav|zip)$/i;
 
 /**
- * Teachers/admins upload lecture recordings (video/audio) to /uploads/lectures, or — with
- * kind=material — study materials (PDF, Word, Excel, PowerPoint, images…) to /uploads/materials.
+ * Teachers/admins upload lecture recordings (video/audio) or study materials.
+ * Files are stored privately under storage/uploads and served via /api/uploads/files/...
  */
 export async function POST(req: NextRequest) {
   const { error } = await requireAuth(["admin", "teacher"]);
@@ -35,13 +35,13 @@ export async function POST(req: NextRequest) {
       }
     }
     const folder = material ? "materials" : "lectures";
-    const dir = path.join(process.cwd(), "public", "uploads", folder);
+    const dir = path.join(process.cwd(), "storage", "uploads", folder);
     await mkdir(dir, { recursive: true });
-    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+    const safe = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-180) || "upload";
     const filename = `${Date.now()}-${safe}`;
     const buffer = Buffer.from(await file.arrayBuffer());
     await writeFile(path.join(dir, filename), buffer);
-    return jsonOk({ url: `/uploads/${folder}/${filename}`, name: file.name, size: file.size }, 201);
+    return jsonOk({ url: `/api/uploads/files/${folder}/${filename}`, name: file.name, size: file.size }, 201);
   } catch (e) {
     return fromServiceError(e);
   }

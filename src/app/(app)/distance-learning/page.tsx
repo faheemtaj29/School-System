@@ -1416,7 +1416,7 @@ export default function DistanceLearningPage() {
                 </Field>
                 <Field label="Or record now (in this browser)">
                   <LectureRecorder disabled={uploading} onDone={(file) => uploadRecording(file)} />
-                  {lectureForm.recordingUrl.startsWith("/uploads/lectures/") ? (
+                  {(lectureForm.recordingUrl.startsWith("/uploads/lectures/") || lectureForm.recordingUrl.startsWith("/api/uploads/files/lectures/")) ? (
                     <div style={{ fontSize: 11, color: "var(--jade)", marginTop: 4 }}>Recording uploaded ✔ — press Save to publish the lecture.</div>
                   ) : null}
                 </Field>
@@ -1427,7 +1427,7 @@ export default function DistanceLearningPage() {
                     onChange={(e) =>
                       setLectureForm({ ...lectureForm, recordingUrl: e.target.value })
                     }
-                    placeholder="/uploads/lectures/… or https://…"
+                    placeholder="/api/uploads/files/lectures/… or https://…"
                   />
                 </Field>
               </>
