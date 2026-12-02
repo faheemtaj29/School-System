@@ -1,12 +1,13 @@
 import { SignJWT, jwtVerify } from "jose";
-import { env } from "@/backend/config/env";
-import type { SessionUser } from "@/backend/types";
+import type { SessionUser } from "../types/index.ts";
 
 /** HTTP-only cookie that stores the JWT. */
 export const COOKIE_NAME = "school_session";
 
 function getSecret() {
-  return new TextEncoder().encode(env.jwtSecret);
+  const secret = process.env.JWT_SECRET;
+  if (!secret) throw new Error("Missing JWT_SECRET in .env.local");
+  return new TextEncoder().encode(secret);
 }
 
 export async function createSessionToken(user: SessionUser) {

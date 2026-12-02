@@ -4,7 +4,10 @@
  * Good enough to slow down password guessing on a single server process.
  * For multi-instance deployments swap the Map for a shared store (e.g. Redis).
  */
-import { env } from "@/backend/config/env";
+function trustProxy() {
+  const value = process.env.TRUST_PROXY;
+  return value === "1" || value?.toLowerCase() === "true";
+}
 
 type Bucket = { count: number; resetAt: number };
 
@@ -50,7 +53,7 @@ export function resetRateLimit(key: string) {
  * safe for spam protection and still avoids trusting attacker-controlled data.
  */
 export function clientIp(req: Request): string {
-  if (!env.trustProxy) return "unknown";
+  if (!trustProxy()) return "unknown";
   const forwarded = req.headers.get("x-forwarded-for");
   if (forwarded) return forwarded.split(",")[0].trim();
   return req.headers.get("x-real-ip") || "unknown";
