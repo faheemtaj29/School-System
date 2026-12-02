@@ -1,19 +1,19 @@
-# Seek School Windows server
+# Sabaq School Windows server
 
-After a successful Windows standalone build from the same source revision, pass `-UseExistingBuild` to `build.ps1` to package it without recompiling. The startup check still runs before signing.
+Follow [RELEASING.md](../../RELEASING.md) for the complete release process.
 
-Build inputs are Windows x64 Node 22, Inno Setup 6, a MongoDB Community Windows MSI and its verified SHA-256, and the RSA release private key. Keep the signing key outside the source tree. Use the same key for every release in this installation. Run `build.ps1` from a clean checkout with its declared parameters. An initial successful build produces `dist/SeekSchoolServer-Setup.exe`, `dist/school-update.zip` and `dist/school-update.zip.sig`. Remove or move previous **build artifacts** before building again, or build in a fresh checkout.
+Build the full setup EXE with Inno Setup 6 after the signed release package passes its package and startup checks:
 
-The installer sets up the server startup task and a Private/Domain subnet firewall rule for TCP 3002. Use the server's reserved LAN address at `http://SERVER-IP:3002`. Install and finish first-admin setup on a trusted network. The default database is a new local `seek-school-server` database. Existing MongoDB service settings are reused. Have the administrator confirm that MongoDB is bound to loopback and plan a separate, verified import of any existing checkout's records and files.
+```powershell
+.\deploy\windows\build.ps1 -Version X.Y.Z -PackageDirectory .\dist\release `
+  -BootstrapRuntime 'C:\Program Files\Sabaq School Server\runtime' `
+  -InnoCompiler 'C:\Path\To\ISCC.exe'
+```
 
-Persistent settings, uploads, knowledge files, and pre-update snapshots live under `%ProgramData%\SeekSchoolServer`. Local update selection expects the ZIP and its signature side by side. The scheduled update uses the latest stable release in `faheemtaj29/School-System`. For a private repo, set `SCHOOL_GITHUB_TOKEN` in the protected `shared/server.env` with read access to repository contents. Publishing requires a separate approved release action. Use the existing `vMAJOR.MINOR.PATCH` tag as the workflow input and attach both update files and the installer to the approved release.
+Use a known-good Sabaq runtime on the release machine. The build takes only the listed bootstrap files and binaries from it. The application, migration files, and managed updater scripts come from the current release. Setup validates the embedded signed package before activation. The installer is written to `deploy/windows/dist/SeekSchoolServer-Setup.exe`.
 
-The updater backs up BSON, indexes, shared settings and files before switching the active version. A failed HTTP login check switches back to the old app binary. This does not undo data changes made after startup. Packages must remain compatible with the previous schema and must not run destructive migrations.
+Setup registers the Sabaq app and private MongoDB services and the maintenance task. Runtime state and school data live under `%ProgramData%\SabaqSchoolServer`. The app is available on TCP 3002 and its private MongoDB instance listens on loopback. Use the Start menu shortcuts to open the app and show the first-admin setup key.
 
-From an elevated PowerShell console in the installed tools folder, run `.\server.ps1 -Mode VerifyBackup -Package <snapshot-folder>` to check the database snapshot. Substitute `RestoreBackup` to restore into a new, randomly named local database. Inspect the restored database before switching the app to it. The shared settings and file copies are in the snapshot's `shared` folder and can be reviewed separately. Test the full recovery process in staging before relying on it.
+For an existing server, use Software Updates in Settings or select **Install Update from Folder** from the Start menu. A local update folder contains `school-update.json`, `school-update.sig` and `school-update.zip` from the same release.
 
-Sync is a pilot for `notices`. Configure `SCHOOL_CLOUD_MONGODB_URI` with a dedicated cloud database and `SCHOOL_SYNC_COLLECTIONS=notices` after setting up a transaction-capable local replica set and provisioning a limited cloud database credential. The installer leaves an existing MongoDB topology alone. Updates and sync share a lock. Simultaneous edits are retained on both sides and flagged in `_school_sync_state`. Replicated deletions archive the last document in `_school_sync_deleted` in the same transaction. Review conflicts before resuming dependent work. Other collections need explicit handling for shared identifiers, references, counters and writes spanning multiple records. Files in shared storage are local to the server.
-
-The release build starts the staged standalone server on loopback and verifies that it serves its local web manifest before signing the update. This check uses a non-serving MongoDB address so it cannot write to school data.
-
-Before production rollout use a disposable Windows VM and disposable cloud database. Verify first install, Windows reboot, offline access from a second machine, uploads, snapshot restoration, signed local update, GitHub update, tamper rejection, and rollback after a deliberately bad package. Exercise sync in both directions and check offline retry, simultaneous edits, delete versus edit, and archived deletions.
+Before rolling out a changed installer, test first install, first-admin setup, service restart and signed update on a disposable Windows machine. Verify backup and recovery with disposable school data.

@@ -114,29 +114,22 @@ function Install-ManagedRuntime([string]$ReleaseRoot) {
                 throw "Invalid JavaScript in signed runtime file $relative."
             }
         }
-        $target = Join-Path $Runtime $relative
-        $existed[$relative] = Test-Path -LiteralPath $target
-        if ($existed[$relative]) { $previous[$relative] = [IO.File]::ReadAllText($target) }
-        $content[$relative] = $text
+        # The installed service and scheduled task run the root runtime scripts.
+        $target = Join-Path $Runtime (Split-Path -Leaf $relative)
+        $existed[$target] = Test-Path -LiteralPath $target
+        if ($existed[$target]) { $previous[$target] = [IO.File]::ReadAllText($target) }
+        $content[$target] = $text
     }
     try {
-        foreach ($entry in $script:ManagedRuntimeFiles) {
-            $relative = [string]$entry.Path
-            $target = Join-Path $Runtime $relative
-            $parent = Split-Path -Parent $target
-            if (!(Test-Path -LiteralPath $parent -PathType Container)) {
-                $null = New-Item -ItemType Directory -Path $parent
-            }
-            Write-Atomic $target $content[$relative]
+        foreach ($target in $content.Keys) {
+            Write-Atomic $target $content[$target]
         }
         Write-ServerLog "Windows runtime installed from signed release $(Split-Path -Leaf $ReleaseRoot)."
     } catch {
         $failure = $_
-        foreach ($entry in $script:ManagedRuntimeFiles) {
-            $relative = [string]$entry.Path
-            $target = Join-Path $Runtime $relative
-            if ($existed[$relative]) {
-                Write-Atomic $target $previous[$relative]
+        foreach ($target in $content.Keys) {
+            if ($existed[$target]) {
+                Write-Atomic $target $previous[$target]
             } elseif (Test-Path -LiteralPath $target) {
                 Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
             }

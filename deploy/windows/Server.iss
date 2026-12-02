@@ -1,8 +1,9 @@
 [Setup]
-AppId=SeekSchoolServer
-AppName=Seek School Server
+AppId=SabaqSchoolServer
+AppName=Sabaq School Server
 AppVersion={#ReleaseVersion}
-DefaultDirName={autopf}\SeekSchoolServer
+DefaultDirName={autopf}\Sabaq School Server
+DisableDirPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -12,35 +13,32 @@ Compression=lzma2/fast
 Uninstallable=no
 
 [Files]
-Source: "stage\tools\*"; DestDir: "{app}"; Flags: ignoreversion
-Source: "dist\school-update.zip"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "dist\school-update.zip.sig"; DestDir: "{tmp}"; Flags: deleteafterinstall
-Source: "stage\mongodb.msi"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsMongo
+Source: "{#RuntimeStage}\*"; DestDir: "{app}\runtime"; Flags: recursesubdirs ignoreversion
+Source: "{#PackageDirectory}\school-update.json"; DestDir: "{tmp}\sabaq-release"; Flags: deleteafterinstall
+Source: "{#PackageDirectory}\school-update.sig"; DestDir: "{tmp}\sabaq-release"; Flags: deleteafterinstall
+Source: "{#PackageDirectory}\school-update.zip"; DestDir: "{tmp}\sabaq-release"; Flags: deleteafterinstall
 
 [Icons]
-Name: "{commonprograms}\Seek School Server\Select local update"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\server.ps1"" -Mode Select"
+Name: "{commonprograms}\Sabaq School Server\Open School"; Filename: "http://localhost:3002/login"
+Name: "{commonprograms}\Sabaq School Server\Install Update from Folder"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\runtime\local-update.ps1"""
+Name: "{commonprograms}\Sabaq School Server\Show First Admin Setup Key"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\runtime\show-setup-key.ps1"""
 
 [Code]
-function NeedsMongo: Boolean;
-begin
-  Result := not RegKeyExists(HKLM, 'SYSTEM\CurrentControlSet\Services\MongoDB');
-end;
-
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if FileExists(ExpandConstant('{commonappdata}\SeekSchoolServer\active.txt')) then
-    Result := 'This server is already installed. Use the signed update package.';
+  if FileExists(ExpandConstant('{commonappdata}\SabaqSchoolServer\version\active.txt')) or
+     FileExists(ExpandConstant('{commonappdata}\SeekSchoolServer\active.txt')) then
+    Result := 'A school server is already installed. Use its signed update utility.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var ExitCode: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
-  if NeedsMongo then begin
-    if not Exec(ExpandConstant('{sys}\msiexec.exe'), '/i "' + ExpandConstant('{tmp}\mongodb.msi') + '" /qn /norestart ADDLOCAL=ServerService SHOULD_INSTALL_COMPASS=0', '', SW_HIDE, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-      RaiseException('MongoDB Community MSI setup failed. Exit code: ' + IntToStr(ExitCode));
-  end;
-  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\server.ps1') + '" -Mode Install -Package "' + ExpandConstant('{tmp}\school-update.zip') + '"', '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    RaiseException('School server setup failed. Exit code: ' + IntToStr(ExitCode));
+  if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\runtime\install.ps1') +
+    '" -PackageDirectory "' + ExpandConstant('{tmp}\sabaq-release') + '"',
+    '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
+    RaiseException('Sabaq School Server setup failed.');
 end;

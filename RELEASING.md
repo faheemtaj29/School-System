@@ -60,7 +60,9 @@ Update existing files in `D:\Sabaq-v0.1.9\` every release (do not create new ver
 
 - Source: replace the existing `Sabaq-School-Server-Source-0.1.9.zip` with the latest source snapshot (top-level `Sabaq-School-Server-X.Y.Z/` inside zip, exclude `node_modules`, `.git`, `.next*`, `dist`, `build`, `backups`, `storage`, `.vercel`, `coverage`, real env files/keys, and build logs).
 - Auto-update package: overwrite `school-update.json`, `school-update.sig`, `school-update.zip` from `dist/release/`.
-- Full installer: build with `deploy/windows/build.ps1` (needs Inno Setup, MongoDB MSI+SHA256, release private key). Overwrite `Sabaq-School-Server-Setup-0.1.9-x64.exe` in `D:\Sabaq-v0.1.9\` with the new `deploy\windows\dist\SeekSchoolServer-Setup.exe` (keep same filename).
+- Full installer: build with `deploy/windows/build.ps1 -Version X.Y.Z -PackageDirectory dist/release -BootstrapRuntime <known-good Sabaq runtime> -InnoCompiler <ISCC.exe>`. The installer embeds the same signed update files and includes the Sabaq Windows services and maintenance task used by existing installations. Overwrite `Sabaq-School-Server-Setup-0.1.9-x64.exe` in `D:\Sabaq-v0.1.9\` with `deploy\windows\dist\SeekSchoolServer-Setup.exe` and keep the existing filename.
+
+Before publishing, build the signed package and full installer and verify that the package manifest, installer ProductVersion, and source ZIP root all match the release version. After copying the artifacts to D:, verify the copied hashes. A release is complete when GitHub contains the verified signed package, the stable D: files and versioned source snapshot are refreshed, and a test server reports the new version with no pending migrations.
 
 After every release, save the source snapshot to:
 
@@ -92,6 +94,8 @@ Servers installed before 0.2.8 needed one elevated run after installing 0.2.8:
 ```
 
 After that, updater/runtime fixes ship through normal releases.
+
+For an older server stuck on “Install the server before applying updates,” download the intended release's signed `school-update.json`, `school-update.sig` and `school-update.zip` into one folder. Install it with **Start → Sabaq School Server → Install Update from Folder**. If the task still runs the old runtime, run `Install-BackupRuntime.ps1` from the active verified release's `scripts\windows` directory in Administrator PowerShell once, then verify the next maintenance check.
 
 ## 8. Quick troubleshooting
 
