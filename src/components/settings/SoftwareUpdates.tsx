@@ -339,7 +339,7 @@ export function SoftwareUpdates() {
                       ))}
                     </select>
                     <button type="button" className="btn-dark" disabled={saving || checking || minutes === schedule.intervalMinutes} onClick={saveInterval}>
-                      {saving ? "Savingâ€¦" : "Save interval"}
+                      {saving ? "Saving..." : "Save interval"}
                     </button>
                   </div>
                 </div>
@@ -359,14 +359,14 @@ export function SoftwareUpdates() {
               <div>This server&apos;s updater checks on its own schedule. Interval controls appear after the server&apos;s Windows updater is upgraded.</div>
             )}
             <div>
-              For a local package, open <strong>Start â†’ Sabaq School Server â†’ Install Update from Folder</strong> on the Windows server.
+              For a local package, open <strong>Start &rarr; Sabaq School Server &rarr; Install Update from Folder</strong> on the Windows server.
             </div>
           </>
         )}
         <div className="software-update-actions">
           <button type="button" className="btn-ghost" onClick={check} disabled={checking || saving || installing}>
             <RefreshCw size={16} aria-hidden="true" />
-            {checking ? "Checkingâ€¦" : "Check for updates"}
+            {checking ? "Checking..." : "Check for updates"}
           </button>
           {canInstall && (
             <button type="button" className="btn-dark" onClick={requestUpdateNow}

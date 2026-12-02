@@ -1,5 +1,24 @@
 [
   {
+    "version": "0.2.11",
+    "publishedAt": "2026-12-02T19:40:00Z",
+    "feature": "Software Updates keeps the activation error visible after an automatic rollback and lets administrators retry the signed release.",
+    "bugFixes": [
+      "Software Updates now displays readable Windows navigation instructions and status text.",
+      "The Windows updater reads the active release correctly and installs due downloads without waiting for the GitHub discovery interval."
+    ]
+  },
+  {
+    "version": "0.2.10",
+    "publishedAt": "2026-12-02T19:35:00Z",
+    "feature": "Administrators can retry a release after an automatic rollback. Software Updates keeps the activation error visible until the next attempt.",
+    "bugFixes": [
+      "Automatic updates read the installed version from the correct file instead of treating a running server as uninstalled.",
+      "Verified downloads install when due even when the GitHub discovery interval is longer.",
+      "A failed install clears its staged package so the next attempt can download a fresh copy."
+    ]
+  },
+  {
     "version": "0.2.9",
     "publishedAt": "2026-12-02T19:30:00Z",
     "feature": "Software Updates now shows the real failure reason when an update retries or fails, so administrators can see what went wrong without opening maintenance logs. The update flow also shows immediate install progress after clicking Install update.",

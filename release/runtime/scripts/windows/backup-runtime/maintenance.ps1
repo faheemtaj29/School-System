@@ -61,26 +61,26 @@ function Clear-PendingUpdate {
 }
 
 function Sync-ManagedRuntime {
-    $active = Read-Active
-    if (!$active) { return }
+    $activeVersion = Read-Active
+    if (!$activeVersion) { return }
     $stamp = Join-Path $State 'managed-runtime-version.txt'
     try {
-        if ((Get-Content -LiteralPath $stamp -Raw).Trim() -ceq $active) { return }
+        if ((Get-Content -LiteralPath $stamp -Raw).Trim() -ceq $activeVersion) { return }
     } catch { }
     try {
-        Install-ManagedRuntime (Join-Path $Releases $active)
-        Write-Atomic $stamp $active
-        Write-ServerLog "Managed Windows runtime matches active release $active."
+        Install-ManagedRuntime (Join-Path $Releases $activeVersion)
+        Write-Atomic $stamp $activeVersion
+        Write-ServerLog "Managed Windows runtime matches active release $activeVersion."
     } catch {
         Write-ServerLog "Managed Windows runtime sync deferred: $($_.Exception.Message)"
     }
 }
 
 function Invoke-GitHubRelease([switch]$Force) {
-    $active = Read-Active
+    $activeVersion = Read-Active
     # Prefer the signed helper that ships inside the active release so a release can
     # improve its own downloads; older releases fall back to the installed runtime copy.
-    $github = Join-Path $Releases "$active\scripts\windows\github-release.mjs"
+    $github = Join-Path $Releases "$activeVersion\scripts\windows\github-release.mjs"
     if (!(Test-Path -LiteralPath $github)) { $github = Join-Path $Runtime 'github-release.mjs' }
     $latest = & $Node $github latest
     if ($LASTEXITCODE) { throw 'GitHub release check failed; will retry.' }
@@ -92,11 +92,19 @@ function Invoke-GitHubRelease([switch]$Force) {
         Write-UpdateProgress 'held' $latest
         return
     }
-    if ($version -le (Convert-Version $active)) { Clear-PendingUpdate; Write-UpdateProgress 'idle'; return }
+    if ($version -le (Convert-Version $activeVersion)) { Clear-PendingUpdate; Write-UpdateProgress 'idle'; return }
     $rejected = Join-Path $State 'rejected.txt'
-    if ((Test-Path -LiteralPath $rejected) -and [IO.File]::ReadAllText($rejected).Trim() -ceq $latest) {
+    $retryRejected = (Test-Path -LiteralPath $rejected) -and [IO.File]::ReadAllText($rejected).Trim() -ceq $latest
+    if ($retryRejected -and !$Force) {
         Clear-PendingUpdate
-        Write-UpdateProgress 'idle'
+        $progress = try { Get-Content -LiteralPath (Join-Path $PointerDirectory 'update-progress.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+        $reason = if ($progress -and $progress.PSObject.Properties['version'] -and
+            $progress.version -ceq $latest -and $progress.PSObject.Properties['message'] -and $progress.message) {
+            [string]$progress.message
+        } else {
+            'This release failed activation and was rolled back. Use Install update to retry it, or wait for a newer release.'
+        }
+        Write-UpdateProgress 'failed' $latest $reason
         return
     }
 
@@ -156,9 +164,15 @@ function Invoke-GitHubRelease([switch]$Force) {
         return
     }
 
-    Install-Package $staged -ExpectedVersion $latest
-    Clear-PendingUpdate
-    Remove-Item -LiteralPath (Join-Path $Files 'download-progress.json') -Force -ErrorAction SilentlyContinue
+    try {
+        Install-Package $staged -ExpectedVersion $latest
+        if ($retryRejected) { Remove-Item -LiteralPath $rejected -Force -ErrorAction SilentlyContinue }
+    } finally {
+        Clear-PendingUpdate
+        Remove-Item -LiteralPath (Join-Path $Files 'download-progress.json') -Force -ErrorAction SilentlyContinue
+        # A failed install must download a fresh package next time.
+        Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Invoke-GitHubUpdate {
@@ -179,11 +193,14 @@ function Invoke-GitHubUpdate {
         Write-UpdateProgress 'paused'
         return
     }
-    # A 5-minute interval means: check on every maintenance run (the task itself runs every 5 minutes).
-    if (!$forced -and $interval -gt 5 -and (Test-Path -LiteralPath $checkStamp)) {
+    # The discovery interval must not delay a previously downloaded update.
+    $pending = Get-PendingUpdate
+    $installDue = $pending -and $pending.installAt -le ([DateTimeOffset]$now).ToUnixTimeMilliseconds() -and !(Test-AutoUpdatePaused)
+    if (!$forced -and !$installDue -and $interval -gt 5 -and (Test-Path -LiteralPath $checkStamp)) {
         $lastCheck = (Get-Item -LiteralPath $checkStamp).LastWriteTimeUtc
         if ($lastCheck -gt $now.AddMinutes(-$interval)) {
             $previous = try { Get-Content -LiteralPath $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
+            if ($previous -and $previous.PSObject.Properties['result'] -and $previous.result -eq 'retry') { return }
             if (!$previous -or !$previous.PSObject.Properties['result'] -or $previous.result -ne 'checked' -or
                 !$previous.PSObject.Properties['nextTaskAt']) {
                 Write-UpdateCheckStatus 'checked' $lastCheck
@@ -192,7 +209,6 @@ function Invoke-GitHubUpdate {
         }
     }
     try {
-        Write-UpdateProgress 'checking'
         Invoke-GitHubRelease -Force:$forced
     } catch {
         $reason = $_.Exception.Message
