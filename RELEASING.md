@@ -56,7 +56,7 @@ Required on the release machine: Node/npm, GitHub CLI logged in, release signing
 
 ## 5. Save release artifacts (always)
 
-Save these under `D:\Sabaq-vX.Y.Z\`:
+Save these in the existing release folder `D:\Sabaq-v0.1.9\` (update/replace each release; do not create new versioned folders):
 
 - Source: `Sabaq-School-Server-Source-X.Y.Z.zip` (top-level `Sabaq-School-Server-X.Y.Z/`, exclude `node_modules`, `.git`, `.next*`, `dist`, `build`, `backups`, `storage`, `.vercel`, `coverage`, real env files/keys, and build logs).
 - Auto-update package: `school-update.json`, `school-update.sig`, `school-update.zip` from `dist/release/` (created by `Publish-Release.ps1`).
