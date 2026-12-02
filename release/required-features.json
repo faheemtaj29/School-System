@@ -14,6 +14,10 @@
     "scripts/windows/backup-runtime/maintenance.ps1",
     "scripts/windows/backup-runtime/update.ps1",
     "scripts/windows/backup-runtime/rollback.ps1",
+    "scripts/windows/github-release.mjs",
+    "scripts/windows/common.ps1",
+    "scripts/migrations/run.js",
+    "migrations/20261202_001_release_audit.cjs",
     "scripts/windows/backup-runtime/rclone.exe",
     "scripts/windows/backup-runtime/rclone-license.txt",
     "scripts/windows/node_modules/mongoose/package.json"
@@ -35,7 +39,12 @@
   "sourceMarkers": [
     { "file": "src/app/(app)/settings/page.tsx", "mustContain": ["SchoolBackups", "[\"backups\", \"Backups\"]", "SoftwareUpdates", "[\"updates\", \"Software Updates\"]"] },
     { "file": "src/components/settings/SchoolBackups.tsx", "mustContain": ["googleDrive", "pcCopyPath"] },
-    { "file": "src/components/settings/SoftwareUpdates.tsx", "mustContain": ["software-updates"] }
+    { "file": "src/components/settings/SoftwareUpdates.tsx", "mustContain": ["software-updates", "pause-auto", "autoInstall"] },
+    { "file": "src/app/api/settings/software-updates/route.ts", "mustContain": ["pending-update.json", "pause-auto"] },
+    { "file": "release/runtime/scripts/windows/backup-runtime/maintenance.ps1", "mustContain": ["pending-update.json", "auto-update-pause.txt"] },
+    { "file": "release/runtime/scripts/windows/backup-runtime/update.ps1", "mustContain": ["Install-ManagedRuntime", "Invoke-ReleaseMigrations", "migrations\\run.js"] },
+    { "file": "release/runtime/scripts/windows/common.ps1", "mustContain": ["migrationsPending"] },
+    { "file": "src/app/api/public/school-health/route.ts", "mustContain": ["migrationsPending", "_migrations"] }
   ],
   "forbidden": [".env", ".env.local", ".git", "uploads", "backups", ".next-production/cache"]
 }

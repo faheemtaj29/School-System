@@ -39,6 +39,40 @@ export function checkReleaseNotes(file, version) {
   return errors;
 }
 
+export function checkMigrations(root) {
+  const errors = [];
+  const runner = path.join(root, "scripts/migrations/run.js");
+  if (!existsSync(runner) || !statSync(runner).isFile()) {
+    errors.push("Database migration runner is missing: scripts/migrations/run.js");
+  } else {
+    const text = readFileSync(runner, "utf8");
+    for (const marker of ["check", "migrations", "MONGODB_URI"]) {
+      if (!text.includes(marker)) errors.push(`Migration runner no longer contains ${JSON.stringify(marker)}.`);
+    }
+  }
+  const folder = path.join(root, "migrations");
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) {
+    errors.push("Signed database migrations folder is missing: migrations/");
+    return errors;
+  }
+  const files = readdirSync(folder).filter((name) => /\.(cjs|js)$/.test(name) && name !== "run.js");
+  if (!files.length) errors.push("The signed release has no database migration files.");
+  for (const name of files) {
+    const base = name.replace(/\.(cjs|js)$/, "");
+    if (!/^\d{8}_\d{3}_[a-z0-9_-]+$/.test(base)) {
+      errors.push(`Migration ${name} must use YYYYMMDD_NNN_lowercase-name.{cjs,js}.`);
+      continue;
+    }
+    const text = readFileSync(path.join(folder, name), "utf8");
+    const declared = text.match(/\bid\s*:\s*["']([^"']+)["']/)?.[1];
+    if (declared !== base) errors.push(`Migration ${name} must export id "${base}" (found ${declared ?? "none"}).`);
+    if (!/\basync\s+up\s*\(/.test(text) && !/\bup\s*:\s*async\b/.test(text)) {
+      errors.push(`Migration ${name} must export an up(db) function.`);
+    }
+  }
+  return errors;
+}
+
 export function verifySource({ root, version, registry = loadRegistry() }) {
   const errors = [];
   if (!semver.test(version)) errors.push(`Version "${version}" is not MAJOR.MINOR.PATCH.`);
@@ -48,6 +82,7 @@ export function verifySource({ root, version, registry = loadRegistry() }) {
     const text = readFileSync(full, "utf8");
     for (const marker of mustContain) if (!text.includes(marker)) errors.push(`${file} no longer contains ${JSON.stringify(marker)}.`);
   }
+  errors.push(...checkMigrations(root));
   errors.push(...checkReleaseNotes(path.join(root, "src/backend/data/releases.json"), version));
   return errors;
 }
@@ -74,6 +109,7 @@ export function verifyPackage({ dir, version, registry = loadRegistry() }) {
     if (existsSync(at(name))) errors.push(`Forbidden item must not ship: ${name}`);
   }
   for (const entry of readdirSync(dir)) if (/^\.env/.test(entry)) errors.push(`Environment file must not ship: ${entry}`);
+  errors.push(...checkMigrations(dir));
   errors.push(...checkReleaseNotes(at("src/backend/data/releases.json"), version));
   return errors;
 }

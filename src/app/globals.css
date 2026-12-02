@@ -1097,6 +1097,39 @@ textarea.inp {
   gap: 10px;
   margin-top: 24px;
 }
+.software-update-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.software-update-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.software-update-progress-track {
+  position: relative;
+  flex: 1;
+  min-width: 140px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.software-update-progress-track span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--jade);
+  transition: width 0.35s ease;
+}
+.software-update-progress-text {
+  flex: none;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
 .btn-dark {
   background: var(--jade);
   color: var(--on-primary);
@@ -1798,8 +1831,7 @@ textarea.inp {
   body { background: #fff; }
 }
 
-.tabs { display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
+.tabs { display: flex; gap: 20px; margin-bottom: 20px; border-bottom: 1px solid var(--line); flex-wrap: wrap; overflow: visible; }
 .tab {
   font-size: 14px; font-weight: 500; color: var(--text-dim); padding: 10px 2px; margin-bottom: -1px; white-space: nowrap; flex-shrink: 0;
   cursor: pointer; border: none; background: none; border-bottom: 2px solid transparent; transition: color 0.15s, border-color 0.15s;
@@ -4517,7 +4549,7 @@ table.reg th:first-child { border-top-left-radius: 8px; }
 table.reg th:last-child { border-top-right-radius: 8px; }
 
 /* Tabs: a single even frame; the active pill sits fully inside it. */
-.tabs { box-sizing: border-box; overflow-x: auto; overflow-y: hidden; padding: 4px; border: 1px solid var(--line); }
+.tabs { box-sizing: border-box; overflow: visible; flex-wrap: wrap; padding: 4px; border: 1px solid var(--line); }
 .tab { margin: 0; flex-shrink: 0; }
 
 /* Inputs: keep the border inside the grid cell so fields line up with their labels. */

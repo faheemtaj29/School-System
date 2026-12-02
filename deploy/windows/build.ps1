@@ -49,6 +49,10 @@ try {
     foreach ($name in @('server.js','package.json','node_modules','public','.next-windows-release')) {
         Copy-Item -Recurse -LiteralPath (Join-Path $app $name) -Destination $payload.FullName
     }
+    # Database migrations ship with the app and are run by the updater/startup fallback.
+    $payloadScripts = New-Item -ItemType Directory -Force -Path (Join-Path $payload.FullName 'scripts\migrations')
+    Copy-Item -LiteralPath (Join-Path $projectRoot 'scripts\migrations\run.js') -Destination $payloadScripts.FullName
+    Copy-Item -Recurse -LiteralPath (Join-Path $projectRoot 'migrations') -Destination $payload.FullName
     [IO.File]::WriteAllText((Join-Path $payload.FullName 'version.txt'), $Version)
     & node (Join-Path $PSScriptRoot 'smoke.cjs') $payload.FullName
     if ($LASTEXITCODE -ne 0) { throw 'Packaged app startup check failed.' }

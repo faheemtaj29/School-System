@@ -27,17 +27,20 @@ $ran = Use-ServerLock {
         if ($previousVersion -gt (Convert-Version $version)) { throw 'Refusing a Windows runtime downgrade.' }
     }
     $snapshot = Join-Path $State "backup-runtime-$([guid]::NewGuid())"
-    $names = @('backup.ps1', 'drive-mirror.ps1', 'pc-backup.ps1', 'Open-PCBackupFolder.ps1', 'rollback.ps1', 'update.ps1', 'maintenance.ps1')
+    $names = @('common.ps1', 'github-release.mjs', 'backup.ps1', 'drive-mirror.ps1', 'pc-backup.ps1', 'Open-PCBackupFolder.ps1', 'rollback.ps1', 'update.ps1', 'maintenance.ps1')
     $scripts = @{}
     foreach ($name in $names) {
-        $source = Get-Item -LiteralPath (Join-Path $worker "backup-runtime\$name")
-        if ($source.PSIsContainer -or $source.Length -gt 48KB -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $source = Get-Item -LiteralPath (Join-Path $worker "backup-runtime\$name") -ErrorAction SilentlyContinue
+        if (!$source) { $source = Get-Item -LiteralPath (Join-Path $worker $name) -ErrorAction SilentlyContinue }
+        if (!$source -or $source.PSIsContainer -or $source.Length -le 0 -or $source.Length -gt 128KB -or ($source.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw "Invalid signed runtime entry $name."
         }
         $scripts[$name] = [IO.File]::ReadAllText($source.FullName)
-        $tokens = $null; $errors = $null
-        $null = [System.Management.Automation.Language.Parser]::ParseInput($scripts[$name], [ref]$tokens, [ref]$errors)
-        if ($errors) { throw "Invalid PowerShell in signed runtime entry $name." }
+        if ($name -like '*.ps1') {
+            $tokens = $null; $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($scripts[$name], [ref]$tokens, [ref]$errors)
+            if ($errors) { throw "Invalid PowerShell in signed runtime entry $name." }
+        }
     }
     $null = New-Item -ItemType Directory -Path $snapshot
     foreach ($name in $names) {

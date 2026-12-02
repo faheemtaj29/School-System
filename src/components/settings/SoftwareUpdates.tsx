@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { RefreshCw, RotateCcw } from "lucide-react";
+import { Download, Pause, Play, RefreshCw, RotateCcw } from "lucide-react";
 import { Panel, inputClass } from "@/components/ui";
-import { isUpdateInterval, updateIntervals, type UpdateInterval, type UpdatePhase } from "@/lib/software-updates";
+import { formatRemaining, isUpdateInterval, updateIntervals, type UpdateInterval, type UpdatePhase } from "@/lib/software-updates";
 
 type Schedule = {
   intervalMinutes: UpdateInterval;
@@ -15,11 +15,21 @@ type Schedule = {
   nextCheckAt: string | null;
 };
 
+type AutoInstall = {
+  version: string | null;
+  installAt: string | null;
+  detectedAt?: string | null;
+  paused: boolean;
+  staged?: boolean;
+};
+
 type UpdateInfo = {
   installedVersion: string | null;
   schedule: Schedule | null;
   rollback?: { previous: string | null; held: string | null; result?: string; pending: boolean } | null;
-  progress?: { phase: UpdatePhase; version: string | null; changedAt: string } | null;
+  progress?: { phase: UpdatePhase; version: string | null; changedAt: string; message?: string | null } | null;
+  download?: { downloaded: number; total: number } | null;
+  autoInstall?: AutoInstall | null;
   latestVersion?: string;
   status?: "no-release" | "no-package" | "published" | "available" | "current" | "unavailable" | "rate-limited";
 };
@@ -28,8 +38,10 @@ const progressLabels: Record<UpdatePhase, string> = {
   idle: "Waiting for the next scheduled check",
   checking: "Checking for updates",
   downloading: "Downloading the update",
+  waiting: "Update downloaded; waiting for the automatic install time",
   verifying: "Verifying the signed package",
   preparing: "Preparing the release",
+  migrating: "Applying database migrations",
   "backing-up": "Creating the pre-update backup",
   restarting: "Restarting and checking the server",
   installed: "Update installed",
@@ -39,8 +51,20 @@ const progressLabels: Record<UpdatePhase, string> = {
   held: "This release is on hold after rollback",
 };
 
+const phasePercent: Partial<Record<UpdatePhase, number>> = {
+  checking: 5,
+  downloading: 10,
+  waiting: 50,
+  verifying: 62,
+  preparing: 70,
+  migrating: 78,
+  "backing-up": 84,
+  restarting: 93,
+  installed: 100,
+};
+
 const activeUpdatePhases = new Set<UpdatePhase>([
-  "checking", "downloading", "verifying", "preparing", "backing-up", "restarting",
+  "checking", "downloading", "verifying", "preparing", "migrating", "backing-up", "restarting",
 ]);
 
 function describeCheck(info: UpdateInfo) {
@@ -48,7 +72,7 @@ function describeCheck(info: UpdateInfo) {
     case "no-release": return "No GitHub release has been published yet.";
     case "no-package": return "The latest GitHub release has no compatible Windows update package.";
     case "published": return `GitHub has published version ${info.latestVersion}.`;
-    case "available": return `Version ${info.latestVersion} is available. The Windows server checks for and installs eligible updates automatically.`;
+    case "available": return `Version ${info.latestVersion} is available. Press Install update to install it now, or let the server install it automatically 10 minutes after it downloads it.`;
     case "current": return "No newer Windows update is available.";
     case "rate-limited": return "GitHub is temporarily limiting update checks. The server will retry.";
     case "unavailable": return "GitHub could not be reached. Try again when the server is online.";
@@ -59,11 +83,16 @@ function describeCheck(info: UpdateInfo) {
 export function SoftwareUpdates() {
   const [info, setInfo] = useState<UpdateInfo | null>(null);
   const [checking, setChecking] = useState(false);
+  const [installing, setInstalling] = useState(false);
   const [selected, setSelected] = useState<UpdateInterval | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveMessage, setSaveMessage] = useState("");
   const [requestingRollback, setRequestingRollback] = useState(false);
   const [rollbackMessage, setRollbackMessage] = useState("");
+  const [updateMessage, setUpdateMessage] = useState("");
+  const [pausing, setPausing] = useState(false);
+  const [requestedInstall, setRequestedInstall] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const pendingRollback = info?.rollback?.pending || info?.rollback?.result === "running";
   const installedVersion = info?.installedVersion;
 
@@ -100,11 +129,94 @@ export function SoftwareUpdates() {
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [installedVersion]);
 
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const phase = info?.progress?.phase;
+    const active = !!phase && activeUpdatePhases.has(phase);
+    if (active || phase === "installed" || phase === "failed") setRequestedInstall(false);
+  }, [info?.progress?.phase]);
+
   if (!info) return null;
   const schedule = info.schedule;
-  const minutes = selected ?? schedule?.intervalMinutes ?? 60;
+  const minutes = selected ?? schedule?.intervalMinutes ?? 5;
   const nextCheck = schedule?.nextCheckAt ? new Date(schedule.nextCheckAt) : null;
   const updateInProgress = !!info.progress && activeUpdatePhases.has(info.progress.phase);
+  const canInstall = info.status === "available" && !!info.installedVersion && !!info.latestVersion;
+  const autoInstall = info.autoInstall;
+  const installTarget = autoInstall?.installAt ? Date.parse(autoInstall.installAt) : NaN;
+  const installAt = Number.isFinite(installTarget) ? new Date(installTarget) : null;
+  const remaining = installAt ? installAt.getTime() - now : 0;
+  const phase = info.progress?.phase;
+  let percent = phase ? phasePercent[phase] ?? 0 : 0;
+  if (phase === "downloading" && info.download && info.download.total > 0) {
+    percent = 10 + Math.round((info.download.downloaded / info.download.total) * 40);
+  }
+  const waitingForInstall = requestedInstall && !updateInProgress && phase !== "installed" && phase !== "failed";
+  const installedRecently = phase === "installed" && !!info.progress?.changedAt && (now - Date.parse(info.progress.changedAt)) < 120000;
+  const showProgress = updateInProgress || phase === "waiting" || waitingForInstall || installedRecently;
+  const pauseMessage = autoInstall?.paused ? "Automatic updates are paused." : "";
+
+  async function requestUpdateNow() {
+    setInstalling(true);
+    setUpdateMessage("");
+    try {
+      const response = await fetch("/api/settings/software-updates", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "update-now" }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => null);
+        throw new Error(result?.error ?? "Could not request the update.");
+      }
+      setRequestedInstall(true);
+      setInfo((previous) => previous && {
+        ...previous,
+        progress: previous.progress && activeUpdatePhases.has(previous.progress.phase)
+          ? previous.progress
+          : { phase: "checking", version: previous.latestVersion ?? null, changedAt: new Date().toISOString() },
+      });
+      setUpdateMessage("Update requested. The server will start installing it now. Keep this page open to watch progress.");
+    } catch (error) {
+      setRequestedInstall(false);
+      setUpdateMessage(error instanceof Error ? error.message : "Could not request the update. Try again.");
+    } finally {
+      setInstalling(false);
+    }
+  }
+
+  async function setAutoPause(pause: boolean) {
+    setPausing(true);
+    setUpdateMessage("");
+    try {
+      const response = await fetch("/api/settings/software-updates", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: pause ? "pause-auto" : "resume-auto" }),
+      });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error ?? "Could not change the automatic update setting.");
+      setInfo((previous) => previous && {
+        ...previous,
+        autoInstall: previous.autoInstall
+          ? { ...previous.autoInstall, paused: !!result.paused }
+          : { version: previous.latestVersion ?? null, installAt: null, paused: !!result.paused },
+      });
+      setUpdateMessage(result.paused
+        ? "Automatic installs are paused. Use Install update when you are ready."
+        : "Automatic installs are enabled again.");
+    } catch (error) {
+      setUpdateMessage(error instanceof Error ? error.message : "Could not change the automatic update setting.");
+    } finally {
+      setPausing(false);
+    }
+  }
 
   async function check() {
     setChecking(true);
@@ -113,7 +225,9 @@ export function SoftwareUpdates() {
         credentials: "include",
       });
       if (!response.ok) throw new Error("Update check failed");
-      setInfo(await response.json());
+      const result: UpdateInfo = await response.json();
+      setInfo(result);
+      setUpdateMessage("");
     } catch {
       setInfo((previous) => previous && { ...previous, status: "unavailable" });
     } finally {
@@ -152,6 +266,7 @@ export function SoftwareUpdates() {
     try {
       const response = await fetch("/api/settings/software-updates", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ current: installedVersion, target }),
       });
@@ -181,6 +296,28 @@ export function SoftwareUpdates() {
                 ? `${progressLabels[info.progress.phase]}${info.progress.version ? ` (v${info.progress.version})` : ""}`
                 : "Detailed progress is unavailable until the Windows maintenance runtime is upgraded."}
             </div>
+            {showProgress && (
+              <div className="software-update-progress">
+                <div className="software-update-progress-track" role="progressbar" aria-valuemin={0} aria-valuemax={100}
+                  aria-valuenow={percent} aria-label={phase ? progressLabels[phase] : "Update progress"}>
+                  <span style={{ width: `${Math.min(100, Math.max(4, percent))}%` }} />
+                </div>
+                <div className="software-update-progress-text">
+                  {phase === "downloading" && info.download
+                    ? `${Math.round((info.download.downloaded / info.download.total) * 100)}% of ${Math.round(info.download.total / 1048576)} MB downloaded`
+                    : `${percent}%`}
+                </div>
+              </div>
+            )}
+            {autoInstall?.installAt && installAt && (
+              <div role="status">
+                {autoInstall.paused
+                  ? `Automatic install of v${autoInstall.version} is paused. It is due at ${installAt.toLocaleString()}.`
+                  : remaining > 0
+                    ? `V${autoInstall.version} downloads now and installs automatically at ${installAt.toLocaleTimeString()} (in ${formatRemaining(remaining)}). Press Install update to do it now.`
+                    : `V${autoInstall.version} is ready and installs at the next maintenance run. Press Install update to do it now.`}
+              </div>
+            )}
             {schedule?.supported ? (
               <>
                 <div className="field">
@@ -202,7 +339,7 @@ export function SoftwareUpdates() {
                       ))}
                     </select>
                     <button type="button" className="btn-dark" disabled={saving || checking || minutes === schedule.intervalMinutes} onClick={saveInterval}>
-                      {saving ? "Saving…" : "Save interval"}
+                      {saving ? "Savingâ€¦" : "Save interval"}
                     </button>
                   </div>
                 </div>
@@ -219,20 +356,53 @@ export function SoftwareUpdates() {
                 )}
               </>
             ) : (
-              <div>The current Windows updater checks every 60 minutes. Interval controls appear after the Windows updater is upgraded.</div>
+              <div>This server&apos;s updater checks on its own schedule. Interval controls appear after the server&apos;s Windows updater is upgraded.</div>
             )}
             <div>
-              For a local package, open <strong>Start → Sabaq School Server → Install Update from Folder</strong> on the Windows server.
+              For a local package, open <strong>Start â†’ Sabaq School Server â†’ Install Update from Folder</strong> on the Windows server.
             </div>
           </>
         )}
-        <div>
-          <button type="button" className="btn-ghost" onClick={check} disabled={checking || saving}>
+        <div className="software-update-actions">
+          <button type="button" className="btn-ghost" onClick={check} disabled={checking || saving || installing}>
             <RefreshCw size={16} aria-hidden="true" />
-            {checking ? "Checking…" : "Check for updates"}
+            {checking ? "Checkingâ€¦" : "Check for updates"}
           </button>
+          {canInstall && (
+            <button type="button" className="btn-dark" onClick={requestUpdateNow}
+              disabled={installing || checking || saving || updateInProgress || requestedInstall}>
+              <Download size={16} aria-hidden="true" />
+              {installing ? "Requesting..." : (updateInProgress || requestedInstall) ? "Installing..." : `Install update v${info.latestVersion}`}
+            </button>
+          )}
+          {(canInstall || autoInstall?.paused) && (
+            <button type="button" className="btn-ghost" onClick={() => setAutoPause(!autoInstall?.paused)}
+              disabled={pausing || checking || saving || installing}>
+              {autoInstall?.paused
+                ? <><Play size={16} aria-hidden="true" /> Resume automatic update</>
+                : <><Pause size={16} aria-hidden="true" /> Pause automatic update</>}
+            </button>
+          )}
         </div>
         <div role="status">{describeCheck(info)}</div>
+        {pauseMessage && <div role="status">{pauseMessage}</div>}
+        {info.progress?.message && (phase === "failed" || phase === "retry") && (
+          <div role="alert" className="alert err">Update detail: {info.progress.message}</div>
+        )}
+        {canInstall && !autoInstall?.installAt && (
+          <div className="muted">
+            The server downloads v{info.latestVersion} at its next automatic check
+            {nextCheck ? ` (about ${nextCheck.toLocaleTimeString()})` : ""} and installs it 10 minutes later
+            unless you press Install update.
+          </div>
+        )}
+        {canInstall && !updateInProgress && (
+          <div className="muted">
+            The server backs up the database, installs v{info.latestVersion}, restarts and checks it is healthy.
+            If the new version fails to start, it returns to v{info.installedVersion}.
+          </div>
+        )}
+        {updateMessage && <div role="status">{updateMessage}</div>}
         {info.installedVersion && (
           <div className="stack">
             <strong>Rollback</strong>

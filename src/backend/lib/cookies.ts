@@ -12,7 +12,7 @@ export async function setSessionCookie(token: string) {
   const cookieStore = await cookies();
   cookieStore.set(COOKIE_NAME, token, {
     httpOnly: true,
-    secure: env.isProd,
+    secure: env.isProd && !env.trustedLanHttp,
     sameSite: "lax",
     path: "/",
     maxAge: env.sessionMaxAge,

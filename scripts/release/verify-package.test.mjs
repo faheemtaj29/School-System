@@ -13,6 +13,11 @@ const registry = {
   forbidden: ["uploads"],
 };
 const notes = (v = "1.0.1") => JSON.stringify([{ version: v, publishedAt: "2026-12-02T00:00:00Z", feature: "A real new feature.", bugFixes: ["A real bug fix here."] }, { version: "1.0.0", publishedAt: "2026-12-01T00:00:00Z", feature: "x", bugFixes: [] }]);
+const migration = 'module.exports = { id: "20261202_001_test", description: "test", async up(db) { await db.collection("test").createIndex({ at: 1 }); } };';
+function addMigrations(put) {
+  put("scripts/migrations/run.js", "// check migrations MONGODB_URI\\n");
+  put("migrations/20261202_001_test.cjs", migration);
+}
 function payload(mutate = () => {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "gate-"));
   const put = (rel, text = "x") => { const f = path.join(dir, rel); mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); };
@@ -20,6 +25,7 @@ function payload(mutate = () => {}) {
   put(".next-production/BUILD_ID", "abc"); put(".next-production/static/abc/_buildManifest.js");
   put(".next-production/static/chunks/a.js"); put(".next-production/static/css/a.css");
   put(".next-production/server/app/api/settings/backups/route.js"); put(".next-production/server/app/(app)/settings/page.js");
+  addMigrations(put);
   mutate(put, dir);
   return dir;
 }
@@ -57,8 +63,16 @@ test("source gate catches a removed Backups tab", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "src-")); mkdirSync(path.join(dir, "src/backend/data"), { recursive: true });
   writeFileSync(path.join(dir, "src/backend/data/releases.json"), notes());
   writeFileSync(path.join(dir, "settings.tsx"), "no tab here");
+  addMigrations((rel, text = "x") => { const f = path.join(dir, rel); mkdirSync(path.dirname(f), { recursive: true }); writeFileSync(f, text); });
   assert.match(verifySource({ root: dir, version: "1.0.1", registry }).join(), /SchoolBackups/);
   writeFileSync(path.join(dir, "settings.tsx"), "<SchoolBackups />");
   assert.deepEqual(verifySource({ root: dir, version: "1.0.1", registry }), []);
+  rmSync(dir, { recursive: true });
+});
+test("release gate rejects a malformed database migration", () => {
+  const dir = payload((_, d) => writeFileSync(path.join(d, "migrations/20261202_001_test.cjs"), 'module.exports = { id: "wrong", up() {} };'));
+  const errors = verifyPackage({ dir, version: "1.0.1", registry }).join("\n");
+  assert.match(errors, /must export id/);
+  assert.match(errors, /must export an up/);
   rmSync(dir, { recursive: true });
 });

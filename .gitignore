@@ -58,3 +58,9 @@ next-env.d.ts
 .next-windows-release/
 /deploy/windows/stage/
 /deploy/windows/dist/
+
+# Local build artifacts
+/dist/
+production-build.log
+production-build-error.log
+

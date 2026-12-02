@@ -272,8 +272,9 @@ export default function SettingsPage() {
       .then((r) => (r.ok ? r.json() : { addresses: [] }))
       .then((d) => setLanAddresses(d.addresses || []))
       .catch(() => setLanAddresses([]));
-    fetch("/api/settings/software-updates")
-      .then((response) => setCanSeeServerTabs(response.ok))
+    fetch("/api/auth/me")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data) => setCanSeeServerTabs(data?.user?.role === "admin"))
       .catch(() => undefined);
   }, [load]);
 

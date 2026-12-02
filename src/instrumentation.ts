@@ -1,9 +1,43 @@
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import path from "node:path";
+
+let migrationsStarted = false;
+
+function runReleaseMigrations() {
+  if (migrationsStarted || !process.env.MONGODB_URI) return;
+  const runner = path.join(process.cwd(), "scripts", "migrations", "run.js");
+  if (!existsSync(runner)) return;
+  migrationsStarted = true;
+  const child = spawn(process.execPath, [runner, "up"], {
+    cwd: process.cwd(),
+    env: process.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let output = "";
+  child.stdout.on("data", (chunk) => { output += String(chunk); });
+  child.stderr.on("data", (chunk) => { output += String(chunk); });
+  child.on("error", (error) => {
+    migrationsStarted = false;
+    console.error("[migrations] could not start:", error.message);
+  });
+  child.on("exit", (code) => {
+    if (code === 0) {
+      if (output.trim()) console.log(output.trim());
+      return;
+    }
+    migrationsStarted = false;
+    console.error("[migrations] failed; will retry on next request/startup cycle.\n" + output.trim());
+  });
+}
+
 /**
  * Runs once when the server starts. Checks hourly whether this month's fee
- * challans are due (Settings → auto monthly fees) and raises them once.
+ * challans are due (Settings ? auto monthly fees) and raises them once.
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    runReleaseMigrations();
     const { feeBillingService } = await import("@/backend/services/feeBilling.service");
     const check = () =>
       feeBillingService.runAutoIfDue().catch((e: Error) => {

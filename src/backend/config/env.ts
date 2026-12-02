@@ -38,6 +38,15 @@ export const env = {
     return process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY?.toLowerCase() === "true";
   },
 
+  /**
+   * Windows LAN installs serve plain HTTP on the private network. Secure cookies are
+   * correct for HTTPS, but they break login on trusted plain-HTTP LAN deployments.
+   */
+  get trustedLanHttp() {
+    const value = process.env.SCHOOL_TRUSTED_LAN_HTTP;
+    return value === "1" || value?.toLowerCase() === "true";
+  },
+
   /** Optional school-controlled OCR gateway for image-only scanned books. */
   get ocrServiceUrl() {
     return process.env.OCR_SERVICE_URL || "";

@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { firstZodError, fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
+import { clientIp, hitRateLimit } from "@/backend/lib/rateLimit";
 import { passwordService } from "@/backend/services/password.service";
 
 /** The address people open the link on (behind a proxy, the forwarded host). */
@@ -18,6 +19,8 @@ export const passwordController = {
   /** POST { email } — always the same answer, so accounts can't be discovered. */
   async forgot(req: Request) {
     try {
+      const limit = hitRateLimit(`forgot:${clientIp(req)}`, 5, 15 * 60 * 1000);
+      if (!limit.allowed) return jsonError("Too many reset requests. Please try again later.", 429);
       const parsed = z.object({ email: z.string().email("Enter a valid email") }).safeParse(await req.json().catch(() => ({})));
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       return jsonOk(await passwordService.forgot(parsed.data.email, originOf(req)));
@@ -38,6 +41,8 @@ export const passwordController = {
   /** POST { token, password } — set a new password from a reset link. */
   async reset(req: Request) {
     try {
+      const limit = hitRateLimit(`reset:${clientIp(req)}`, 10, 15 * 60 * 1000);
+      if (!limit.allowed) return jsonError("Too many reset attempts. Please try again later.", 429);
       const parsed = z.object({ token: z.string().min(20), password: z.string().max(200) }).safeParse(await req.json().catch(() => ({})));
       if (!parsed.success) return jsonError("This reset link is not valid");
       return jsonOk(await passwordService.reset(parsed.data.token, parsed.data.password));

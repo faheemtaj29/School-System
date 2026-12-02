@@ -8,11 +8,11 @@ function Get-UpdateIntervalMinutes {
     $path = Join-Path $Files 'update-interval.txt'
     try {
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
-        if ($file.PSIsContainer -or $file.Length -gt 8 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 60 }
+        if ($file.PSIsContainer -or $file.Length -gt 8 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 5 }
         $value = [IO.File]::ReadAllText($path).Trim()
-        if ($value -in '15', '30', '60', '120') { return [int]$value }
+        if ($value -in '5', '15', '30', '60', '120') { return [int]$value }
     } catch { }
-    return 60
+    return 5
 }
 
 function Write-UpdateCheckStatus([string]$Result, [DateTime]$Time) {
@@ -28,37 +28,137 @@ function Write-UpdateCheckStatus([string]$Result, [DateTime]$Time) {
     } | ConvertTo-Json -Compress)
 }
 
-function Invoke-GitHubRelease {
-    $github = Join-Path $Runtime 'github-release.mjs'
+function Test-AutoUpdatePaused {
+    $path = Join-Path $Files 'auto-update-pause.txt'
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        return (!$file.PSIsContainer -and $file.Length -le 64 -and !($file.Attributes -band [IO.FileAttributes]::ReparsePoint))
+    } catch { return $false }
+}
+
+function Get-PendingUpdate {
+    $path = Join-Path $Files 'pending-update.json'
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($file.PSIsContainer -or $file.Length -gt 4096 -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $null }
+        $value = [IO.File]::ReadAllText($path) | ConvertFrom-Json
+        $null = Convert-Version ([string]$value.version)
+        $installAt = [long]$value.installAt
+        $detectedAt = [long]$value.detectedAt
+        $totalBytes = [long]$value.totalBytes
+        if ($installAt -le 0 -or $totalBytes -le 0 -or $totalBytes -gt 1GB) { return $null }
+        return [pscustomobject]@{
+            version = [string]$value.version
+            installAt = $installAt
+            detectedAt = $detectedAt
+            totalBytes = $totalBytes
+        }
+    } catch { return $null }
+}
+
+function Clear-PendingUpdate {
+    Remove-Item -LiteralPath (Join-Path $Files 'pending-update.json') -Force -ErrorAction SilentlyContinue
+}
+
+function Sync-ManagedRuntime {
+    $active = Read-Active
+    if (!$active) { return }
+    $stamp = Join-Path $State 'managed-runtime-version.txt'
+    try {
+        if ((Get-Content -LiteralPath $stamp -Raw).Trim() -ceq $active) { return }
+    } catch { }
+    try {
+        Install-ManagedRuntime (Join-Path $Releases $active)
+        Write-Atomic $stamp $active
+        Write-ServerLog "Managed Windows runtime matches active release $active."
+    } catch {
+        Write-ServerLog "Managed Windows runtime sync deferred: $($_.Exception.Message)"
+    }
+}
+
+function Invoke-GitHubRelease([switch]$Force) {
+    $active = Read-Active
+    # Prefer the signed helper that ships inside the active release so a release can
+    # improve its own downloads; older releases fall back to the installed runtime copy.
+    $github = Join-Path $Releases "$active\scripts\windows\github-release.mjs"
+    if (!(Test-Path -LiteralPath $github)) { $github = Join-Path $Runtime 'github-release.mjs' }
     $latest = & $Node $github latest
     if ($LASTEXITCODE) { throw 'GitHub release check failed; will retry.' }
-    if (!$latest) { Write-UpdateProgress 'idle'; return }
+    if (!$latest) { Clear-PendingUpdate; Write-UpdateProgress 'idle'; return }
     $version = Convert-Version $latest
     $hold = Join-Path $State 'rollback-hold.txt'
     if ((Test-Path -LiteralPath $hold) -and $version -le (Convert-Version ([IO.File]::ReadAllText($hold).Trim()))) {
+        Clear-PendingUpdate
         Write-UpdateProgress 'held' $latest
         return
     }
+    if ($version -le (Convert-Version $active)) { Clear-PendingUpdate; Write-UpdateProgress 'idle'; return }
     $rejected = Join-Path $State 'rejected.txt'
-    if ($version -gt (Convert-Version (Read-Active)) -and
-        (!(Test-Path -LiteralPath $rejected) -or [IO.File]::ReadAllText($rejected).Trim() -cne $latest)) {
-        $scratch = Join-Path $State "download-$([guid]::NewGuid())"
-        $null = New-Item -ItemType Directory -Path $scratch
-        try {
-            Write-UpdateProgress 'downloading' $latest
-            & $Node $github metadata $scratch $latest
-            if ($LASTEXITCODE) { throw 'GitHub release metadata download failed.' }
-            $info = Get-VerifiedManifest $scratch
-            if ($info.version -cne $latest) { throw 'GitHub tag differs from signed manifest.' }
-            & $Node $github package $scratch $latest "$($info.bytes)"
-            if ($LASTEXITCODE) { throw 'GitHub release package download failed.' }
-            Install-Package $scratch -ExpectedVersion $latest
-        } finally {
-            Remove-Item -LiteralPath $scratch -Recurse -Force
-        }
-    } else {
+    if ((Test-Path -LiteralPath $rejected) -and [IO.File]::ReadAllText($rejected).Trim() -ceq $latest) {
+        Clear-PendingUpdate
         Write-UpdateProgress 'idle'
+        return
     }
+
+    $paused = Test-AutoUpdatePaused
+    $pending = Get-PendingUpdate
+    $staged = Join-Path $State "pending-update-$latest"
+    $ready = $pending -and $pending.version -ceq $latest -and
+        (Test-Path -LiteralPath (Join-Path $staged 'school-update.zip') -PathType Leaf)
+
+    if (!$Force -and $paused) {
+        # Keep an already verified package so Resume installs without downloading again.
+        Write-UpdateProgress $(if ($ready) { 'waiting' } else { 'paused' }) $latest
+        return
+    }
+
+    if (!$ready) {
+        Clear-PendingUpdate
+        Get-ChildItem -LiteralPath $State -Directory -Filter 'pending-update-*' -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -cne "pending-update-$latest" } |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+        $null = New-Item -ItemType Directory -Path $staged
+        $progressFile = Join-Path $Files 'download-progress.json'
+        Remove-Item -LiteralPath $progressFile -Force -ErrorAction SilentlyContinue
+        Write-UpdateProgress 'downloading' $latest
+        try {
+            & $Node $github metadata $staged $latest
+            if ($LASTEXITCODE) { throw 'GitHub release metadata download failed.' }
+            $info = Get-VerifiedManifest $staged
+            if ($info.version -cne $latest) { throw 'GitHub tag differs from signed manifest.' }
+            & $Node $github package $staged $latest "$($info.bytes)" $progressFile
+            if ($LASTEXITCODE) { throw 'GitHub release package download failed.' }
+        } catch {
+            Remove-Item -LiteralPath $staged -Recurse -Force -ErrorAction SilentlyContinue
+            Clear-PendingUpdate
+            throw
+        }
+        if (!$Force) {
+            # The admin gets autoInstallMinutes to install by hand; the task installs it afterwards.
+            $detected = [DateTimeOffset]::UtcNow
+            Write-Atomic (Join-Path $Files 'pending-update.json') (@{
+                version = $latest
+                detectedAt = $detected.ToUnixTimeMilliseconds()
+                installAt = $detected.AddMinutes(10).ToUnixTimeMilliseconds()
+                totalBytes = [long]$info.bytes
+            } | ConvertTo-Json -Compress)
+            Write-UpdateProgress 'waiting' $latest
+            Write-ServerLog "Release $latest downloaded and verified; automatic install scheduled."
+            return
+        }
+        $pending = Get-PendingUpdate
+    }
+
+    if (!$Force -and $pending -and $pending.version -ceq $latest -and
+        $pending.installAt -gt [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()) {
+        Write-UpdateProgress 'waiting' $latest
+        return
+    }
+
+    Install-Package $staged -ExpectedVersion $latest
+    Clear-PendingUpdate
+    Remove-Item -LiteralPath (Join-Path $Files 'download-progress.json') -Force -ErrorAction SilentlyContinue
 }
 
 function Invoke-GitHubUpdate {
@@ -66,12 +166,21 @@ function Invoke-GitHubUpdate {
     $statusFile = Join-Path $PointerDirectory 'update-check.json'
     $checkStamp = Join-Path $State 'last-release-check.txt'
     $now = [DateTime]::UtcNow
+    # "Update now" from Settings drops update-request.txt; consume it and skip the interval wait once.
+    $forced = $false
+    $requestFile = Join-Path $Files 'update-request.txt'
+    try {
+        $request = Get-Item -LiteralPath $requestFile -ErrorAction Stop
+        if (!$request.PSIsContainer -and $request.Length -le 64 -and !($request.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $forced = $true }
+        Remove-Item -LiteralPath $requestFile -Force -ErrorAction SilentlyContinue
+    } catch { }
     if (Test-Path -LiteralPath (Join-Path $Settings 'auto-update.disabled')) {
         Write-UpdateCheckStatus 'paused' $now
         Write-UpdateProgress 'paused'
         return
     }
-    if (Test-Path -LiteralPath $checkStamp) {
+    # A 5-minute interval means: check on every maintenance run (the task itself runs every 5 minutes).
+    if (!$forced -and $interval -gt 5 -and (Test-Path -LiteralPath $checkStamp)) {
         $lastCheck = (Get-Item -LiteralPath $checkStamp).LastWriteTimeUtc
         if ($lastCheck -gt $now.AddMinutes(-$interval)) {
             $previous = try { Get-Content -LiteralPath $statusFile -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
@@ -84,11 +193,12 @@ function Invoke-GitHubUpdate {
     }
     try {
         Write-UpdateProgress 'checking'
-        Invoke-GitHubRelease
+        Invoke-GitHubRelease -Force:$forced
     } catch {
+        $reason = $_.Exception.Message
         Write-UpdateCheckStatus 'retry' ([DateTime]::UtcNow)
         $reported = try { Get-Content -LiteralPath (Join-Path $PointerDirectory 'update-progress.json') -Raw -ErrorAction Stop | ConvertFrom-Json } catch { $null }
-        if (!$reported -or $reported.phase -ne 'failed') { Write-UpdateProgress 'retry' }
+        if (!$reported -or $reported.phase -ne 'failed') { Write-UpdateProgress 'retry' '' $reason }
         throw
     }
     $complete = [DateTime]::UtcNow
@@ -101,6 +211,8 @@ if ($MyInvocation.InvocationName -eq '.') { return }
 Use-ServerLock {
     if (!(Read-Active)) { return }
     try { Repair-InterruptedUpdate } catch { Write-ServerLog "Recovery pending: $($_.Exception.Message)"; return }
+    if (Test-Path -LiteralPath $Journal) { return }
+    Sync-ManagedRuntime
     try { if (Invoke-ManualRollback) { return } } catch { Write-ServerLog "Manual rollback deferred: $($_.Exception.Message)"; return }
     try { Invoke-GitHubUpdate } catch { Write-ServerLog "Update deferred: $($_.Exception.Message)" }
     if (Test-Path -LiteralPath $Journal) { return }

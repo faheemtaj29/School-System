@@ -41,6 +41,19 @@ cpSync("public", path.join(stage, "public"), { recursive: true, filter: (src) =>
 
 // 3. Updater / backup / rollback runtime (tracked in git under release/runtime).
 cpSync("release/runtime/scripts", path.join(stage, "scripts"), { recursive: true });
+
+// 3a. Database migrations are signed with the app and run by the installed updater
+// before a new release is activated. Only runtime-ready CommonJS migrations ship.
+mkdirSync(path.join(stage, "scripts/migrations"), { recursive: true });
+cpSync("scripts/migrations/run.js", path.join(stage, "scripts/migrations/run.js"));
+cpSync("migrations", path.join(stage, "migrations"), {
+  recursive: true,
+  filter: (src) => {
+    const name = path.basename(src);
+    if (statSync(src).isDirectory()) return true;
+    return /\.(cjs|js)$/.test(name) && name !== "run.js";
+  },
+});
 const rcloneTarget = path.join(stage, "scripts/windows/backup-runtime/rclone.exe");
 if (!rcloneFile || !existsSync(rcloneFile)) fail("pass --rclone <path to rclone.exe>.");
 const rcloneHash = createHash("sha256").update(readFileSync(rcloneFile)).digest("hex");

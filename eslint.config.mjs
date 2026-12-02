@@ -23,6 +23,8 @@ const eslintConfig = defineConfig([
     ".next*/**",
     "out/**",
     "build/**",
+    // Signed release build output (built JS, not source).
+    "dist/**",
     "next-env.d.ts",
   ]),
 ]);

@@ -2,15 +2,146 @@
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-function Write-UpdateProgress([string]$Phase, [string]$Version = '') {
+function Invoke-Native([string]$File, [string[]]$Arguments) {
+    # Native tools such as mongodump write progress to stderr. With
+    # $ErrorActionPreference = 'Stop', Windows PowerShell turns that into a
+    # terminating error, so run them with Continue and log their output.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
     try {
-        Write-Atomic (Join-Path $PointerDirectory 'update-progress.json') (@{
+        & $File @Arguments 2>&1 | ForEach-Object { Write-ServerLog ([string]$_) }
+    } finally {
+        $ErrorActionPreference = $previous
+    }
+    return $LASTEXITCODE
+}
+
+function Write-UpdateProgress([string]$Phase, [string]$Version = '', [string]$Message = '') {
+    try {
+        $payload = @{
             phase = $Phase
             version = $Version
             changedAt = [DateTime]::UtcNow.ToString('o')
-        } | ConvertTo-Json -Compress)
+        }
+        if ($Message) { $payload.message = $Message.Substring(0, [Math]::Min(300, $Message.Length)) }
+        Write-Atomic (Join-Path $PointerDirectory 'update-progress.json') ($payload | ConvertTo-Json -Compress)
     } catch {
         # Status reporting must never block a verified update or its recovery.
+    }
+}
+
+function Wait-ReleaseHealth([string]$Version) {
+    $key = Get-Setting 'SCHOOL_HEALTH_KEY'
+    $deadline = [DateTime]::UtcNow.AddSeconds(30)
+    do {
+        try {
+            $result = Invoke-RestMethod -UseBasicParsing -TimeoutSec 4 `
+                -Uri "http://127.0.0.1:$Port/api/public/school-health" -Headers @{ 'x-school-health' = $key }
+            if ($result.version -ceq $Version -and
+                (!$result.PSObject.Properties['migrationsPending'] -or [int]$result.migrationsPending -eq 0)) { return }
+        } catch { }
+        Start-Sleep -Seconds 1
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw "Release $Version started, but its database migrations or health check did not complete."
+}
+
+function Invoke-ReleaseMigrations([string]$ReleaseRoot, [string]$Version) {
+    $runner = Join-Path $ReleaseRoot 'scripts\migrations\run.js'
+    if (!(Test-Path -LiteralPath $runner -PathType Leaf)) {
+        throw 'Release does not contain the database migration runner.'
+    }
+    $envFile = Join-Path $Settings 'app.env'
+    $previousUri = $env:MONGODB_URI
+    try {
+        # The runner never invents a connection string; it uses the same authenticated
+        # local MongoDB URI as the application.
+        $env:MONGODB_URI = Get-LocalMongoUri
+        $check = Invoke-Native $Node @("--env-file=$envFile", $runner, 'check')
+        if ($check) { throw 'Release database migration validation failed.' }
+        Write-UpdateProgress 'migrating' $Version
+        $apply = Invoke-Native $Node @("--env-file=$envFile", $runner, 'up')
+        if ($apply) { throw 'Database migration failed; the previous release remains active.' }
+    } finally {
+        if ($null -eq $previousUri) { Remove-Item Env:MONGODB_URI -ErrorAction SilentlyContinue }
+        else { $env:MONGODB_URI = $previousUri }
+    }
+}
+
+# Small text files that make updates work. Native binaries and secrets are never
+# replaced by this list. Add a signed file here when a future release needs it.
+$script:ManagedRuntimeFiles = @(
+    @{ Path = 'common.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'github-release.mjs'; MaxBytes = 128KB; PowerShell = $false },
+    @{ Path = 'backup-runtime\backup.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\drive-mirror.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\pc-backup.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\Open-PCBackupFolder.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\rollback.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\update.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\maintenance.ps1'; MaxBytes = 128KB; PowerShell = $true }
+)
+
+function Install-ManagedRuntime([string]$ReleaseRoot) {
+    $sourceRoot = Join-Path $ReleaseRoot 'scripts\windows'
+    if (!(Test-Path -LiteralPath $sourceRoot -PathType Container)) {
+        throw 'Release does not contain the Windows runtime scripts.'
+    }
+    $content = @{}
+    $previous = @{}
+    $existed = @{}
+    foreach ($entry in $script:ManagedRuntimeFiles) {
+        $relative = [string]$entry.Path
+        if ($relative -match '(^|[\\/])\.\.([\\/]|$)' -or $relative -match '^[\\/]') {
+            throw 'Invalid managed runtime path.'
+        }
+        $source = Join-Path $sourceRoot $relative
+        if (!(Test-Path -LiteralPath $source -PathType Leaf)) {
+            throw "Release is missing signed runtime file $relative."
+        }
+        $item = Get-Item -LiteralPath $source
+        if ($item.Length -le 0 -or $item.Length -gt [long]$entry.MaxBytes -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Invalid signed runtime file $relative."
+        }
+        $text = [IO.File]::ReadAllText($source)
+        if ($text.IndexOf([char]0) -ge 0) { throw "Invalid signed runtime file $relative." }
+        if ($entry.PowerShell) {
+            $tokens = $null; $errors = $null
+            $null = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$tokens, [ref]$errors)
+            if ($errors) { throw "Invalid PowerShell in signed runtime file $relative." }
+        } else {
+            if ((Invoke-Native $Node @('--check', $source))) {
+                throw "Invalid JavaScript in signed runtime file $relative."
+            }
+        }
+        $target = Join-Path $Runtime $relative
+        $existed[$relative] = Test-Path -LiteralPath $target
+        if ($existed[$relative]) { $previous[$relative] = [IO.File]::ReadAllText($target) }
+        $content[$relative] = $text
+    }
+    try {
+        foreach ($entry in $script:ManagedRuntimeFiles) {
+            $relative = [string]$entry.Path
+            $target = Join-Path $Runtime $relative
+            $parent = Split-Path -Parent $target
+            if (!(Test-Path -LiteralPath $parent -PathType Container)) {
+                $null = New-Item -ItemType Directory -Path $parent
+            }
+            Write-Atomic $target $content[$relative]
+        }
+        Write-ServerLog "Windows runtime installed from signed release $(Split-Path -Leaf $ReleaseRoot)."
+    } catch {
+        $failure = $_
+        foreach ($entry in $script:ManagedRuntimeFiles) {
+            $relative = [string]$entry.Path
+            $target = Join-Path $Runtime $relative
+            if ($existed[$relative]) {
+                Write-Atomic $target $previous[$relative]
+            } elseif (Test-Path -LiteralPath $target) {
+                Remove-Item -LiteralPath $target -Force -ErrorAction SilentlyContinue
+            }
+        }
+        throw $failure
     }
 }
 
@@ -39,8 +170,7 @@ function Expand-VerifiedPackage([string]$Package, [string]$Destination) {
     # Windows PowerShell 5.1's ZIP extractor can fail on long Next.js paths.
     $null = New-Item -ItemType Directory -Path $Destination
     $tar = Join-Path $env:SystemRoot 'System32\tar.exe'
-    & $tar -xf $Package -C $Destination
-    if ($LASTEXITCODE) { throw 'Could not extract the verified release ZIP.' }
+    if ((Invoke-Native $tar @('-xf', $Package, '-C', $Destination))) { throw 'Could not extract the verified release ZIP.' }
 }
 
 function Get-VerifiedManifest([string]$Folder) {
@@ -74,12 +204,13 @@ function New-UpdateBackup([string]$Version) {
     $archive = Join-Path $backup 'mongo.archive.gz'
     try {
         Write-Atomic $config ("uri: " + ((Get-LocalMongoUri) | ConvertTo-Json -Compress))
-        & (Join-Path $Runtime 'mongodump.exe') "--config=$config" "--archive=$archive" --gzip
-        if ($LASTEXITCODE -or !(Test-Path -LiteralPath $archive) -or (Get-Item -LiteralPath $archive).Length -eq 0) {
+        $dump = Invoke-Native (Join-Path $Runtime 'mongodump.exe') @("--config=$config", "--archive=$archive", '--gzip')
+        if ($dump -or !(Test-Path -LiteralPath $archive) -or (Get-Item -LiteralPath $archive).Length -eq 0) {
             throw 'Database backup failed.'
         }
-        & (Join-Path $Runtime 'mongorestore.exe') "--config=$config" "--archive=$archive" --gzip --dryRun
-        if ($LASTEXITCODE) { throw 'Database backup verification failed.' }
+        if ((Invoke-Native (Join-Path $Runtime 'mongorestore.exe') @("--config=$config", "--archive=$archive", '--gzip', '--dryRun'))) {
+            throw 'Database backup verification failed.'
+        }
     } finally {
         if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Force }
     }
@@ -109,7 +240,7 @@ function Repair-InterruptedUpdate {
         Write-ServerLog "Candidate $($record.candidate) quarantined."
     }
     Remove-Item -LiteralPath $Journal -Force
-    if ($record.phase -in 'backup', 'activating') { Write-UpdateProgress 'failed' $record.candidate }
+    if ($record.phase -in 'backup', 'migrating', 'activating') { Write-UpdateProgress 'failed' $record.candidate }
     Write-ServerLog "Rolled back to $($record.previous)."
 }
 
@@ -153,11 +284,15 @@ function Install-Package([string]$Folder, [switch]$Initial, [string]$ExpectedVer
             try {
                 $envFile = Join-Path $Settings 'app.env'
                 $env:MONGODB_URI = Get-LocalMongoUri
-                & $Node "--env-file=$envFile" (Join-Path $Runtime 'bootstrap-mongo.mjs') $destination (Join-Path $DataRoot 'mongo-credentials.json')
-                if ($LASTEXITCODE) { throw 'Could not initialize the local MongoDB replica set.' }
+                $bootstrap = Invoke-Native $Node @("--env-file=$envFile", (Join-Path $Runtime 'bootstrap-mongo.mjs'), $destination, (Join-Path $DataRoot 'mongo-credentials.json'))
+                if ($bootstrap) { throw 'Could not initialize the local MongoDB replica set.' }
+                Invoke-ReleaseMigrations $destination $info.version
+                Install-ManagedRuntime $destination
                 Write-Atomic $Active $info.version
                 Start-Service -Name $AppService
                 Wait-App $info.version
+                Wait-ReleaseHealth $info.version
+                Write-Atomic (Join-Path $State 'managed-runtime-version.txt') $info.version
                 Write-ServerLog "Installed release $($info.version)."
             } catch {
                 Stop-App
@@ -173,19 +308,24 @@ function Install-Package([string]$Folder, [switch]$Initial, [string]$ExpectedVer
             Stop-App
             $backup = New-UpdateBackup $current
             Write-ServerLog "Backup completed: $backup"
+            $record.phase = 'migrating'
+            Write-Atomic $Journal ($record | ConvertTo-Json -Compress)
+            Invoke-ReleaseMigrations $destination $info.version
+            Install-ManagedRuntime $destination
             $record.phase = 'activating'
             Write-Atomic $Journal ($record | ConvertTo-Json -Compress)
             Write-UpdateProgress 'restarting' $info.version
             Write-Atomic $Active $info.version
             Start-Service -Name $AppService
             Wait-App $info.version
+            Wait-ReleaseHealth $info.version
             Remove-Item -LiteralPath $Journal -Force
             Write-UpdateProgress 'installed' $info.version
             Write-ServerLog "Installed release $($info.version)."
         } catch {
             $failure = $_
             Repair-InterruptedUpdate
-            Write-UpdateProgress 'failed' $info.version
+            Write-UpdateProgress 'failed' $info.version $failure.Exception.Message
             throw $failure
         }
     } finally {

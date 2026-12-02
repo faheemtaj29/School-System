@@ -1,17 +1,167 @@
 [
-  { "version": "0.2.4", "publishedAt": "2026-12-02T09:00:00Z", "feature": "Settings now has a Backups tab again: automatic backup schedule, encrypted Google Drive backup switch, second-drive or USB copy folder, and a Back up now button.", "bugFixes": ["The Backups tab, its Google Drive and backup-location options were missing from the 0.2.x releases; they are restored for administrators."] },
-  { "version": "0.2.3", "publishedAt": "2026-12-01T18:10:00Z", "feature": "Packaging check: the login page and its scripts are verified before a release is published.", "bugFixes": ["Release 0.2.1 omitted the static web assets, so the login page never finished loading; 0.2.3 includes them."] },
-  { "version": "0.2.2", "publishedAt": "2026-12-02T10:00:00Z", "feature": "Schema validation and index optimization migration; Google Drive backup setup improvements; update check authentication fix verification.", "bugFixes": ["Added migration-0.2.2 with database index optimization; Google Drive backup configuration script verified", "Verified update check authentication with credentials: include; resolves 401 Unauthorized issue"] },
-  { "version": "0.2.1", "publishedAt": "2026-12-01T16:00:00Z", "feature": "Adds the missing /api/public/school-health endpoint required by the Windows updater, plus an in-app Release History page and updater diagnostics helper.", "bugFixes": ["Updater health check no longer fails with 'did not pass its MongoDB health check'; Verify-Update.ps1 added for diagnostics."] },
-  { "version": "0.2.0", "publishedAt": "2026-12-01T15:32:38Z", "feature": "White-label branding, sections management, Library/Timetable modules, communication delivery setup, fee automation, AI Control Center UX, theme support.", "bugFixes": ["Data-entry audit fixes, inventory party link, admission fee response, silent failures, AI status UX."] },
-  { "version": "0.1.11", "publishedAt": "2026-11-30T09:15:16Z", "feature": "Restores the Windows pilot Backup and Rollback controls alongside the v0.1.10 security hardening.", "bugFixes": ["No database migration; merged build of pilot workspace and GitHub main at 8eb3033."] },
-  { "version": "0.1.10", "publishedAt": "2026-11-30T08:52:08Z", "feature": "Security hardening: white-label branding, communication delivery setup, AI Control Center UX, fee automation (hostel, absence penalty, generic charge), data-entry audit fixes, Library and Timetable modules.", "bugFixes": ["Data-entry gaps (inventory party link, admission fee response, silent failures), AI status UX, manifest theme."] },
-  { "version": "0.1.9", "publishedAt": "2026-11-30T08:35:06Z", "feature": "Choose a second drive or USB for verified backups; encrypted snapshots with retry when the drive is missing.", "bugFixes": ["No database migration."] },
-  { "version": "0.1.8", "publishedAt": "2026-11-30T08:26:02Z", "feature": "Software Updates transparency: progress statuses, overdue check, GitHub rate-limit reporting.", "bugFixes": ["Manual check error handling."] },
-  { "version": "0.1.7", "publishedAt": "2026-11-30T08:14:28Z", "feature": "Backups tab refinement; separate Backups tab in Settings.", "bugFixes": ["No database migration."] },
-  { "version": "0.1.6", "publishedAt": "2026-11-30T08:07:23Z", "feature": "Backups tab with separate PC and Google Drive status, Back up now, daily/weekly scheduling.", "bugFixes": ["No database migration."] },
-  { "version": "0.1.5", "publishedAt": "2026-11-30T07:59:39Z", "feature": "Confirmation-based rollback to the last retained successful release; maintenance runtime authorization.", "bugFixes": ["Rollback skips the version rolled back from until a newer signed version is published."] },
-  { "version": "0.1.4", "publishedAt": "2026-11-30T07:47:12Z", "feature": "Backups panel with separate PC and Google Drive status, Back up now, optional scheduling.", "bugFixes": ["No database migration."] },
-  { "version": "0.1.3", "publishedAt": "2026-11-30T07:36:16Z", "feature": "Interval controls alignment on Software Updates.", "bugFixes": ["No database migration."] },
-  { "version": "0.1.1", "publishedAt": "2026-11-30T07:14:37Z", "feature": "Admin Software Updates page: installed version, automatic GitHub status check, optional Check now.", "bugFixes": ["Windows server independently checks, downloads, verifies and installs signed updates."] }
+  {
+    "version": "0.2.9",
+    "publishedAt": "2026-12-02T19:30:00Z",
+    "feature": "Software Updates now shows the real failure reason when an update retries or fails, so administrators can see what went wrong without opening maintenance logs. The update flow also shows immediate install progress after clicking Install update.",
+    "bugFixes": [
+      "The installed update progress no longer stays stuck at 100% after a successful install; it clears automatically after completion.",
+      "The Install update button now disables immediately and shows installing progress instead of letting the same action be clicked again while the request is already queued."
+    ]
+  },
+  {
+    "version": "0.2.8",
+    "publishedAt": "2026-12-02T18:00:00Z",
+    "feature": "Updates are now release-driven end to end: every signed release can change the interface, add features and create or update database tables. The updater takes a verified database backup, runs the release's own migrations, refuses to activate the new version if any migration is missing or fails, and upgrades its own Windows maintenance scripts from the same signed package.",
+    "bugFixes": [
+      "Future releases no longer require running Install-BackupRuntime manually after each update: the signed updater, GitHub helper and backup scripts now install themselves with the release. This release needs that helper one final time on servers installed before 0.2.8.",
+      "A release is no longer accepted when its migration runner, migration files or health check disagree, preventing a half-built update from reaching school data."
+    ]
+  },
+  {
+    "version": "0.2.7",
+    "publishedAt": "2026-12-02T15:30:00Z",
+    "feature": "Every new release now shows its own install time in Settings: the server downloads the signed package with a live progress bar, then installs it automatically 10 minutes later. Administrators can install immediately with one button or pause and resume automatic installs.",
+    "bugFixes": [
+      "The updater now runs the GitHub download helper that ships inside the active release instead of the old copy in the installed runtime, so download progress and helper fixes arrive with a normal update.",
+      "A paused, forced or deferred update no longer throws away the already verified package or restarts the server before its scheduled time."
+    ]
+  },
+  {
+    "version": "0.2.6",
+    "publishedAt": "2026-12-02T14:00:00Z",
+    "feature": "Settings keeps every tab visible, including Software Updates on smaller screens: the tab bar now wraps instead of hiding the last tabs behind an invisible horizontal scroll. The tabs are also shown from the signed-in admin role rather than a separate update API call.",
+    "bugFixes": [
+      "The Windows updater no longer aborts at the database backup step when mongodump writes progress to stderr; updates now continue through backup, install and health check."
+    ]
+  },
+  {
+    "version": "0.2.5",
+    "publishedAt": "2026-12-02T12:00:00Z",
+    "feature": "Software updates now check every 5 minutes by default. Check for updates detects a newer release and shows an Install update button with the version; the server backs up the database, installs, health-checks, and returns to the previous version automatically if the new one fails.",
+    "bugFixes": [
+      "The long update check interval (up to 2 hours) no longer delays new releases.",
+      "Check for updates no longer starts an installation silently or looks like nothing happened; the install action is a separate, visible button."
+    ]
+  },
+  {
+    "version": "0.2.4",
+    "publishedAt": "2026-12-02T09:00:00Z",
+    "feature": "Settings now has a Backups tab again: automatic backup schedule, encrypted Google Drive backup switch, second-drive or USB copy folder, and a Back up now button.",
+    "bugFixes": [
+      "The Backups tab, its Google Drive and backup-location options were missing from the 0.2.x releases; they are restored for administrators."
+    ]
+  },
+  {
+    "version": "0.2.3",
+    "publishedAt": "2026-12-01T18:10:00Z",
+    "feature": "Packaging check: the login page and its scripts are verified before a release is published.",
+    "bugFixes": [
+      "Release 0.2.1 omitted the static web assets, so the login page never finished loading; 0.2.3 includes them."
+    ]
+  },
+  {
+    "version": "0.2.2",
+    "publishedAt": "2026-12-02T10:00:00Z",
+    "feature": "Schema validation and index optimization migration; Google Drive backup setup improvements; update check authentication fix verification.",
+    "bugFixes": [
+      "Added migration-0.2.2 with database index optimization; Google Drive backup configuration script verified",
+      "Verified update check authentication with credentials: include; resolves 401 Unauthorized issue"
+    ]
+  },
+  {
+    "version": "0.2.1",
+    "publishedAt": "2026-12-01T16:00:00Z",
+    "feature": "Adds the missing /api/public/school-health endpoint required by the Windows updater, plus an in-app Release History page and updater diagnostics helper.",
+    "bugFixes": [
+      "Updater health check no longer fails with 'did not pass its MongoDB health check'; Verify-Update.ps1 added for diagnostics."
+    ]
+  },
+  {
+    "version": "0.2.0",
+    "publishedAt": "2026-12-01T15:32:38Z",
+    "feature": "White-label branding, sections management, Library/Timetable modules, communication delivery setup, fee automation, AI Control Center UX, theme support.",
+    "bugFixes": [
+      "Data-entry audit fixes, inventory party link, admission fee response, silent failures, AI status UX."
+    ]
+  },
+  {
+    "version": "0.1.11",
+    "publishedAt": "2026-11-30T09:15:16Z",
+    "feature": "Restores the Windows pilot Backup and Rollback controls alongside the v0.1.10 security hardening.",
+    "bugFixes": [
+      "No database migration; merged build of pilot workspace and GitHub main at 8eb3033."
+    ]
+  },
+  {
+    "version": "0.1.10",
+    "publishedAt": "2026-11-30T08:52:08Z",
+    "feature": "Security hardening: white-label branding, communication delivery setup, AI Control Center UX, fee automation (hostel, absence penalty, generic charge), data-entry audit fixes, Library and Timetable modules.",
+    "bugFixes": [
+      "Data-entry gaps (inventory party link, admission fee response, silent failures), AI status UX, manifest theme."
+    ]
+  },
+  {
+    "version": "0.1.9",
+    "publishedAt": "2026-11-30T08:35:06Z",
+    "feature": "Choose a second drive or USB for verified backups; encrypted snapshots with retry when the drive is missing.",
+    "bugFixes": [
+      "No database migration."
+    ]
+  },
+  {
+    "version": "0.1.8",
+    "publishedAt": "2026-11-30T08:26:02Z",
+    "feature": "Software Updates transparency: progress statuses, overdue check, GitHub rate-limit reporting.",
+    "bugFixes": [
+      "Manual check error handling."
+    ]
+  },
+  {
+    "version": "0.1.7",
+    "publishedAt": "2026-11-30T08:14:28Z",
+    "feature": "Backups tab refinement; separate Backups tab in Settings.",
+    "bugFixes": [
+      "No database migration."
+    ]
+  },
+  {
+    "version": "0.1.6",
+    "publishedAt": "2026-11-30T08:07:23Z",
+    "feature": "Backups tab with separate PC and Google Drive status, Back up now, daily/weekly scheduling.",
+    "bugFixes": [
+      "No database migration."
+    ]
+  },
+  {
+    "version": "0.1.5",
+    "publishedAt": "2026-11-30T07:59:39Z",
+    "feature": "Confirmation-based rollback to the last retained successful release; maintenance runtime authorization.",
+    "bugFixes": [
+      "Rollback skips the version rolled back from until a newer signed version is published."
+    ]
+  },
+  {
+    "version": "0.1.4",
+    "publishedAt": "2026-11-30T07:47:12Z",
+    "feature": "Backups panel with separate PC and Google Drive status, Back up now, optional scheduling.",
+    "bugFixes": [
+      "No database migration."
+    ]
+  },
+  {
+    "version": "0.1.3",
+    "publishedAt": "2026-11-30T07:36:16Z",
+    "feature": "Interval controls alignment on Software Updates.",
+    "bugFixes": [
+      "No database migration."
+    ]
+  },
+  {
+    "version": "0.1.1",
+    "publishedAt": "2026-11-30T07:14:37Z",
+    "feature": "Admin Software Updates page: installed version, automatic GitHub status check, optional Check now.",
+    "bugFixes": [
+      "Windows server independently checks, downloads, verifies and installs signed updates."
+    ]
+  }
 ]

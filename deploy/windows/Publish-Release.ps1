@@ -19,14 +19,27 @@ function Run($label, [scriptblock]$block) {
 }
 
 Step 'Checking this computer'
-foreach ($tool in 'node', 'npm', 'gh') {
-    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) {
-        if ($tool -eq 'gh') { Fail 'GitHub tool (gh) is not installed. Install it from https://cli.github.com, then run: gh auth login' }
-        Fail "$tool is not installed."
-    }
+# gh may be installed but not yet on this window's PATH.
+$ghFolder = 'C:\Program Files\GitHub CLI'
+if ((Test-Path (Join-Path $ghFolder 'gh.exe')) -and ($env:Path -notlike "*$ghFolder*")) { $env:Path += ";$ghFolder" }
+foreach ($tool in 'node', 'npm') {
+    if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { Fail "$tool is not installed." }
+}
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    Write-Host 'Installing the GitHub tool (one time)...' -ForegroundColor Yellow
+    winget install --id GitHub.cli -e --accept-source-agreements --accept-package-agreements
+    if ((Test-Path (Join-Path $ghFolder 'gh.exe')) -and ($env:Path -notlike "*$ghFolder*")) { $env:Path += ";$ghFolder" }
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { Fail 'Could not install the GitHub tool. Install it from https://cli.github.com then double-click this file again.' }
 }
 cmd /c "gh auth status >nul 2>&1"
-if ($LASTEXITCODE -ne 0) { Fail 'You are not logged in to GitHub. Open a terminal and run: gh auth login' }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ''
+    Write-Host 'You need to log in to GitHub once. A short code will appear below.' -ForegroundColor Yellow
+    Write-Host '1) Press Enter when asked.  2) Your browser opens: type the code and click Authorize.' -ForegroundColor Yellow
+    gh auth login --hostname github.com --git-protocol https --web
+    cmd /c "gh auth status >nul 2>&1"
+    if ($LASTEXITCODE -ne 0) { Fail 'GitHub login did not finish. Double-click this file to try again.' }
+}
 if (-not (Test-Path -LiteralPath $KeyFile)) { Fail "Signing key not found at $KeyFile" }
 if (-not (Test-Path (Join-Path $Root 'node_modules'))) { Run 'Installing packages (first time only)' { npm ci } }
 

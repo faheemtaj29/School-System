@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
-import { isUpdateInterval, updatePhases } from "@/lib/software-updates";
+import { autoUpdatePauseFile, isUpdateInterval, updatePhases } from "@/lib/software-updates";
 
 const releaseApi = "https://api.github.com/repos/faheemtaj29/School-System/releases/latest";
 const releaseVersion = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
@@ -24,7 +24,7 @@ async function intervalInfo(data: string | undefined) {
     .catch(() => null);
   const result = ["checked", "paused", "retry"].find((value) => value === status?.result);
   const checkedAt = typeof status?.checkedAt === "string" ? Date.parse(status.checkedAt) : NaN;
-  const intervalMinutes = isUpdateInterval(minutes) ? minutes : 60;
+  const intervalMinutes = isUpdateInterval(minutes) ? minutes : 5;
   const valid = !!result && Number.isFinite(checkedAt);
   const taskTime = typeof status?.nextTaskAt === "string" ? Date.parse(status.nextTaskAt) : NaN;
   const taskPeriod = 5 * 60_000;
@@ -57,6 +57,41 @@ async function progressInfo(data: string | undefined) {
     phase,
     version: typeof status.version === "string" && releaseVersion.test(status.version) ? status.version as string : null,
     changedAt: new Date(changedAt).toISOString(),
+    message: typeof status.message === "string" && status.message ? status.message.slice(0, 300) : null,
+  };
+}
+
+async function downloadInfo(data: string | undefined) {
+  if (!data) return null;
+  const status = await readFile(path.join(data, "download-progress.json"), "utf8")
+    .then(JSON.parse).catch(() => null);
+  const total = Number(status?.total);
+  const downloaded = Number(status?.downloaded);
+  if (!Number.isFinite(total) || total <= 0 || total > 1024 ** 3) return null;
+  const position = Number.isFinite(downloaded) && downloaded >= 0 ? Math.min(downloaded, total) : 0;
+  return { downloaded: position, total };
+}
+
+// The Windows maintenance task stages a signed package, then waits before installing it.
+// The app only reads these files; the task runs as SYSTEM and owns the install itself.
+async function autoInstallInfo(data: string | undefined, version: string | null) {
+  if (!data) return null;
+  const [pending, paused] = await Promise.all([
+    readFile(path.join(data, "pending-update.json"), "utf8").then(JSON.parse).catch(() => null),
+    stat(path.join(data, autoUpdatePauseFile)).then((item) => item.isFile()).catch(() => false),
+  ]);
+  const target = typeof pending?.version === "string" && releaseVersion.test(pending.version) ? pending.version as string : null;
+  const installAt = Number(pending?.installAt);
+  if (!target || !version || !isNewer(target, version) || !Number.isFinite(installAt) || installAt <= 0) {
+    return paused ? { version: null, installAt: null, paused: true } : null;
+  }
+  const detectedAt = Number(pending?.detectedAt);
+  return {
+    version: target,
+    installAt: new Date(installAt).toISOString(),
+    detectedAt: Number.isFinite(detectedAt) && detectedAt > 0 ? new Date(detectedAt).toISOString() : null,
+    paused,
+    staged: true,
   };
 }
 
@@ -88,12 +123,14 @@ export async function GET(request: Request) {
   const version = process.env.SCHOOL_RELEASE_VERSION || "";
   const installedVersion = releaseVersion.test(version) ? version : null;
   const data = process.env.SCHOOL_DATA_DIR;
-  const [schedule, rollback, progress] = await Promise.all([
+  const [schedule, rollback, progress, download, autoInstall] = await Promise.all([
     intervalInfo(installedVersion ? data : undefined),
     rollbackInfo(data, installedVersion),
     progressInfo(installedVersion ? data : undefined),
+    downloadInfo(installedVersion ? data : undefined),
+    autoInstallInfo(installedVersion ? data : undefined, installedVersion),
   ]);
-  const update = { installedVersion, schedule, rollback, progress };
+  const update = { installedVersion, schedule, rollback, progress, download, autoInstall };
   if (new URL(request.url).searchParams.get("check") !== "1") return jsonOk(update);
 
   try {
@@ -134,11 +171,42 @@ export async function POST(request: Request) {
   }
   const data = process.env.SCHOOL_DATA_DIR;
   const current = process.env.SCHOOL_RELEASE_VERSION || "";
+  const body = await request.json().catch(() => null);
+  if (body?.action === "update-now") {
+    if (!data || !releaseVersion.test(current)) return jsonError("Windows updates are not available here.", 409);
+    const temporary = path.join(data, `.update-request-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, randomUUID().replaceAll("-", ""), { flag: "wx" });
+      await rename(temporary, path.join(data, "update-request.txt"));
+      return jsonOk({ requested: true }, 202);
+    } catch {
+      return jsonError("Could not request the update.", 500);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
+  if (body?.action === "pause-auto" || body?.action === "resume-auto") {
+    if (!data || !releaseVersion.test(current)) return jsonError("Windows updates are not available here.", 409);
+    const pauseFile = path.join(data, autoUpdatePauseFile);
+    if (body.action === "resume-auto") {
+      await rm(pauseFile, { force: true });
+      return jsonOk({ paused: false });
+    }
+    const temporary = path.join(data, `.auto-update-pause-${randomUUID()}.tmp`);
+    try {
+      await writeFile(temporary, "paused\n", { flag: "wx" });
+      await rename(temporary, pauseFile);
+      return jsonOk({ paused: true });
+    } catch {
+      return jsonError("Could not pause automatic updates.", 500);
+    } finally {
+      await rm(temporary, { force: true }).catch(() => undefined);
+    }
+  }
   if (!data || !releaseVersion.test(current)) return jsonError("Windows rollback is not available.", 409);
   const rollback = await rollbackInfo(data, current);
   if (rollback?.pending || rollback?.result === "running") return jsonOk({ rollback }, 202);
   if (!rollback?.previous) return jsonError("No previous working release is available.", 409);
-  const body = await request.json().catch(() => null);
   if (body?.current !== current || body?.target !== rollback.previous) {
     return jsonError("The available rollback version changed. Refresh and try again.", 409);
   }
@@ -163,7 +231,7 @@ export async function PUT(request: Request) {
     return jsonError("This Windows updater does not support changing the interval yet.", 409);
   }
   const body = await request.json().catch(() => null);
-  if (!isUpdateInterval(body?.intervalMinutes)) return jsonError("Choose 15, 30, 60 or 120 minutes.");
+  if (!isUpdateInterval(body?.intervalMinutes)) return jsonError("Choose 5, 15, 30, 60 or 120 minutes.");
   const file = path.join(data, "update-interval.txt");
   const temporary = path.join(data, `.update-interval-${randomUUID()}.tmp`);
   try {

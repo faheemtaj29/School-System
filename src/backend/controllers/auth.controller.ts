@@ -9,7 +9,7 @@ import {
   jsonOk,
   requireAuth,
 } from "@/backend/lib/http";
-import { hitRateLimit, resetRateLimit } from "@/backend/lib/rateLimit";
+import { clientIp, hitRateLimit, resetRateLimit } from "@/backend/lib/rateLimit";
 import { authService } from "@/backend/services/auth.service";
 import { liveAccess } from "@/backend/services/accessRole.service";
 import {
@@ -59,6 +59,12 @@ export const authController = {
 
   async signupStudent(req: Request) {
     try {
+      const limit = hitRateLimit(`student-signup:${clientIp(req)}`, 10, 15 * 60 * 1000);
+      if (!limit.allowed) {
+        const res = jsonError("Too many registration attempts. Please try again later.", 429);
+        res.headers.set("Retry-After", String(limit.retryAfter));
+        return res;
+      }
       const parsed = studentSignupSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       return jsonOk(await authService.signupStudent(parsed.data), 201);

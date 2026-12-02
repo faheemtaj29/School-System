@@ -1,10 +1,18 @@
 #!/usr/bin/env node
 /*
- * Minimal migration runner for MongoDB.
+ * Database migration runner shipped inside every signed app release.
+ *
  * Commands:
- *   node scripts/migrations/run.js up
- *   node scripts/migrations/run.js status
+ *   node scripts/migrations/run.js check    Validate migration files without touching MongoDB.
+ *   node scripts/migrations/run.js status   Show applied and pending migrations.
+ *   node scripts/migrations/run.js up       Apply pending migrations in filename order.
+ *
+ * Migration files live in the release root's migrations/ directory. Use .cjs
+ * (or .js) files whose exported id is exactly the filename without its extension.
+ * The id is what the installed app's health check compares before it accepts a
+ * release, so a mismatch is treated as a broken release.
  */
+const crypto = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const mongoose = require("mongoose");
@@ -31,26 +39,43 @@ function loadEnvLocal(rootDir) {
 function listMigrationFiles(migrationsDir) {
   return fs
     .readdirSync(migrationsDir)
-    .filter((f) => f.endsWith(".js") && f !== "run.js")
+    .filter((f) => /\.(cjs|js)$/.test(f) && f !== "run.js")
     .sort();
 }
 
 function loadMigration(filePath) {
+  const base = path.basename(filePath).replace(/\.(cjs|js)$/, "");
+  if (!base || /[\s\\/]/.test(base)) throw new Error(`Invalid migration file name: ${path.basename(filePath)}`);
   const mod = require(filePath);
   if (!mod || typeof mod.up !== "function") {
     throw new Error(`Migration ${path.basename(filePath)} must export an up(db) function.`);
   }
-  const id = mod.id || path.basename(filePath, ".js");
+  if (mod.id && mod.id !== base) {
+    throw new Error(`Migration ${path.basename(filePath)} exports id "${mod.id}" but its filename is "${base}". They must match.`);
+  }
   return {
-    id,
+    id: base,
     description: mod.description || "",
     enabled: mod.enabled !== false,
     up: mod.up,
+    file: filePath,
+    checksum: crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex"),
   };
+}
+
+function loadMigrations(migrationsDir) {
+  const migrations = listMigrationFiles(migrationsDir).map((f) => loadMigration(path.join(migrationsDir, f)));
+  const seen = new Set();
+  for (const migration of migrations) {
+    if (seen.has(migration.id)) throw new Error(`Duplicate migration id: ${migration.id}`);
+    seen.add(migration.id);
+  }
+  return migrations;
 }
 
 async function ensureIndexes(db) {
   await db.collection(MIGRATION_COLLECTION).createIndex({ id: 1 }, { unique: true });
+  await db.collection(MIGRATION_COLLECTION).createIndex({ appliedAt: 1 });
 }
 
 async function status(db, migrationEntries) {
@@ -64,7 +89,7 @@ async function status(db, migrationEntries) {
   }
 
   console.log(`Applied: ${applied.length}`);
-  console.log(`Pending: ${migrationEntries.length - applied.length}`);
+  console.log(`Pending: ${migrationEntries.filter((m) => m.enabled && !appliedIds.has(m.id)).length}`);
 }
 
 async function runUp(db, migrationEntries) {
@@ -83,6 +108,8 @@ async function runUp(db, migrationEntries) {
     await db.collection(MIGRATION_COLLECTION).insertOne({
       id: m.id,
       description: m.description,
+      checksum: m.checksum,
+      release: process.env.SCHOOL_RELEASE_VERSION || null,
       appliedAt: new Date(),
     });
     console.log(`Applied ${m.id}`);
@@ -93,21 +120,24 @@ async function runUp(db, migrationEntries) {
 
 async function main() {
   const root = path.resolve(__dirname, "..", "..");
-  const migrationsDir = path.resolve(__dirname);
+  const migrationsDir = path.resolve(process.env.SCHOOL_MIGRATIONS_DIR || path.join(root, "migrations"));
   loadEnvLocal(root);
+
+  if (!fs.existsSync(migrationsDir)) throw new Error(`Missing migrations directory: ${migrationsDir}`);
+  const migrations = loadMigrations(migrationsDir);
+  const cmd = (process.argv[2] || "status").toLowerCase();
+  if (cmd === "check") {
+    console.log(`Migration check passed for ${migrations.length} file(s).`);
+    return;
+  }
+  if (!["up", "status"].includes(cmd)) {
+    throw new Error("Usage: node scripts/migrations/run.js [check|up|status]");
+  }
 
   const uri = process.env.MONGODB_URI;
   if (!uri) throw new Error("Missing MONGODB_URI. Set it in .env.local or environment.");
 
-  const cmd = (process.argv[2] || "status").toLowerCase();
-  if (!["up", "status"].includes(cmd)) {
-    throw new Error("Usage: node scripts/migrations/run.js [up|status]");
-  }
-
-  const files = listMigrationFiles(migrationsDir);
-  const migrations = files.map((f) => loadMigration(path.join(migrationsDir, f)));
-
-  await mongoose.connect(uri, { bufferCommands: false });
+  await mongoose.connect(uri, { bufferCommands: false, serverSelectionTimeoutMS: 15000 });
   const db = mongoose.connection.db;
   await ensureIndexes(db);
 
