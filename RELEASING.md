@@ -60,7 +60,7 @@ Update existing files in `D:\Sabaq-v0.1.9\` every release (do not create new ver
 
 - Source: replace the existing `Sabaq-School-Server-Source-0.1.9.zip` with the latest source snapshot (top-level `Sabaq-School-Server-X.Y.Z/` inside zip, exclude `node_modules`, `.git`, `.next*`, `dist`, `build`, `backups`, `storage`, `.vercel`, `coverage`, real env files/keys, and build logs).
 - Auto-update package: overwrite `school-update.json`, `school-update.sig`, `school-update.zip` from `dist/release/`.
-- Full installer (optional, if built): `Sabaq-School-Server-Setup-X.Y.Z-x64.exe` (from `deploy/windows/build.ps1` / Inno setup output). Build only on a machine with required signing keys and Inno Setup.
+- Full installer: build with `deploy/windows/build.ps1` (needs Inno Setup, MongoDB MSI+SHA256, release private key). Overwrite `Sabaq-School-Server-Setup-0.1.9-x64.exe` in `D:\Sabaq-v0.1.9\` with the new `deploy\windows\dist\SeekSchoolServer-Setup.exe` (keep same filename).
 
 After every release, save the source snapshot to:
 
