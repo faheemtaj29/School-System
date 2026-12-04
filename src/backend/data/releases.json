@@ -1,5 +1,21 @@
 [
   {
+    "version": "0.3.1",
+    "publishedAt": "2026-12-04T06:47:22Z",
+    "feature": "Attendance recovery keeps the class workspace usable during transient history or approved-leave failures and preserves saved roll-call rows.",
+    "bugFixes": [
+      "Daily register review no longer pushes the roll-call form out of view, saved sheets reopen safely, deleted student references cannot blank the page, and save failures are shown without losing the sheet."
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "publishedAt": "2026-12-03T18:57:10Z",
+    "feature": "School Operations Release.",
+    "bugFixes": [
+      "Verified signed baseline release."
+    ]
+  },
+  {
     "version": "0.2.11",
     "publishedAt": "2026-12-02T19:40:00Z",
     "feature": "Software Updates keeps the activation error visible after an automatic rollback and lets administrators retry the signed release.",
