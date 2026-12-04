@@ -10,7 +10,6 @@ type Syl = { _id?: string; classId: string; subjectId: string; academicYear: str
 type PaperQ = { text: string; options?: string[]; answer?: string; marks: number; source: string };
 type Paper = { school: string; className: string; subject: string; term: string; minutes: number; totalMarks: number; seed: number; fromBank: number; generated: number; sections: { title: string; instructions: string; questions: PaperQ[] }[] };
 type Plan = { topic: string; className: string; subject: string; minutes: number; unit: string; objectives: string[]; materials: string[]; steps: { min: number; title: string; detail: string }[]; assessment: string[]; answers: string[]; homework: string; differentiation: string };
-type DRow = { subjectId: string; subject: string; date: string; day: string; startTime: string; endTime: string };
 type Q = { _id: string; type: string; text: string; options?: string[]; answer?: string; marks: number; unit?: string; subjectId?: { name: string }; classId?: { name: string; section: string } };
 type Cov = { id: string; className: string; subject: string; done: number; total: number; due: number; behind: number; current: string };
 type Tutor = { top?: { unit: { title: string; idea: string; topics: string[] }; family: string; band: string }; also: { unit: { title: string }; family: string; band: string }[]; practice: { q: string; a: string }[]; lectures: { _id: string; title: string; recordingUrl?: string; meetingUrl?: string }[]; materials: { _id: string; title: string; url: string }[]; bank: { _id: string; text: string; answer?: string }[] };
@@ -132,7 +131,7 @@ export default function AcademicsPage() {
       {tab === "syllabus" ? <SyllabusTab key={syllabusRefresh} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} /> : null}
       {tab === "lesson" ? <LessonTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
       {tab === "paper" ? <PaperTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
-      {tab === "datesheet" ? <DateSheetTab picker={picker} classId={classId} run={run} busy={busy} setOk={setOk} q0={q0} /> : null}
+      {tab === "datesheet" ? <Panel title="Date sheet" exportable={false}><a className="btn-primary" href="/exams?tab=datesheet">Open Exam Center date sheet</a></Panel> : null}
       {tab === "bank" ? <BankTab picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} /> : null}
       {tab === "tutor" ? <TutorTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} /> : null}
     </>
@@ -536,65 +535,6 @@ function PaperTab({ picker, classId, subjectId, run, busy, q0 }: Common & { clas
               <ol>{s.questions.map((q, j) => <li key={j} style={{ whiteSpace: "pre-line", margin: "6px 0" }}>{q.text}{q.options ? <div className="muted">{q.options.map((o, k) => `(${"abcd"[k]}) ${o}`).join("   ")}</div> : null}{q.answer ? <div style={{ fontSize: 11, color: "var(--jade)" }}>Answer: {q.answer}</div> : null}</li>)}</ol>
             </div>
           ))}
-        </Panel>
-      ) : null}
-    </>
-  );
-}
-
-function DateSheetTab({ picker, classId, run, busy, setOk, q0 }: Common & { classId: string; setOk: (s: string) => void; q0: URLSearchParams | null }) {
-  const [start, setStart] = useState(() => new Date(Date.now() + 7 * 864e5).toISOString().slice(0, 10));
-  const [gap, setGap] = useState(1);
-  const [skipFriday, setSkipFriday] = useState(false);
-  const [times, setTimes] = useState({ startTime: "08:30", endTime: "11:00" });
-  const [sheet, setSheet] = useState<{ classId: string; className: string; rows: DRow[] } | null>(null);
-  useEffect(() => {
-    if (q0?.get("start")) setStart(q0.get("start")!);
-  }, [q0]);
-  async function draft() {
-    const d = await run(() => api<{ classId: string; className: string; rows: DRow[] }>({ action: "draft-datesheet", classId, start, gapDays: gap, skipFriday, ...times }));
-    if (d) setSheet(d);
-  }
-  async function save() {
-    if (!sheet) return;
-    const d = await run(() => api<{ filled: number }>({ action: "save-datesheet", classId: sheet.classId, rows: sheet.rows }));
-    if (d) setOk(`Saved to Exam Center: ${d.filled} paper date(s) filled. Subjects that already had a date were not changed.`);
-  }
-  function print() {
-    if (!sheet) return;
-    printHtml(`Date sheet ${sheet.className}`, `<h1>Date Sheet — ${esc(sheet.className)}</h1><br><table><tr><th>Date</th><th>Day</th><th>Subject</th><th>Time</th></tr>${sheet.rows.map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(r.day)}</td><td>${esc(r.subject)}</td><td>${esc(r.startTime)}–${esc(r.endTime)}</td></tr>`).join("")}</table>`);
-  }
-  return (
-    <>
-      <Panel title="Date sheet maker" exportable={false}>
-        <div className="form-grid">
-          {picker(false)}
-          <Field label="First paper on"><input className={inputClass} type="date" value={start} onChange={(e) => setStart(e.target.value)} /></Field>
-          <Field label="Days between papers"><select className={inputClass} value={gap} onChange={(e) => setGap(Number(e.target.value))}><option value={1}>Every day</option><option value={2}>Every 2nd day</option><option value={3}>Every 3rd day</option></select></Field>
-          <Field label="Starts at"><input className={inputClass} type="time" value={times.startTime} onChange={(e) => setTimes({ ...times, startTime: e.target.value })} /></Field>
-          <Field label="Ends at"><input className={inputClass} type="time" value={times.endTime} onChange={(e) => setTimes({ ...times, endTime: e.target.value })} /></Field>
-          <Field label="Fridays"><label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={skipFriday} onChange={(e) => setSkipFriday(e.target.checked)} /> No paper on Friday</label></Field>
-        </div>
-        <div className="row-actions" style={{ marginTop: 12 }}>
-          <button type="button" className="btn-primary" disabled={!classId || busy} onClick={draft}>Propose date sheet</button>
-          {sheet ? <><button type="button" className="btn-ghost" disabled={busy} onClick={save}>Save to Exam Center</button><button type="button" className="btn-ghost" onClick={print}>Print</button></> : null}
-        </div>
-      </Panel>
-      {sheet ? (
-        <Panel title={`Date sheet — ${sheet.className}`} meta={`${sheet.rows.length} PAPERS`}>
-          <table className="reg">
-            <thead><tr><th>Date</th><th>Day</th><th>Subject</th><th>Time</th></tr></thead>
-            <tbody>
-              {sheet.rows.map((r, i) => (
-                <tr key={r.subjectId}>
-                  <td><input className={inputClass} type="date" value={r.date} onChange={(e) => setSheet({ ...sheet, rows: sheet.rows.map((x, j) => (j === i ? { ...x, date: e.target.value, day: new Date(`${e.target.value}T00:00:00`).toLocaleDateString("en-GB", { weekday: "long" }) } : x)) })} /></td>
-                  <td>{r.day}</td>
-                  <td>{r.subject}</td>
-                  <td>{r.startTime}–{r.endTime}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
         </Panel>
       ) : null}
     </>

@@ -13,6 +13,7 @@ import { gradeFromPct, sumComponents } from "@/backend/lib/examMath";
 export { gradeFromPct, sumComponents };
 
 type HistoryActor = { name?: string };
+const independentExam = { sourceKey: { $not: /^(term:|online-paper:)/ } };
 
 function toPayload(data: ExamInput) {
   return {
@@ -65,8 +66,7 @@ export const examService = {
   async update(id: string, data: ExamInput, actor?: HistoryActor) {
     await dbConnect();
     const payload = { ...toPayload(data), teacherId: data.teacherId || null };
-    const item = await Exam.findByIdAndUpdate(
-      id,
+    const item = await Exam.findOneAndUpdate({ _id: id, ...independentExam },
       {
         $set: payload,
         $push: {
@@ -95,7 +95,7 @@ export const examService = {
 
   async remove(id: string) {
     await dbConnect();
-    const item = await Exam.findByIdAndDelete(id);
+    const item = await Exam.findOneAndDelete({ _id: id, ...independentExam });
     if (!item) throw new ServiceError("NOT_FOUND", "Exam not found", 404);
     return { ok: true };
   },
@@ -153,6 +153,7 @@ export const examService = {
           classId: input.classId,
           subjectId: sub.subjectId,
           examType: input.examType,
+          ...independentExam,
           title,
         },
         {

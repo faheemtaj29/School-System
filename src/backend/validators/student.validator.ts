@@ -16,7 +16,7 @@ export const studentSchema = z.object({
   lastName: z.string().default(""),
   email: z.string().email().optional().or(z.literal("")),
   phone: z.string().optional(),
-  gender: z.enum(["male", "female", "other"]).optional(),
+  gender: z.enum(["male", "female", "other", ""]).optional(),
   dateOfBirth: z.string().optional(),
   address: z.string().optional(),
   classId: z.string().min(1, "Class is required"),

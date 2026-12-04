@@ -5,7 +5,7 @@ import { dbConnect } from "@/backend/config/database";
 import { Staff } from "@/backend/models/Staff";
 import { ServiceError } from "@/backend/types";
 import { parseOptionalDate } from "@/backend/lib/http";
-import type { StaffInput } from "@/backend/validators/auth.validator";
+import type { StaffInput, StaffUpdateInput } from "@/backend/validators/auth.validator";
 import { numberingService } from "@/backend/services/numbering.service";
 import { accountingService } from "@/backend/services/accounting.service";
 import { LeaveRequest, Payslip } from "@/backend/models/HR";
@@ -41,17 +41,21 @@ export const staffService = {
     });
   },
 
-  async update(id: string, data: StaffInput) {
+  async update(id: string, data: StaffUpdateInput) {
     await dbConnect();
+    const { clearFields = [], ...details } = data;
+    const payload = {
+      ...details,
+      email: details.email.toLowerCase(),
+      joinDate: parseOptionalDate(details.joinDate),
+      branchCode: details.branchCode ? details.branchCode.toUpperCase() : undefined,
+    };
+    const clear = Object.fromEntries(clearFields.map((key) => [key, 1]));
+    for (const key of clearFields) delete payload[key];
     const item = await Staff.findByIdAndUpdate(
       id,
-      {
-        ...data,
-        email: data.email.toLowerCase(),
-        joinDate: parseOptionalDate(data.joinDate),
-        branchCode: data.branchCode ? data.branchCode.toUpperCase() : undefined,
-      },
-      { new: true }
+      { $set: payload, $unset: clear },
+      { returnDocument: "after", runValidators: true }
     );
     if (!item) throw new ServiceError("NOT_FOUND", "Staff member not found", 404);
     return item;

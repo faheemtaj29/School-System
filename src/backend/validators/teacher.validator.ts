@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TEACHER_CLEARABLE_FIELDS } from "@/lib/people-form-fields";
 
 export const teacherSchema = z.object({
   employeeId: z.string().optional().or(z.literal("")),
@@ -45,3 +46,7 @@ export const teacherSchema = z.object({
 });
 
 export type TeacherInput = z.infer<typeof teacherSchema>;
+export const teacherUpdateSchema = teacherSchema.extend({
+  clearFields: z.array(z.enum(TEACHER_CLEARABLE_FIELDS)).optional(),
+});
+export type TeacherUpdateInput = z.infer<typeof teacherUpdateSchema>;

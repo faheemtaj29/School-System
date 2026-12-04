@@ -10,3 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Release process
 For any change that must reach installed schools (UI, features, security, DB migrations, updater/runtime), follow [RELEASING.md](RELEASING.md). Do not patch installed servers manually; ship a signed release.
+
+Own each requested improvement through release. Finish and verify the change, update the version and release notes, run the release checks, and publish the signed GitHub release. Verify the matching installer, complete source ZIP, and signed update files in `D:\Sabaq-v0.1.9\`, then confirm the published version and test installation health. A local build or GitHub draft is an intermediate result. If a required step is blocked, report the exact blocker and what remains.
+
+The owner has authorized routine stable publication of new signed updates to `faheemtaj29/School-System` and refreshing the matching D: artifacts. Proceed without asking for publication confirmation on each update. If a disposable Windows test environment is unavailable, complete the packaged checks and isolated upgrade with data preservation before publishing, and explicitly report the pending Windows installer and service checks. Failed checks must be investigated before publication.

@@ -55,6 +55,7 @@ async function progressInfo(data: string | undefined) {
   if (!phase || !Number.isFinite(changedAt)) return null;
   return {
     phase,
+    failedPhase: updatePhases.find((item) => item === status?.failedPhase) ?? null,
     version: typeof status.version === "string" && releaseVersion.test(status.version) ? status.version as string : null,
     changedAt: new Date(changedAt).toISOString(),
     message: typeof status.message === "string" && status.message ? status.message.slice(0, 300) : null,

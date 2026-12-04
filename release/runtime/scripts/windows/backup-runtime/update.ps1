@@ -16,6 +16,7 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
     return $LASTEXITCODE
 }
 
+$script:LastUpdatePhase = ''
 function Write-UpdateProgress([string]$Phase, [string]$Version = '', [string]$Message = '') {
     try {
         $payload = @{
@@ -24,6 +25,8 @@ function Write-UpdateProgress([string]$Phase, [string]$Version = '', [string]$Me
             changedAt = [DateTime]::UtcNow.ToString('o')
         }
         if ($Message) { $payload.message = $Message.Substring(0, [Math]::Min(300, $Message.Length)) }
+        if ($Phase -eq 'failed' -and $script:LastUpdatePhase) { $payload.failedPhase = $script:LastUpdatePhase }
+        if ($Phase -ne 'failed') { $script:LastUpdatePhase = $Phase }
         Write-Atomic (Join-Path $PointerDirectory 'update-progress.json') ($payload | ConvertTo-Json -Compress)
     } catch {
         # Status reporting must never block a verified update or its recovery.
@@ -77,6 +80,7 @@ $script:ManagedRuntimeFiles = @(
     @{ Path = 'backup-runtime\pc-backup.ps1'; MaxBytes = 128KB; PowerShell = $true },
     @{ Path = 'backup-runtime\Open-PCBackupFolder.ps1'; MaxBytes = 128KB; PowerShell = $true },
     @{ Path = 'backup-runtime\rollback.ps1'; MaxBytes = 128KB; PowerShell = $true },
+    @{ Path = 'backup-runtime\restore.ps1'; MaxBytes = 128KB; PowerShell = $true },
     @{ Path = 'backup-runtime\update.ps1'; MaxBytes = 128KB; PowerShell = $true },
     @{ Path = 'backup-runtime\maintenance.ps1'; MaxBytes = 128KB; PowerShell = $true }
 )
@@ -219,16 +223,38 @@ function New-UpdateBackup([string]$Version) {
     return $backup
 }
 
+function Restore-UpdateBackup([string]$Backup) {
+    $archive = Join-Path $Backup 'mongo.archive.gz'
+    if (!(Test-Path -LiteralPath (Join-Path $Backup 'complete.txt') -PathType Leaf) -or
+        !(Test-Path -LiteralPath $archive -PathType Leaf) -or (Get-Item -LiteralPath $archive).Length -eq 0) {
+        throw "Rollback database backup is incomplete: $Backup"
+    }
+    $config = Join-Path $Backup 'restore-config.yml'
+    try {
+        Write-Atomic $config ("uri: " + ((Get-LocalMongoUri) | ConvertTo-Json -Compress))
+        $restore = Invoke-Native (Join-Path $Runtime 'mongorestore.exe') @("--config=$config", "--archive=$archive", '--gzip', '--drop')
+        if ($restore) { throw "Database rollback restore failed with exit code $restore." }
+    } finally {
+        if (Test-Path -LiteralPath $config) { Remove-Item -LiteralPath $config -Force }
+    }
+    Write-ServerLog "Restored verified database backup: $Backup"
+}
+
 function Repair-InterruptedUpdate {
     if (!(Test-Path -LiteralPath $Journal)) { return }
     $record = Get-Content -LiteralPath $Journal -Raw | ConvertFrom-Json
     $null = Convert-Version $record.previous
     $null = Convert-Version $record.candidate
     Stop-App
+    # Migrations run before activation; undo any partial/applied migration from the verified snapshot.
+    if ($record.phase -in 'migrating', 'activating') {
+        if (!$record.PSObject.Properties['backup'] -or !$record.backup) { throw 'Rollback requires the pre-update database backup.' }
+        Restore-UpdateBackup ([string]$record.backup)
+    }
     Write-Atomic $Active $record.previous
     Start-Service -Name $AppService
     Wait-App $record.previous
-    if ($record.phase -eq 'activating') {
+    if ($record.phase -in 'migrating', 'activating') {
         Write-Atomic (Join-Path $State 'rejected.txt') $record.candidate
         Write-ServerLog "Candidate $($record.candidate) quarantined."
     }
@@ -302,6 +328,7 @@ function Install-Package([string]$Folder, [switch]$Initial, [string]$ExpectedVer
             $backup = New-UpdateBackup $current
             Write-ServerLog "Backup completed: $backup"
             $record.phase = 'migrating'
+            $record.backup = $backup
             Write-Atomic $Journal ($record | ConvertTo-Json -Compress)
             Invoke-ReleaseMigrations $destination $info.version
             Install-ManagedRuntime $destination
@@ -318,9 +345,11 @@ function Install-Package([string]$Folder, [switch]$Initial, [string]$ExpectedVer
         } catch {
             $failure = $_
             Repair-InterruptedUpdate
-            Write-UpdateProgress 'failed' $info.version $failure.Exception.Message
             throw $failure
         }
+    } catch {
+        Write-UpdateProgress 'failed' $info.version $_.Exception.Message
+        throw
     } finally {
         try {
             Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction Stop

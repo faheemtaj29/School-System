@@ -31,10 +31,17 @@ function timeToMinutes(value?: string | null) {
   return hh * 60 + mm;
 }
 
-export function validateRows(rows: ExamScheduleInput["rows"], term: { startDate: Date; endDate: Date }) {
+export function validateRows(
+  rows: ExamScheduleInput["rows"],
+  term: { startDate: Date; endDate: Date },
+  status: ExamScheduleInput["status"] = "draft",
+) {
   const subjectSet = new Set<string>();
 
   for (const row of rows) {
+    if (status === "published" && (!row.examDate || !row.startTime || !row.endTime)) {
+      throw new ServiceError("VALIDATION", "Every paper needs a date, start time and end time before publishing", 400);
+    }
     if (subjectSet.has(row.subjectId)) {
       throw new ServiceError("VALIDATION", "Duplicate subject in exam schedule", 400);
     }
@@ -81,7 +88,7 @@ export function validateRows(rows: ExamScheduleInput["rows"], term: { startDate:
     for (let j = i + 1; j < rows.length; j += 1) {
       const a = rows[i];
       const b = rows[j];
-      if (!a.examDate || !b.examDate || a.examDate !== b.examDate) continue;
+      if (!a.examDate || !b.examDate || a.examDate.slice(0, 10) !== b.examDate.slice(0, 10)) continue;
       const aStart = timeToMinutes(a.startTime);
       const aEnd = timeToMinutes(a.endTime);
       const bStart = timeToMinutes(b.startTime);
@@ -279,7 +286,7 @@ export const examWorkflowService = {
         ? data.rows
         : await classSubjectRows(data.classId, fallbackMarks);
 
-    validateRows(rows, { startDate: term.startDate, endDate: term.endDate });
+    validateRows(rows, { startDate: term.startDate, endDate: term.endDate }, data.status);
 
     const subjectIds = rows.map((r) => r.subjectId);
     const count = await Subject.countDocuments({ _id: { $in: subjectIds } });
@@ -317,7 +324,7 @@ export const examWorkflowService = {
     if (!term) throw new ServiceError("NOT_FOUND", "Exam term not found", 404);
 
     const rows = data.rows;
-    validateRows(rows, { startDate: term.startDate, endDate: term.endDate });
+    validateRows(rows, { startDate: term.startDate, endDate: term.endDate }, data.status);
 
     const item = await ExamSchedule.findByIdAndUpdate(
       id,

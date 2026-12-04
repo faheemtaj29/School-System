@@ -1,11 +1,19 @@
-const CACHE = "seek-school-shell-v1";
-const STATIC = ["/", "/login", "/manifest.webmanifest"];
-self.addEventListener("install", (event) => event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(STATIC)).then(() => self.skipWaiting())));
-self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+const LEGACY_CACHE = "seek-school-shell-v1";
+
+self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => {
+  event.waitUntil(caches.delete(LEGACY_CACHE).then(() => self.clients.claim()));
+});
+
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
-  // Never cache API calls, authenticated pages, uploaded files, or financial/student data.
-  if (new URL(request.url).pathname.startsWith("/api/") || request.headers.has("authorization")) return;
-  event.respondWith(fetch(request).catch(() => caches.match(request).then((saved) => saved || caches.match("/login"))));
+  const url = new URL(request.url);
+  if (request.method !== "GET" || request.mode !== "navigate" || url.origin !== self.location.origin ||
+      url.pathname.startsWith("/api/") || url.pathname.startsWith("/uploads/")) return;
+
+  // Authenticated navigations can redirect. Keep all school HTML out of the offline cache.
+  event.respondWith(fetch(request).catch(() => new Response(
+    "Sabaq School server is unavailable. Check your connection and reload this page.",
+    { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } },
+  )));
 });

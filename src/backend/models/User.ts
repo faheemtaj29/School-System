@@ -11,6 +11,8 @@ export interface IUser {
   isOwner?: boolean;
   phone?: string;
   isActive: boolean;
+  /** Incremented whenever credentials change; invalidates every older session. */
+  tokenVersion: number;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +31,7 @@ const UserSchema = new Schema<IUser>(
     isOwner: { type: Boolean, default: false },
     phone: String,
     isActive: { type: Boolean, default: true },
+    tokenVersion: { type: Number, default: 0, min: 0 },
   },
   { timestamps: true }
 );

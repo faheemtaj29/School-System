@@ -82,8 +82,22 @@ function Invoke-GitHubRelease([switch]$Force) {
     # improve its own downloads; older releases fall back to the installed runtime copy.
     $github = Join-Path $Releases "$activeVersion\scripts\windows\github-release.mjs"
     if (!(Test-Path -LiteralPath $github)) { $github = Join-Path $Runtime 'github-release.mjs' }
-    $latest = & $Node $github latest
-    if ($LASTEXITCODE) { throw 'GitHub release check failed; will retry.' }
+    $previousErrorAction = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $latestOutput = @(& $Node $github latest 2>&1)
+        $exitCode = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $previousErrorAction }
+    if ($exitCode) {
+        $detail = (($latestOutput | ForEach-Object { ([string]$_).Trim() } | Where-Object { $_ }) -join ' ')
+        $detail = ($detail -replace '[\r\n\t]+', ' ').Trim()
+        if (!$detail) { $detail = "Node exited with code $exitCode and returned no error detail." }
+        $detail = $detail.Substring(0, [Math]::Min(240, $detail.Length))
+        Write-ServerLog "GitHub release lookup failed (exit code $exitCode): $detail"
+        throw "GitHub release check failed (exit code $exitCode): $detail"
+    }
+    $latest = ($latestOutput | ForEach-Object { [string]$_ }) -join ''
+    $latest = $latest.Trim()
     if (!$latest) { Clear-PendingUpdate; Write-UpdateProgress 'idle'; return }
     $version = Convert-Version $latest
     $hold = Join-Path $State 'rollback-hold.txt'

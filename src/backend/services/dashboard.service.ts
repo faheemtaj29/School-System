@@ -15,6 +15,7 @@ import { Course, Diploma, Enrollment, Lecture } from "@/backend/models/ELearning
 import { LeaveRequest, Payslip } from "@/backend/models/HR";
 import { InventoryItem } from "@/backend/models/Inventory";
 import { WorkflowInstance } from "@/backend/models/Platform";
+import { Admission } from "@/backend/models/Site";
 import { noticeService } from "@/backend/services/notice.service";
 import type { SessionUser } from "@/backend/types";
 
@@ -93,7 +94,7 @@ async function attentionItems(
   );
   const markedClasses = new Set(todaySheets.map((s) => String(s.classId)));
 
-  const [absentStudents, defaulters, pendingLeaves, pendingApprovals, lowStock] = await Promise.all([
+  const [absentStudents, defaulters, pendingLeaves, pendingApprovals, lowStock, newAdmissions] = await Promise.all([
     absentIds.length
       ? Student.find({ _id: { $in: absentIds.slice(0, 6) } })
           .select("firstName lastName admissionNo classId")
@@ -121,6 +122,7 @@ async function attentionItems(
     LeaveRequest.countDocuments({ status: "pending" }),
     WorkflowInstance.countDocuments({ status: "pending" }),
     InventoryItem.countDocuments({ $expr: { $lte: ["$quantity", "$reorderLevel"] } }),
+    Admission.countDocuments({ status: "new" }),
   ]);
 
   return {
@@ -141,6 +143,7 @@ async function attentionItems(
     pendingLeaves,
     pendingApprovals,
     lowStock,
+    newAdmissions,
   };
 }
 

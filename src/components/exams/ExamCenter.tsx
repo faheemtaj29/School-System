@@ -449,6 +449,13 @@ function DateSheetStep({
           {historyClasses.map((item) => (
             <div className="fee-row" key={item.classId}>
               <span>{item.classLabel}</span>
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => openPrint(`/print/date-sheet?termId=${encodeURIComponent(termId)}&classIds=${encodeURIComponent(item.classId)}`)}
+              >
+                Print saved date sheet
+              </button>
               <SetupHistory
                 url={`/api/exams/center/datesheets/history?termId=${encodeURIComponent(termId)}&classId=${encodeURIComponent(item.classId)}`}
                 label="View versions"
@@ -836,8 +843,10 @@ function gradeOf(percent: number) {
 }
 
 /** Marks entry by class register, paper or student. */
-function MarksStep({ termId, overview, isAdmin, reload }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void }) {
-  const [by, setBy] = useState<"register" | "subject" | "student">("register");
+type PaperTarget = { termId: string; classId: string; subjectId: string };
+
+function MarksStep({ termId, overview, isAdmin, reload, paperTarget }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void; paperTarget?: PaperTarget }) {
+  const [by, setBy] = useState<"register" | "subject" | "student">(paperTarget ? "subject" : "register");
   return (
     <div className="stack-lg">
       <div className="chips">
@@ -860,7 +869,7 @@ function MarksStep({ termId, overview, isAdmin, reload }: { termId: string; over
       {by === "register" ? (
         <ResultRegister key={termId} termId={termId} classes={overview?.classes || []} reload={reload} />
       ) : by === "subject" ? (
-        <SubjectMarks termId={termId} overview={overview} isAdmin={isAdmin} reload={reload} />
+        <SubjectMarks termId={termId} overview={overview} isAdmin={isAdmin} reload={reload} paperTarget={paperTarget} />
       ) : (
         <StudentMarks termId={termId} overview={overview} reload={reload} />
       )}
@@ -1161,11 +1170,11 @@ function StudentMarks({ termId, overview, reload }: { termId: string; overview: 
   );
 }
 
-function SubjectMarks({ termId, overview, isAdmin, reload }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void }) {
+function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { termId: string; overview: Overview | null; isAdmin: boolean; reload: () => void; paperTarget?: PaperTarget }) {
   const classes = overview?.classes || [];
   const [reason, setReason] = useState("");
-  const [classId, setClassId] = useState("");
-  const [subjectId, setSubjectId] = useState("");
+  const [classId, setClassId] = useState(paperTarget?.classId ?? "");
+  const [subjectId, setSubjectId] = useState(paperTarget?.subjectId ?? "");
   const [sheet, setSheet] = useState<MarksSheet | null>(null);
   const [editingHeads, setEditingHeads] = useState(false);
   const [headDraft, setHeadDraft] = useState<Component[]>([]);
@@ -1808,6 +1817,34 @@ function ResultsStep({ termId, overview, isAdmin, reload }: { termId: string; ov
 
 export type ExamStep = "datesheet" | "slips" | "marks" | "results";
 
+function PublishedDateSheets({ termId, overview }: { termId: string; overview: Overview | null }) {
+  if (!termId) return <EmptyState message="Select an exam term to see its published papers." />;
+  if (!overview || overview.term._id !== termId) return <p role="status">Loading date sheets…</p>;
+  const classes = overview.classes.filter(cls => cls.status === "published");
+  if (!classes.length) return <EmptyState message="There are no published papers assigned to you in this term." />;
+  return (
+    <Panel title="Published date sheets">
+      {classes.map(cls => (
+        <div key={cls.classId}>
+          <h3>{cls.classLabel}</h3>
+          <div className="table-scroll">
+            <table className="reg">
+              <thead><tr><th scope="col">Subject</th><th scope="col">Date</th><th scope="col">Time</th></tr></thead>
+              <tbody>{cls.subjects.filter(paper => paper.examDate).map(paper => (
+                <tr key={paper._id}>
+                  <td>{paper.name}</td>
+                  <td>{new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" }).format(new Date(paper.examDate!))}</td>
+                  <td>{[paper.startTime, paper.endTime].filter(Boolean).join(" – ")}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        </div>
+      ))}
+    </Panel>
+  );
+}
+
 const STEPS: { key: ExamStep; label: string; sub: string }[] = [
   { key: "datesheet", label: "Date Sheet", sub: "Classes → subjects → dates" },
   { key: "slips", label: "Roll No Slips", sub: "Roll numbers & print" },
@@ -1815,7 +1852,7 @@ const STEPS: { key: ExamStep; label: string; sub: string }[] = [
   { key: "results", label: "Result Cards", sub: "Cards, positions, sheet" },
 ];
 
-export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s: ExamStep) => void; role: string }) {
+export function ExamCenter({ step, onStep, role, paperTarget }: { step: ExamStep; onStep: (s: ExamStep) => void; role: string; paperTarget?: PaperTarget }) {
   const isAdmin = role === "admin";
   const [terms, setTerms] = useState<TermOption[]>([]);
   const [termId, setTermId] = useState("");
@@ -1824,8 +1861,8 @@ export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s:
   const loadTerms = useCallback(async () => {
     const data = await call<{ terms: TermOption[] }>("/api/exams/terms").catch(() => ({ terms: [] }));
     setTerms(data.terms);
-    setTermId((current) => current || data.terms.find((t) => t.status === "active")?._id || data.terms[0]?._id || "");
-  }, []);
+    setTermId((current) => current || data.terms.find((t) => t._id === paperTarget?.termId)?._id || data.terms.find((t) => t.status === "active")?._id || data.terms[0]?._id || "");
+  }, [paperTarget?.termId]);
 
   const loadOverview = useCallback(async () => {
     if (!termId) return setOverview(null);
@@ -1844,12 +1881,11 @@ export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s:
   }, [loadOverview]);
 
   const term = useMemo(() => terms.find((t) => t._id === termId), [terms, termId]);
-  const visibleSteps = isAdmin ? STEPS : STEPS.filter((s) => s.key !== "datesheet");
 
   return (
     <div className="stack-lg">
       <div className="ec-steps">
-        {visibleSteps.map((s, i) => (
+        {STEPS.map((s, i) => (
           <Fragment key={s.key}>
             <button type="button" aria-pressed={step === s.key} className={`ec-step${step === s.key ? " on" : ""}`} onClick={() => onStep(s.key)}>
               <span className="ec-step-n">{i + 1}</span>
@@ -1875,8 +1911,9 @@ export function ExamCenter({ step, onStep, role }: { step: ExamStep; onStep: (s:
       {step === "datesheet" && isAdmin ? (
         <DateSheetStep termId={termId} term={term} historyClasses={overview?.classes || []} onSaved={loadOverview} />
       ) : null}
+      {step === "datesheet" && !isAdmin ? <PublishedDateSheets termId={termId} overview={overview} /> : null}
       {step === "slips" ? <SlipsStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
-      {step === "marks" ? <MarksStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
+      {step === "marks" ? <MarksStep key={termId} termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} paperTarget={paperTarget?.termId === termId ? paperTarget : undefined} /> : null}
       {step === "results" ? <ResultsStep termId={termId} overview={overview} isAdmin={isAdmin} reload={loadOverview} /> : null}
     </div>
   );

@@ -14,11 +14,14 @@ const host = process.env.SCHOOL_SERVER_HOST || "127.0.0.1";
 const args = action === "build"
   ? [nextBin, "build", "--webpack"]
   : [nextBin, "start", "--hostname", host, "--port", process.argv[3] || "3002"];
+const buildEnv = action === "build"
+  ? { MONGODB_URI: "mongodb://127.0.0.1:1/school_build?serverSelectionTimeoutMS=500" }
+  : {};
 const child = spawn(process.execPath, args, {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
   // Never reuse the interactive/dev build output. Windows may keep that folder
   // locked after an interrupted build; production gets its own clean artifact.
-  env: { ...process.env, SCHOOL_DEV_DIST_DIR: ".next-production" },
+  env: { ...process.env, ...buildEnv, SCHOOL_DEV_DIST_DIR: ".next-production" },
   stdio: "inherit",
 });
 child.on("error", (error) => { console.error(error); process.exitCode = 1; });

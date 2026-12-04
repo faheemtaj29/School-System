@@ -25,6 +25,8 @@ const eslintConfig = defineConfig([
     "build/**",
     // Signed release build output (built JS, not source).
     "dist/**",
+    "deploy/windows/dist/**",
+    "deploy/windows/stage/**",
     "next-env.d.ts",
   ]),
 ]);

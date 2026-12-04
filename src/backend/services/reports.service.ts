@@ -81,7 +81,10 @@ export const reportsService = {
 
   async staffDirectory() {
     await dbConnect();
-    return Teacher.find().sort({ firstName: 1 }).lean();
+    // Directory data only; never expose salary, bank, CNIC, tax or emergency-contact fields.
+    return Teacher.find().sort({ firstName: 1 })
+      .select("employeeId firstName lastName email phone photoUpdatedAt branchCode subjects classes status")
+      .lean();
   },
 
   async classStrength() {

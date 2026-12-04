@@ -27,7 +27,7 @@ type UpdateInfo = {
   installedVersion: string | null;
   schedule: Schedule | null;
   rollback?: { previous: string | null; held: string | null; result?: string; pending: boolean } | null;
-  progress?: { phase: UpdatePhase; version: string | null; changedAt: string; message?: string | null } | null;
+  progress?: { phase: UpdatePhase; version: string | null; changedAt: string; message?: string | null; failedPhase?: UpdatePhase | null } | null;
   download?: { downloaded: number; total: number } | null;
   autoInstall?: AutoInstall | null;
   latestVersion?: string;
@@ -387,7 +387,10 @@ export function SoftwareUpdates() {
         <div role="status">{describeCheck(info)}</div>
         {pauseMessage && <div role="status">{pauseMessage}</div>}
         {info.progress?.message && (phase === "failed" || phase === "retry") && (
-          <div role="alert" className="alert err">Update detail: {info.progress.message}</div>
+          <div role="alert" className="alert err">
+            {info.progress.failedPhase ? `Failed at: ${progressLabels[info.progress.failedPhase]}. ` : ""}
+            {info.progress.message}
+          </div>
         )}
         {canInstall && !autoInstall?.installAt && (
           <div className="muted">

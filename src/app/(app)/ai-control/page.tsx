@@ -21,15 +21,20 @@ export default function AiControlPage() {
   const [error, setError] = useState("");
   const [testing, setTesting] = useState(false);
   const [installing, setInstalling] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [testResult, setTestResult] = useState<{ healthy: boolean; latencyMs?: number; coldLatencyMs?: number; warmLatencyMs?: number; message: string }>();
   const load = async () => {
+    setRefreshing(true);
     try {
       const response = await fetch("/api/assistant/analytics");
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Could not load AI analytics");
       setData(body);
+      setError("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not load AI analytics");
+    } finally {
+      setRefreshing(false);
     }
   };
   useEffect(() => { void load(); }, []);
@@ -60,6 +65,7 @@ export default function AiControlPage() {
     {error ? <p role="alert" className="alert err">{error}</p> : null}
     {!data ? <p>Loading AI analytics.</p> : <>
       <Panel title="Model status" meta={data.status.ai ? "READY" : data.status.status.toUpperCase()} exportable={false}>
+        <button type="button" className="btn secondary" disabled={refreshing} onClick={() => void load()}>{refreshing ? "Refreshing…" : "Refresh AI status and reports"}</button>
         <p>{data.status.ai ? `Local model ${data.status.model || ""} is available${data.status.api ? ` through ${data.status.api} API` : ""}.${data.status.queue ? ` AI queue: ${data.status.queue.active} running, ${data.status.queue.waiting} waiting (limit ${data.status.queue.concurrency}).` : ""}` : data.status.status === "not_configured" ? "No local model is configured. The assistant is using rules and approved school sources." : `${data.status.reason || "The configured model is not currently available."} The assistant remains in safe school-data mode.`}</p>
         {!data.status.configured ? <p className="muted">Local AI is off. Set <code>AI_ASSISTANT_MODEL</code> and <code>AI_ASSISTANT_LOCAL_PORT</code> (or <code>AI_ASSISTANT_BASE_URL</code>) in the server environment and restart it. Until then the assistant answers only from this school&apos;s rules and approved sources.</p> : null}
         {data.status.status === "model_missing" ? <><p className="muted">The configured model {data.status.model || ""} is not installed on the local AI server. Install it first, then run the live test.</p><button type="button" className="btn secondary" disabled={installing} onClick={() => void installModel()}>{installing ? "Installing model…" : "Install configured model"}</button></> : null}
@@ -72,7 +78,7 @@ export default function AiControlPage() {
       <Panel title="Most requested school functions" exportable={false}>
         {data.requests.length ? <table className="reg"><thead><tr><th>Function</th><th>Requests</th></tr></thead><tbody>{data.requests.map((item) => <tr key={item.skill}><td>{item.skill}</td><td>{item.count}</td></tr>)}</tbody></table> : <EmptyState message="No assistant activity recorded yet." />}
       </Panel>
-      <Panel title="Local model failures" meta={`${data.summary.modelFailures} IN LAST 7 DAYS`} exportable={false}>
+      <Panel title="Local model failures" meta={`${data.summary.modelFailures} IN LAST 7 DAYS · LATEST ${Math.min(data.modelFailures.length, 20)}`} exportable={false}>
         {data.modelFailures.length ? <table className="reg"><thead><tr><th>Question</th><th>Issue</th><th>Role</th><th>When</th></tr></thead><tbody>{data.modelFailures.map((item, index) => <tr key={index}><td>{item.question}</td><td><strong>{item.status}</strong><br /><small>{item.error}</small></td><td>{item.role}</td><td>{format(item.at)}</td></tr>)}</tbody></table> : <EmptyState message="No empty replies or local-model failures in the last 7 days." />}
       </Panel>
       <Panel title="AI knowledge sources" meta={`${data.documents.length} DOCUMENTS`} exportable={false}>
@@ -89,10 +95,10 @@ export default function AiControlPage() {
       <Panel title="AI action audit trail" meta={`${data.actions.filter((item) => item.status === "pending").length} PENDING`} exportable={false}>
         {data.actions.length ? <table className="reg"><thead><tr><th>Prepared action</th><th>Role</th><th>Status</th><th>When</th><th>Outcome</th></tr></thead><tbody>{data.actions.map((item) => <tr key={item.id}><td><strong>{item.label}</strong><br /><small>{item.kind}</small></td><td>{item.role}</td><td>{item.status}</td><td>{format(item.completedAt || item.confirmedAt || item.at)}</td><td>{item.error || item.result || (item.status === "pending" ? `Waiting until ${format(item.expiresAt)}` : "-")}</td></tr>)}</tbody></table> : <EmptyState message="No AI action has been prepared yet." />}
       </Panel>
-      <Panel title="Unanswered questions — add a skill, source or better phrase" exportable={false}>
+      <Panel title={`Unanswered questions — latest ${Math.min(data.unanswered.length, 20)} of ${data.summary.failed}`} exportable={false}>
         {data.unanswered.length ? <table className="reg"><thead><tr><th>Question</th><th>Role</th><th>When</th></tr></thead><tbody>{data.unanswered.map((item, index) => <tr key={index}><td>{item.question}</td><td>{item.role}</td><td>{format(item.at)}</td></tr>)}</tbody></table> : <EmptyState message="No unanswered questions in the last 7 days." />}
       </Panel>
-      <Panel title="Answers marked not helpful" exportable={false}>
+      <Panel title={`Answers marked not helpful — latest ${Math.min(data.negative.length, 20)} of ${data.summary.negative}`} exportable={false}>
         {data.negative.length ? <table className="reg"><thead><tr><th>Question</th><th>Skill</th><th>Role</th><th>When</th></tr></thead><tbody>{data.negative.map((item, index) => <tr key={index}><td>{item.question}</td><td>{item.skill || "-"}</td><td>{item.role}</td><td>{format(item.at)}</td></tr>)}</tbody></table> : <EmptyState message="No negative feedback in the last 7 days." />}
       </Panel>
     </>}

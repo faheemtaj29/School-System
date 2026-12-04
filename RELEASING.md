@@ -19,6 +19,7 @@ This is the authoritative process for shipping any change to installed school se
   - Keep it idempotent. Use indexes, additive fields, backfills with guards. Do not drop collections/tables blindly.
   - Example: `migrations/20261202_001_release_audit.cjs`
 - If you add a critical route/file/startup marker, update `release/required-features.json`.
+- The complete source ZIP uses current working-tree contents for Git-tracked paths and new, non-ignored files in the application, release tooling, and migration source paths. Renames appear at their new paths and deleted files stay out. Stage new files in custom source folders so the exporter includes them. Untracked root-level scratch files, uploads, and local configuration stay out.
 
 ## 2. Bump release notes
 
@@ -43,6 +44,14 @@ node scripts/migrations/run.js check
 
 All must pass. Fix failures; do not bypass gates.
 
+Check a changed full installer on a clean Windows test machine before giving it to schools. Use a separate disposable installation of the previous release for the signed upgrade test. After each install or upgrade, run this read-only check in Administrator PowerShell:
+
+```powershell
+.\deploy\windows\Test-InstalledRelease.ps1 -Version X.Y.Z
+```
+
+This checks the actual running Windows services, database connection, migration count, maintenance task and deployed updater scripts. The packaged login smoke test runs without the Windows installer or a school database. For an upgrade test, confirm that a sample account and record created before the upgrade are still present afterward.
+
 ## 4. Publish the signed release
 
 ```powershell
@@ -50,19 +59,19 @@ $env:Path += ';C:\Program Files\GitHub CLI'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\Publish-Release.ps1
 ```
 
-The script checks source, runs typecheck/tests, builds production, builds the signed update package, verifies the extracted package, smoke-tests the packaged server, uploads `school-update.json/.sig/.zip` to GitHub Releases, then publishes the release.
+The script checks source, runs lint, typecheck, unit tests, dependency advisories and migration checks, then builds and verifies the signed package. Before building the full installer, it tests the packaged login page, first-admin setup, core module reads, and representative form saves and edits by checking their stored fields in an isolated MongoDB. It checks the three uploaded GitHub draft assets against their local hashes and refreshes the verified EXE, source ZIP and update files in the D: release folder before publishing the draft as stable. CI verifies candidates without publishing a stable release, since D: belongs to the Windows release machine.
 
-Required on the release machine: Node/npm, GitHub CLI logged in, release signing key configured by `deploy/windows/Publish-Release.ps1`, and `rclone.exe` matching `release/runtime/runtime.json`.
+Required on the release machine: Node/npm, GitHub CLI logged in, Inno Setup 6, the Sabaq bootstrap runtime, the configured signing key and pinned `rclone.exe`, and write access to `D:\Sabaq-v0.1.9\`.
 
 ## 5. Save release artifacts (always)
 
-Update existing files in `D:\Sabaq-v0.1.9\` every release (do not create new versioned folders or duplicate version-named files):
+Use `D:\Sabaq-v0.1.9\` as the only D: release folder. Keep one current installer and one current source ZIP there. The folder name stays fixed and the two filenames use the current release version.
 
-- Source: replace the existing `Sabaq-School-Server-Source-0.1.9.zip` with the latest source snapshot (top-level `Sabaq-School-Server-X.Y.Z/` inside zip, exclude `node_modules`, `.git`, `.next*`, `dist`, `build`, `backups`, `storage`, `.vercel`, `coverage`, real env files/keys, and build logs).
+- Source: save the latest source snapshot as `Sabaq-School-Server-Source-X.Y.Z.zip` with `Sabaq-School-Server-X.Y.Z/` as its top-level folder. Exclude `node_modules`, `.git`, `.next*`, `dist`, `build`, `backups`, `storage`, `.vercel`, `coverage`, real env files/keys, and build logs.
 - Auto-update package: overwrite `school-update.json`, `school-update.sig`, `school-update.zip` from `dist/release/`.
-- Full installer: build with `deploy/windows/build.ps1 -Version X.Y.Z -PackageDirectory dist/release -BootstrapRuntime <known-good Sabaq runtime> -InnoCompiler <ISCC.exe>`. The installer embeds the same signed update files and includes the Sabaq Windows services and maintenance task used by existing installations. Overwrite `Sabaq-School-Server-Setup-0.1.9-x64.exe` in `D:\Sabaq-v0.1.9\` with `deploy\windows\dist\SeekSchoolServer-Setup.exe` and keep the existing filename.
+- Full installer: build with `deploy/windows/build.ps1 -Version X.Y.Z -PackageDirectory dist/release -BootstrapRuntime <known-good Sabaq runtime> -InnoCompiler <ISCC.exe>`. The installer embeds the same signed update files and includes the Sabaq Windows services and maintenance task used by existing installations. Save `deploy\windows\dist\SeekSchoolServer-Setup.exe` as `Sabaq-School-Server-Setup-X.Y.Z-x64.exe` in the stable D: release folder.
 
-Before publishing, build the signed package and full installer and verify that the package manifest, installer ProductVersion, and source ZIP root all match the release version. After copying the artifacts to D:, verify the copied hashes. A release is complete when GitHub contains the verified signed package, all files in the stable D: release folder are refreshed in place, and a test server reports the new version with no pending migrations.
+Before publishing, build the signed package and full installer and verify that the package manifest, installer ProductVersion, and source ZIP root all match the release version. After copying the artifacts to D:, verify the copied hashes, then remove the superseded installer and source ZIP from that folder. A release is complete when GitHub contains the verified signed package, D: contains the single current set, and a test server reports the new version with no pending migrations.
 
 ## 6. What the installed server does automatically
 
@@ -76,6 +85,8 @@ The Windows `Sabaq School Maintenance` task (every 5 min) checks GitHub for the 
 6. Installs managed Windows runtime scripts from the signed release.
 7. Activates the new version, restarts app, and waits for `/api/public/school-health` to report the expected version with `migrationsPending==0`.
 8. On failure, rolls back to the previous active version and records failure.
+
+An update extracts a complete application tree into a new version directory. Added and renamed files appear at their new paths and deleted files are absent from the new active tree. The previous build stays available for rollback. The installed configuration, database and uploads stay in the shared data directory.
 
 Admins can see download/progress/countdown/pause/resume/install-now in Settings → Software Updates.
 

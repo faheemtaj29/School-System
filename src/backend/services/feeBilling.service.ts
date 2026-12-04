@@ -9,6 +9,7 @@ import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
 import { Fee, type IFeePayment } from "@/backend/models/Fee";
+import { LedgerEntry } from "@/backend/models/Ledger";
 import { Settings } from "@/backend/models/Settings";
 import { Student } from "@/backend/models/Student";
 import { allocateCode } from "@/backend/services/numbering.service";
@@ -410,6 +411,7 @@ export const feeBillingService = {
     const note = input.note || "Family payment";
     let remaining = total;
     let seq = 0;
+    let ledgerSyncPending = false;
     type KidRow = { _id: string; name: string; admissionNo: string; lines: { title: string; amount: number; feeId: string; advance: boolean }[] };
     const byKid = new Map<string, KidRow>();
     const record = (kidId: string, title: string, amount: number, feeId: string, advance: boolean) => {
@@ -419,7 +421,8 @@ export const feeBillingService = {
       byKid.set(kidId, row);
     };
     const pay = async (feeId: string, kidId: string, title: string, amount: number, advance: boolean) => {
-      await this.collect(feeId, { amount, method: input.method, date: input.date, note }, actor, `${receiptNo}/${++seq}`);
+      const result = await this.collect(feeId, { amount, method: input.method, date: input.date, note }, actor, `${receiptNo}/${++seq}`);
+      if (result.ledgerSyncPending) ledgerSyncPending = true;
       remaining = round(remaining - amount);
       record(kidId, title, amount, feeId, advance);
     };
@@ -479,6 +482,7 @@ export const feeBillingService = {
       paidDues: round(allocations.flatMap((a) => a.lines).filter((l) => !l.advance).reduce((t, l) => t + l.amount, 0)),
       advance: round(allocations.flatMap((a) => a.lines).filter((l) => l.advance).reduce((t, l) => t + l.amount, 0)),
       allocations,
+      ledgerSyncPending,
     };
   },
 
@@ -591,12 +595,21 @@ export const feeBillingService = {
       // caller repeat a successful collection if accounting is temporarily unavailable.
       await syncFeeLedger(updatedFee);
     } catch (error) {
-      ledgerSyncPending = true;
-      console.error("[fees] payment saved but ledger synchronization failed", {
+      console.error("[fees] payment saved; retrying idempotent ledger synchronization", {
         feeId: String(updatedFee._id),
         receiptNo,
         error,
       });
+      try {
+        await syncFeeLedger(updatedFee);
+      } catch (retryError) {
+        ledgerSyncPending = true;
+        console.error("[fees] payment saved but ledger synchronization failed", {
+          feeId: String(updatedFee._id),
+          receiptNo,
+          error: retryError,
+        });
+      }
     }
     await recordAudit({
       module: "fees",
@@ -707,7 +720,7 @@ export const feeBillingService = {
 
     const rows: {
       date: Date; receiptNo: string; feeId: string; student: string; admissionNo: string; classLabel: string;
-      title: string; method: string; amount: number; receivedBy: string;
+      title: string; method: string; amount: number; receivedBy: string; ledgerSourceId: string;
     }[] = [];
     const byHead = new Map<string, number>();
     for (const f of fees) {
@@ -726,6 +739,7 @@ export const feeBillingService = {
           date: d,
           receiptNo: p.receiptNo,
           feeId: String(f._id),
+          ledgerSourceId: f.payments?.length ? `${f._id}:${p.receiptNo}` : String(f._id),
           student: f.studentId ? `${f.studentId.firstName} ${f.studentId.lastName}` : "—",
           admissionNo: f.studentId?.admissionNo || "",
           classLabel: classLabel(f.studentId?.classId),
@@ -741,6 +755,22 @@ export const feeBillingService = {
       }
     }
     rows.sort((a, b) => a.date.getTime() - b.date.getTime() || a.receiptNo.localeCompare(b.receiptNo));
+    const ledger = await LedgerEntry.find({ sourceType: "fee", sourceId: { $in: [...new Set(rows.map(row => row.ledgerSourceId))] } })
+      .select("sourceId amount").lean();
+    const amounts = new Map<string, number[]>();
+    for (const entry of ledger) {
+      const key = String(entry.sourceId);
+      amounts.set(key, [...(amounts.get(key) ?? []), round(entry.amount)]);
+    }
+    const reconciliation = rows.flatMap(row => {
+      const posted = amounts.get(row.ledgerSourceId) ?? [];
+      if (posted.length === 1 && posted[0] === row.amount) return [];
+      return [{
+        feeId: row.feeId, receiptNo: row.receiptNo, expected: row.amount,
+        posted: posted.length ? round(posted.reduce((total, value) => total + value, 0)) : null,
+        issue: !posted.length ? "Missing ledger entry" : posted.length > 1 ? "Duplicate ledger entries" : "Amount mismatch",
+      }];
+    });
     const sumBy = (key: (r: (typeof rows)[number]) => string) => {
       const m = new Map<string, { count: number; amount: number }>();
       for (const r of rows) {
@@ -754,7 +784,8 @@ export const feeBillingService = {
       school: await schoolHeader(filters.branch),
       from: filters.from,
       to: filters.to,
-      rows,
+      rows: rows.map(({ ledgerSourceId: _ledgerSourceId, ...row }) => row),
+      reconciliation,
       total: round(rows.reduce((t, r) => t + r.amount, 0)),
       byMethod: sumBy((r) => r.method).sort((a, b) => b.amount - a.amount),
       byDay: sumBy((r) => r.date.toISOString().slice(0, 10)).sort((a, b) => a.label.localeCompare(b.label)),

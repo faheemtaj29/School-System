@@ -1,13 +1,12 @@
 import { SignJWT, jwtVerify } from "jose";
+import { env } from "../config/env.ts";
 import type { SessionUser } from "../types/index.ts";
 
 /** HTTP-only cookie that stores the JWT. */
 export const COOKIE_NAME = "school_session";
 
 function getSecret() {
-  const secret = process.env.JWT_SECRET;
-  if (!secret) throw new Error("Missing JWT_SECRET in .env.local");
-  return new TextEncoder().encode(secret);
+  return new TextEncoder().encode(env.jwtSecret);
 }
 
 export async function createSessionToken(user: SessionUser) {
@@ -19,6 +18,7 @@ export async function createSessionToken(user: SessionUser) {
     accessRoleKey: user.accessRoleKey,
     permissions: user.permissions,
     isOwner: user.isOwner,
+    tokenVersion: user.tokenVersion ?? 0,
   })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
@@ -37,6 +37,7 @@ export async function verifySessionToken(token: string): Promise<SessionUser | n
       accessRoleKey: typeof payload.accessRoleKey === "string" ? payload.accessRoleKey : undefined,
       permissions: Array.isArray(payload.permissions) ? payload.permissions.filter((p): p is string => typeof p === "string") : undefined,
       isOwner: payload.isOwner === true,
+      tokenVersion: typeof payload.tokenVersion === "number" ? payload.tokenVersion : 0,
     };
   } catch {
     return null;

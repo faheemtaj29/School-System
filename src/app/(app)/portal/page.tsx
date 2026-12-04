@@ -1,4 +1,5 @@
 "use client";
+import { EarlyLessonPlayer, type InteractiveContent } from "@/components/EarlyLessonPlayer";
 
 import { useEffect, useRef, useState } from "react";
 import { EmptyState, Panel } from "@/components/ui";
@@ -77,7 +78,7 @@ type Learning = {
   subjects: {
     id: string; name: string;
     syllabus?: { title: string; notes?: string; units: { no: number; title: string; topics: string[] }[] };
-    visualLessons: { _id: string; unit?: string; topic: string; ageBand: string; language: string; summary: string; videoUrl?: string; visualUrl?: string; transcript?: string; practice: { prompt: string; answer?: string }[]; completed?: boolean; interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string } }[];
+    visualLessons: { _id: string; unit?: string; topic: string; ageBand: string; language: string; summary: string; videoUrl?: string; visualUrl?: string; transcript?: string; practice: { prompt: string; answer?: string }[]; completed?: boolean; interactive?: InteractiveContent }[];
     materials: { _id: string; title: string; pages: number; completed?: boolean }[];
   }[];
 };
@@ -119,7 +120,13 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
         {subject.visualLessons?.length ? <div className="student-lesson-grid">{subject.visualLessons.map((lesson) => <details key={lesson._id} className={`student-lesson ${lesson.completed ? "done" : ""}`}>
           <summary><strong>{lesson.topic}</strong>{lesson.unit ? ` — ${lesson.unit}` : ""} · {lesson.language}</summary>
           <div className="student-lesson-body"><p>{lesson.summary}</p>
-          {lesson.interactive ? <EarlyLessonPlayer item={lesson.interactive} /> : null}
+          {lesson.interactive ? <EarlyLessonPlayer item={lesson.interactive} language={lesson.language} onQuizFinished={student ? async answers => {
+            const response = await fetch("/api/portal/learning/progress", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ resourceId: lesson._id, answers }),
+            });
+            if (!response.ok) throw new Error("Quiz attempt was not saved");
+          } : undefined} /> : null}
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noreferrer">Watch lesson video</a></p> : null}
           {lesson.visualUrl ? <p><a href={lesson.visualUrl} target="_blank" rel="noreferrer">Open chart / visual</a></p> : null}
           {lesson.transcript ? <details><summary>Read lesson</summary><p style={{ whiteSpace: "pre-wrap" }}>{lesson.transcript}</p></details> : null}
@@ -134,12 +141,6 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
   </Panel>;
 }
 
-function EarlyLessonPlayer({ item }: { item: NonNullable<Learning["subjects"][number]["visualLessons"][number]["interactive"]> }) {
-  const [answer, setAnswer] = useState(""); const [feedback, setFeedback] = useState("");
-  const speak = (text: string) => { if (typeof window !== "undefined" && "speechSynthesis" in window) { window.speechSynthesis.cancel(); const utterance = new SpeechSynthesisUtterance(text); utterance.lang = "en-US"; window.speechSynthesis.speak(utterance); } };
-  const check = (choice: string) => { setAnswer(choice); setFeedback(choice === item.correctChoice ? "Great job! Correct answer." : "Try again and listen once more."); };
-  return <div className="early-lesson"><button type="button" className="early-symbol" onClick={() => speak(item.symbol)} aria-label={`Hear ${item.symbol}`}>{item.symbol}</button><div className="early-actions"><button type="button" onClick={() => speak(item.word)}>🔊 {item.word}</button>{item.sentence ? <button type="button" onClick={() => speak(item.sentence!)}>▶ {item.sentence}</button> : null}{item.spelling ? <button type="button" onClick={() => speak(item.spelling!)}>🔤 {item.spelling}</button> : null}</div>{item.prompt && <p><strong>{item.prompt}</strong></p>}{item.choices?.length ? <div className="early-choices">{item.choices.map((choice) => <button key={choice} type="button" className={answer === choice ? "selected" : ""} onClick={() => check(choice)}>{choice}</button>)}</div> : null}{feedback ? <p role="status">{feedback}</p> : null}</div>;
-}
 type OnlinePaper = {
   id: string;
   title: string;

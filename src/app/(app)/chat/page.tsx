@@ -15,6 +15,8 @@ export default function LiveChatPage() {
   const [current, setCurrent] = useState<Thread | null>(null);
   const [text, setText] = useState("");
   const [err, setErr] = useState("");
+  const [sending, setSending] = useState(false);
+  const [changingStatus, setChangingStatus] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
   const loadList = useCallback(async () => {
@@ -44,21 +46,39 @@ export default function LiveChatPage() {
 
   async function reply(e: FormEvent) {
     e.preventDefault();
-    if (!current || !text.trim()) return;
+    if (!current || !text.trim() || sending) return;
     setErr("");
-    const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: current._id, text }) });
-    const d = await res.json();
-    if (!res.ok) return setErr(d.error || "Could not send");
-    setText("");
-    setCurrent(d.thread);
-    void loadList();
+    setSending(true);
+    try {
+      const res = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: current._id, text }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not send reply.");
+      setText("");
+      setCurrent(d.thread);
+      void loadList();
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "Could not send reply. Please try again.");
+    } finally {
+      setSending(false);
+    }
   }
 
   async function setStatus(status: "closed" | "bot") {
-    if (!current) return;
-    await fetch(`/api/chat/${current._id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
-    if (status === "closed") setCurrent(null);
-    void loadList();
+    if (!current || changingStatus) return;
+    setErr("");
+    setChangingStatus(true);
+    try {
+      const res = await fetch(`/api/chat/${current._id}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not update conversation.");
+      if (status === "closed") setCurrent(null);
+      else setCurrent({ ...current, status: "bot" });
+      void loadList();
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "Could not update conversation.");
+    } finally {
+      setChangingStatus(false);
+    }
   }
 
   const waiting = rows.filter((r) => r.status === "waiting").length;
@@ -103,12 +123,12 @@ export default function LiveChatPage() {
               </div>
               <form onSubmit={reply} className="chat-reply">
                 <input className={inputClass} value={text} onChange={(e) => setText(e.target.value)} placeholder="Type a reply…" maxLength={1000} />
-                <button type="submit" className="btn-dark" disabled={!text.trim()}>Send</button>
+                <button type="submit" className="btn-dark" disabled={!text.trim() || sending}>{sending ? "Sending…" : "Send"}</button>
               </form>
               <div className="chat-actions">
                 {current.phone ? <a className="link-btn" href={`https://wa.me/${current.phone.replace(/\D/g, "").replace(/^0/, "92")}`} target="_blank" rel="noreferrer">Message on WhatsApp</a> : null}
-                <button type="button" className="link-btn" onClick={() => setStatus("bot")}>Hand back to the bot</button>
-                <button type="button" className="link-btn danger" onClick={() => setStatus("closed")}>Close chat</button>
+                <button type="button" className="link-btn" disabled={changingStatus} onClick={() => setStatus("bot")}>Hand back to the bot</button>
+                <button type="button" className="link-btn danger" disabled={changingStatus} onClick={() => setStatus("closed")}>{changingStatus ? "Updating…" : "Close chat"}</button>
                 <StatusBadge status={current.status === "closed" ? "inactive" : "active"} />
               </div>
             </div>

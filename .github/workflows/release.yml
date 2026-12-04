@@ -1,9 +1,7 @@
-name: Release update to schools
+name: Verify school release candidate
 
-# Every code push to main (from you, ChatGPT, or any other tool) is tested, packaged, checked,
-# signed and published automatically. The version number and the release notes are written for
-# you from the commit messages. Installed school servers install it through their automatic
-# update checks (and Settings > Software Updates). Failed or unverified builds are never published.
+# CI tests and packages candidates. The Windows release command publishes the stable
+# release after it has also built the full installer and verified the D: release set.
 # Documentation-only pushes do not create a release.
 on:
   push:
@@ -14,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: release
@@ -84,8 +82,12 @@ jobs:
         run: npm run lint
       - name: Type check
         run: npm run typecheck
+      - name: Dependency advisories
+        run: npm audit --audit-level=high
       - name: Unit and gate tests
         run: npm test
+      - name: Migration validation
+        run: node scripts/migrations/run.js check
       - name: Production build
         run: npm run local:build
         env:
@@ -120,25 +122,12 @@ jobs:
           if ($manifest.version -ne $env:VERSION -or $manifest.bytes -ne $zip.Length -or $manifest.sha256 -ine (Get-FileHash $zip).Hash) { throw 'Manifest does not match the ZIP.' }
           node deploy/windows/smoke.cjs $dir
           if ($LASTEXITCODE) { throw 'Packaged server smoke test failed.' }
-      - name: Save the automatic release notes on main
-        if: needs.plan.outputs.bump == 'true'
-        shell: pwsh
-        run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add src/backend/data/releases.json
-          git commit -m "Release $env:VERSION [skip ci]"
-          git push origin HEAD:main
-          if ($LASTEXITCODE) { throw 'Could not save the release notes on main (main may have changed). Nothing was published; push again.' }
-      - name: Publish release (draft first, so schools never see a partial release)
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $sha = git rev-parse HEAD
-          $notes = node -p "const r=require('./src/backend/data/releases.json')[0]; '## ' + r.version + '\n\n**New:** ' + r.feature + '\n\n**Fixed:**\n' + r.bugFixes.map(x => '- ' + x).join('\n')"
-          Set-Content -Path "$env:RUNNER_TEMP\notes.md" -Value $notes
-          gh release create "v$env:VERSION" --draft --target $sha --title "v$env:VERSION" --notes-file "$env:RUNNER_TEMP\notes.md" dist/release/school-update.json dist/release/school-update.sig dist/release/school-update.zip
-          if ($LASTEXITCODE) { throw 'Could not create the draft release.' }
-          gh release edit "v$env:VERSION" --draft=false --latest
-          if ($LASTEXITCODE) { throw 'Could not publish the release.' }
+      - name: Save verification candidate
+        uses: actions/upload-artifact@v4
+        with:
+          name: school-release-candidate-${{ needs.plan.outputs.version }}
+          path: |
+            dist/release/school-update.json
+            dist/release/school-update.sig
+            dist/release/school-update.zip
+          if-no-files-found: error

@@ -10,7 +10,7 @@ import {
   requireAuth,
 } from "@/backend/lib/http";
 import { staffService } from "@/backend/services/staff.service";
-import { staffSchema } from "@/backend/validators/auth.validator";
+import { staffSchema, staffUpdateSchema } from "@/backend/validators/auth.validator";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -45,7 +45,7 @@ export const staffController = {
     if (error) return error;
     try {
       const { id } = await ctx.params;
-      const parsed = staffSchema.safeParse(await req.json());
+      const parsed = staffUpdateSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       const staff = await staffService.update(id, parsed.data);
       await recordAudit({ module: "staff", action: "updated", entity: "staff", entityId: id, summary: `Edited staff member ${nameOf(parsed.data)}`, actor: session });

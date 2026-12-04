@@ -33,6 +33,10 @@ export const env = {
     return process.env.NODE_ENV === "production";
   },
 
+  get setupKey() {
+    return process.env.SCHOOL_SETUP_KEY;
+  },
+
   /** Only trust X-Forwarded-For / X-Real-IP when deployed behind a known reverse proxy. */
   get trustProxy() {
     return process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY?.toLowerCase() === "true";

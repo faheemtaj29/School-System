@@ -8,6 +8,7 @@ import { Timetable, type ITimetableSlot, type Weekday } from "@/backend/models/T
 import { ClassModel } from "@/backend/models/Class";
 import { Subject } from "@/backend/models/Subject";
 import { Teacher } from "@/backend/models/Teacher";
+import { AcademicSession } from "@/backend/models/AcademicSession";
 import { ServiceError } from "@/backend/types";
 
 type SlotInput = Omit<ITimetableSlot, "_id">;
@@ -39,7 +40,27 @@ export type TimetableView = {
 
 export type ConflictWarning = { day: Weekday; period: number; teacherName: string; conflictClass: string };
 
+export type TimetableAcademicYears = { academicYears: string[]; defaultAcademicYear: string };
+
 export const timetableService = {
+  async academicYears(): Promise<TimetableAcademicYears> {
+    await dbConnect();
+    const [storedYears, activeSession] = await Promise.all([
+      ClassModel.distinct("academicYear", { academicYear: { $type: "string", $ne: "" } }),
+      AcademicSession.findOne({ status: "active" }).select("name").lean<{ name: string } | null>(),
+    ]);
+    const academicYears = [...new Set(storedYears.map((year) => String(year).trim()).filter(Boolean))].sort((a, b) => {
+      const yearA = Number(a.match(/\d{4}/)?.[0] || 0);
+      const yearB = Number(b.match(/\d{4}/)?.[0] || 0);
+      return yearB - yearA || a.localeCompare(b);
+    });
+    const activeYear = activeSession?.name?.trim();
+    return {
+      academicYears,
+      defaultAcademicYear: activeYear && academicYears.includes(activeYear) ? activeYear : academicYears[0] || "",
+    };
+  },
+
   async list(academicYear: string, branchCode?: string): Promise<TimetableView[]> {
     await dbConnect();
     const q: Record<string, unknown> = { academicYear };

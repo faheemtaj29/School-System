@@ -77,15 +77,23 @@ const emptyTermForm = {
 export default function ExamsPage() {
   const [tab, setTab] = useState<WorkflowTab>("center");
   const [step, setStep] = useState<ExamStep>("datesheet");
+  const [paperTarget, setPaperTarget] = useState<{ termId: string; classId: string; subjectId: string }>();
   const [role, setRole] = useState("");
   // ?tab=marks (an Exam Center step) or ?tab=results (another tab) opens that view directly.
   useEffect(() => {
-    const wanted = new URLSearchParams(window.location.search).get("tab") || "";
+    const query = new URLSearchParams(window.location.search);
+    const wanted = query.get("tab") || "";
+    const termId = query.get("termId") || "";
+    const classId = query.get("classId") || "";
+    const subjectId = query.get("subjectId") || "";
     fetch("/api/auth/me")
       .then((r) => r.json())
       .then((d) => {
         const myRole = d.user?.role || "";
         setRole(myRole);
+        if (wanted === "marks" && [termId, classId, subjectId].every(id => /^[a-f0-9]{24}$/i.test(id))) {
+          setPaperTarget({ termId, classId, subjectId });
+        }
         if (CENTER_STEPS.includes(wanted as ExamStep)) setStep(wanted as ExamStep);
         else if (OTHER_TABS.includes(wanted as WorkflowTab)) setTab(wanted as WorkflowTab);
         else if (myRole !== "admin") setStep("marks");
@@ -102,6 +110,7 @@ export default function ExamsPage() {
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<ExamItem | null>(null);
   const [selectedId, setSelectedId] = useState("");
+  const [examFilter, setExamFilter] = useState({ termId: "", classId: "", subjectId: "", source: "" });
 
   // workflow
   const [types, setTypes] = useState<ExamTypeItem[]>([]);
@@ -119,11 +128,12 @@ export default function ExamsPage() {
   }, []);
 
   const load = useCallback(async () => {
+    if (!role) return;
     const [e, c, s, t, st] = await Promise.all([
       fetch("/api/exams").then((r) => r.json()),
       fetch("/api/classes").then((r) => r.json()),
       fetch("/api/subjects").then((r) => r.json()),
-      fetch("/api/teachers").then((r) => r.json()),
+      role === "admin" ? fetch("/api/teachers").then((r) => r.json()) : { teachers: [] },
       fetch("/api/students").then((r) => r.json()),
     ]);
     setExams(e.exams || []);
@@ -131,7 +141,7 @@ export default function ExamsPage() {
     setSubjects(s.subjects || []);
     setTeachers(t.teachers || []);
     setStudents(st.students || []);
-  }, []);
+  }, [role]);
 
   const loadWorkflow = useCallback(async () => {
     const [ty, tm] = await Promise.all([
@@ -153,8 +163,21 @@ export default function ExamsPage() {
     load();
   }
 
-  const selected = useMemo(() => exams.find((e) => e._id === selectedId) ?? exams[0] ?? null, [exams, selectedId]);
-  const examPagination = usePaginatedList(exams);
+  const registerSubjects = useMemo(() => [...new Map(exams.flatMap(exam =>
+    typeof exam.subjectId === "object" && exam.subjectId ? [[exam.subjectId._id, exam.subjectId.name] as const] : [],
+  )).entries()].sort((a, b) => a[1].localeCompare(b[1])), [exams]);
+  const filteredExams = useMemo(() => exams.filter(exam => {
+    const [origin, termId] = exam.sourceKey?.split(":") ?? [];
+    const source = origin === "term" || origin === "online-paper" ? origin : "quick";
+    const classId = typeof exam.classId === "object" ? exam.classId?._id : exam.classId;
+    const subjectId = typeof exam.subjectId === "object" ? exam.subjectId?._id : exam.subjectId;
+    return (!examFilter.termId || (source === "term" && termId === examFilter.termId))
+      && (!examFilter.classId || examFilter.classId === classId)
+      && (!examFilter.subjectId || examFilter.subjectId === subjectId)
+      && (!examFilter.source || examFilter.source === source);
+  }), [exams, examFilter]);
+  const selected = useMemo(() => filteredExams.find((e) => e._id === selectedId) ?? filteredExams[0] ?? null, [filteredExams, selectedId]);
+  const examPagination = usePaginatedList(filteredExams);
   const selectedResults = useMemo(() => selected?.results ?? [], [selected]);
   const resultPagination = usePaginatedList(selectedResults);
 
@@ -240,17 +263,41 @@ export default function ExamsPage() {
       {workflowErr ? <div className="alert err">{workflowErr}</div> : null}
       {workflowMsg ? <div className="alert ok">{workflowMsg}</div> : null}
 
-      {tab === "center" && role ? <ExamCenter step={step} onStep={setStep} role={role} /> : null}
+      {tab === "center" && role ? <ExamCenter step={step} onStep={setStep} role={role} paperTarget={paperTarget} /> : null}
 
       {tab === "final" ? <FinalResult terms={terms} classes={classes} /> : null}
 
       {/* ── MARK SHEET TAB ─────────────────────────────────────── */}
       {tab === "results" ? (
         <>
+          <Panel title="Filter results" exportable={false}>
+            <div className="form-grid">
+              <label>Term<select className={inputClass} value={examFilter.termId} onChange={event => setExamFilter({ ...examFilter, termId: event.target.value, source: event.target.value ? "term" : examFilter.source })}>
+                <option value="">All terms</option>
+                {terms.map(term => <option key={term._id} value={term._id}>{term.name}</option>)}
+              </select></label>
+              <label>Class<select className={inputClass} value={examFilter.classId} onChange={event => setExamFilter({ ...examFilter, classId: event.target.value })}>
+                <option value="">All classes</option>
+                {classes.map(cls => <option key={cls._id} value={cls._id}>{labelOfClass(cls)}</option>)}
+              </select></label>
+              <label>Subject<select className={inputClass} value={examFilter.subjectId} onChange={event => setExamFilter({ ...examFilter, subjectId: event.target.value })}>
+                <option value="">All subjects</option>
+                {registerSubjects.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select></label>
+              <label>Source<select className={inputClass} value={examFilter.source} onChange={event => setExamFilter({ ...examFilter, source: event.target.value, termId: event.target.value === "term" ? examFilter.termId : "" })}>
+                <option value="">All sources</option><option value="term">Term results</option><option value="online-paper">Online papers</option><option value="quick">Quick exams</option>
+              </select></label>
+            </div>
+          </Panel>
           {!exams.length ? <EmptyState message="No results yet. Enter marks in Exam Center → Marks Entry, or add a class test with Quick Exam." /> : null}
+          {exams.length > 0 && !filteredExams.length ? <EmptyState message="No results match these filters." /> : null}
           <div className="grid-2">
-            <Panel title="Exam List" meta={`${exams.length} TOTAL`}>
+            <Panel title="Exam List" meta={`${filteredExams.length} TOTAL`}>
               {examPagination.pageItems.map((exam) => {
+                const termResult = exam.sourceKey?.startsWith("term:");
+                const [, termId = "", classId = "", subjectId = ""] = termResult ? exam.sourceKey!.split(":") : [];
+                const marksLink = `/exams?${new URLSearchParams({ tab: "marks", termId, classId, subjectId })}`;
+                const onlinePaper = exam.sourceKey?.startsWith("online-paper:");
                 const d = dayMonth(exam.date);
                 const upcoming = new Date(exam.date) >= new Date();
                 return (
@@ -261,16 +308,16 @@ export default function ExamsPage() {
                         <span className="et">{exam.title}</span>
                         <span className="es">{labelOfClass(exam.classId as never)} · {typeof exam.subjectId === "object" ? exam.subjectId.name : exam.subjectId} · {exam.maxMarks} marks</span>
                       </span>
-                      <span className={`badge ${upcoming ? "leave" : "present"}`}>{upcoming ? "upcoming" : exam.examType}</span>
+                      <span className={`badge ${upcoming ? "leave" : "present"}`}>{termResult ? "Term result" : onlinePaper ? "Online paper" : upcoming ? "upcoming" : exam.examType}</span>
                     </button>
                     <div className="row-actions">
-                      <button type="button" className="link-btn" onClick={(ev) => { ev.stopPropagation(); setEditing(exam); setOpen(true); }}>Edit</button>
-                      <button type="button" className="link-btn danger" onClick={(ev) => { ev.stopPropagation(); remove(exam._id); }}>Delete</button>
+                      {termResult ? <a className="link-btn" href={marksLink}>Open Marks Entry</a> : onlinePaper ? <a className="link-btn" href="/academics?tab=paper">Open Paper Maker</a> : <><button type="button" className="link-btn" onClick={(ev) => { ev.stopPropagation(); setEditing(exam); setOpen(true); }}>Edit</button>
+                      <button type="button" className="link-btn danger" onClick={(ev) => { ev.stopPropagation(); remove(exam._id); }}>Delete</button></>}
                     </div>
                   </div>
                 );
               })}
-              <PaginationControls page={examPagination.page} pageSize={examPagination.pageSize} total={exams.length} pageCount={examPagination.pageCount} onPageChange={examPagination.setPage} onPageSizeChange={examPagination.setPageSize} />
+              <PaginationControls page={examPagination.page} pageSize={examPagination.pageSize} total={filteredExams.length} pageCount={examPagination.pageCount} onPageChange={examPagination.setPage} onPageSizeChange={examPagination.setPageSize} />
             </Panel>
 
             <Panel title="Exam Summary">

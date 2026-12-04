@@ -1,5 +1,60 @@
 [
   {
+    "version": "0.3.3",
+    "publishedAt": "2026-12-04T09:18:22Z",
+    "feature": "Attendance reload recovery, session/custom-role security hardening, verified database rollback and signed restore.",
+    "bugFixes": [
+      "Attendance daily review no longer crashes on missing register data.",
+      "Password reset/change invalidates old sessions; reset links reject forwarded-host poisoning.",
+      "Teacher finance/PII exposure is restricted; migration checksum/locking and fee ledger retry are added.",
+      "Failed update migrations restore the pre-update database and signed restore.ps1 is shipped."
+    ]
+  },
+  {
+    "version": "0.3.0",
+    "publishedAt": "2026-12-03T18:31:06Z",
+    "feature": "School Operations Release adds targeted exam corrections, result readiness, multi-question lessons with attempt tracking, daily attendance review, fee reconciliation and existing-student admission linking.",
+    "bugFixes": [
+      "Date-sheet publishing checks all classes before writing and rejects missing dates or times, including API submissions.",
+      "Results Register filters and correction links keep the term, class and paper together.",
+      "Admission linking verifies the student identity and selected class before using an existing record.",
+      "Software Updates identifies the stage of a failed installation and retains its error detail."
+    ]
+  },
+  {
+    "version": "0.2.14",
+    "publishedAt": "2026-12-03T17:48:58Z",
+    "feature": "Teachers can preview interactive activities before publishing, and the student player selects Urdu or English speech from the lesson language.",
+    "bugFixes": [
+      "Academics links to the Exam Center for date sheets, and saved schedules can be printed directly from the Exam Center.",
+      "Results Register identifies term results and online papers and sends corrections to their original module, preventing direct edits or deletion of copied records."
+    ]
+  },
+  {
+    "version": "0.2.13",
+    "publishedAt": "2026-12-03T17:10:18Z",
+    "feature": "Teachers can publish standalone read-aloud instructions and spelling activities in Interactive Lessons.",
+    "bugFixes": [
+      "Changing class or subject clears the previous lesson editor and cancels stale lesson and syllabus requests. Lesson-loading failures now appear in the studio."
+    ]
+  },
+  {
+    "version": "0.2.12",
+    "publishedAt": "2026-12-03T15:03:34Z",
+    "feature": "Timetable now loads the actual academic years and classes in the school database. Interactive lessons can include student quizzes, and Distance Learning and Live Chat show reliable loading and action feedback.",
+    "bugFixes": [
+      "Timetable no longer guesses academic-year labels that do not match the years saved on classes, which could leave the class selector empty.",
+      "Interactive lesson questions, answer choices and correct answers now save from the lesson editor and are validated before students see them.",
+      "AI Control Center report totals now count all matching records instead of counting only the latest 20, and its displayed academic year follows the school session format.",
+      "Distance Learning and Live Chat now report failed network actions and prevent duplicate sends while an action is in progress.",
+      "The signed package builder can use the already pinned local Mongoose dependency when npm registry access is unavailable.",
+      "GitHub updater failures now preserve the underlying network/HTTP reason in server logs and Software Updates instead of hiding it behind a generic retry message.",
+      "Blank optional fields are removed intentionally while omitted fields keep their existing values, preventing stale record data after an edit.",
+      "Uploaded-file access now requires authorization and keeps file paths inside the configured upload directory.",
+      "The release gate now rejects migration files or folders the installed migration runner cannot execute."
+    ]
+  },
+  {
     "version": "0.2.11",
     "publishedAt": "2026-12-02T19:40:00Z",
     "feature": "Software Updates keeps the activation error visible after an automatic rollback and lets administrators retry the signed release.",

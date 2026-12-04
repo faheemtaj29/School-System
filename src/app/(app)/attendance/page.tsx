@@ -17,6 +17,12 @@ import {
 
 type Status = "present" | "absent" | "late" | "excused";
 type RecordRow = { studentId: string; status: Status | ""; note?: string; readOnly?: boolean };
+type DayClass = { classId: string; name: string; section: string; marked: boolean; total: number; absent: number };
+
+/** Never let a broken/empty error body blank the attendance workspace. */
+async function safeJson(response: Response) {
+  try { return await response.json(); } catch { return {}; }
+}
 
 const options: { value: Status; short: string; cls: string }[] = [
   { value: "present", short: "P", cls: "p" },
@@ -47,6 +53,7 @@ export default function AttendancePage() {
   const [classHistoryTotal, setClassHistoryTotal] = useState(0);
   const [classHistoryPage, setClassHistoryPage] = useState(1);
   const [alertsOn, setAlertsOn] = useState(true);
+  const [dayReview, setDayReview] = useState<{ date: string; classes: DayClass[]; error?: string }>();
 
   useEffect(() => {
     // Settings → Notifications → "WhatsApp attendance alerts"
@@ -57,23 +64,47 @@ export default function AttendancePage() {
   }, []);
 
   const loadMeta = useCallback(async () => {
-    const [c, a] = await Promise.all([
-      fetch("/api/classes").then((r) => r.json()),
-      fetch(`/api/attendance?page=${historyPage}&pageSize=${historyPageSize}`).then((r) => r.json()),
-    ]);
-    setClasses(c.classes || []);
-    setHistory(a.attendance || []);
-    setHistoryTotal(a.pagination?.total || 0);
-    if (historyPage === 1) setSummaryHistory(a.attendance || []);
-    else {
-      const recent = await fetch(`/api/attendance?page=1&pageSize=${historyPageSize}`).then((r) => r.json());
-      setSummaryHistory(recent.attendance || []);
+    try {
+      // Keep class selection usable even when the history endpoint has a transient failure.
+      const classResponse = await fetch("/api/classes");
+      const c = await safeJson(classResponse);
+      if (classResponse.ok) setClasses(c.classes || []);
+
+      const historyResponse = await fetch(`/api/attendance?page=${historyPage}&pageSize=${historyPageSize}`);
+      const a = await safeJson(historyResponse);
+      if (historyResponse.ok) {
+        setHistory(a.attendance || []);
+        setHistoryTotal(a.pagination?.total || 0);
+        if (historyPage === 1) {
+          setSummaryHistory(a.attendance || []);
+        } else {
+          const recentResponse = await fetch(`/api/attendance?page=1&pageSize=${historyPageSize}`);
+          const recent = await safeJson(recentResponse);
+          if (recentResponse.ok) setSummaryHistory(recent.attendance || []);
+        }
+      }
+    } catch {
+      // Attendance history is auxiliary. Class list and today's sheet remain usable.
     }
   }, [historyPage, historyPageSize]);
 
   useEffect(() => {
-    loadMeta();
+    void loadMeta();
   }, [loadMeta]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/attendance?view=day&date=${encodeURIComponent(date)}`, { signal: controller.signal })
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Cannot load daily attendance");
+        if (!controller.signal.aborted) setDayReview({ date, classes: Array.isArray(data.classes) ? data.classes : [] });
+      })
+      .catch(error => {
+        if (!controller.signal.aborted) setDayReview({ date, classes: [], error: error.message });
+      });
+    return () => controller.abort();
+  }, [date, saving]);
 
   useEffect(() => {
     let cancelled = false;
@@ -99,11 +130,10 @@ export default function AttendancePage() {
         if (!r.ok) throw new Error(data.error || "Unable to load saved attendance");
         return data;
       }),
-      fetch(`/api/student-leaves?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`).then(async (r) => {
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error || "Unable to load approved student leave");
-        return data;
-      }),
+      // Approved leave is a convenience. It must never block the core roll-call.
+      fetch(`/api/student-leaves?classId=${encodeURIComponent(classId)}&date=${encodeURIComponent(date)}`)
+        .then(async (r) => r.ok ? await safeJson(r) : { leaves: [] })
+        .catch(() => ({ leaves: [] })),
     ])
       .then(([studentData, attendanceData, leaveData]) => {
         if (cancelled) return;
@@ -111,12 +141,12 @@ export default function AttendancePage() {
         const sheet = (attendanceData.attendance || []).find((item: AttendanceItem) =>
           toDateInput(new Date(item.date)) === date
         );
-        const saved = new Map<string, RecordRow>(
-          (sheet?.records || []).map((record: { studentId: string | { _id: string }; status: Status; note?: string }) => {
-            const id = typeof record.studentId === "string" ? record.studentId : record.studentId._id;
-            return [id, { studentId: id, status: record.status, note: record.note || "" }];
-          })
-        );
+        const savedRows = (sheet?.records || []).flatMap((record: { studentId: string | { _id?: string } | null; status: Status; note?: string }) => {
+          const id = typeof record.studentId === "string" ? record.studentId : record.studentId?._id;
+          // A deleted/unpopulated student must not crash loading the whole saved sheet.
+          return id ? [[id, { studentId: id, status: record.status, note: record.note || "" }] as const] : [];
+        });
+        const saved = new Map<string, RecordRow>(savedRows);
         const approvedLeaves = new Map<string, { reason?: string }>(
           (leaveData.leaves || []).map((leave: { studentId: string | { _id: string }; reason?: string }) => {
             const id = typeof leave.studentId === "string" ? leave.studentId : leave.studentId._id;
@@ -207,6 +237,8 @@ export default function AttendancePage() {
       setSheetSaved(true);
       loadMeta();
       loadClassHistory(classId);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Attendance could not be saved. Check your connection and try again.");
     } finally {
       setSaving(false);
     }
@@ -401,6 +433,26 @@ export default function AttendancePage() {
           </div>
         </Panel>
       </form>
+
+      <Panel title="Daily register review">
+        {dayReview?.date !== date ? <p>Loading registers…</p> : dayReview.error ? (
+          <div className="alert err" role="alert">{dayReview.error}</div>
+        ) : (
+          <ul>
+            {(dayReview.classes || []).map(cls => (
+              <li key={cls.classId}>
+                <button type="button" className="link-btn" onClick={() => setClassId(cls.classId)}>
+                  {cls.name} {cls.section}
+                </button>
+                {" · "}{cls.marked ? `${cls.total} recorded, ${cls.absent} absent` : "Register missing"}
+                {alertsOn && cls.absent > 0 ? (
+                  <>{" · "}<Link className="link-btn" href={`/messages?kind=absence&date=${encodeURIComponent(date)}&classIds=${encodeURIComponent(cls.classId)}`}>Review parent messages</Link></>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Panel>
 
       <Panel
         title={selectedClass ? `Attendance History — ${selectedClass.name}-${selectedClass.section}` : "Recent Sheets"}

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { checkReleaseNotes, verifyPackage, verifySource } from "./verify-package.mjs";
@@ -75,4 +75,24 @@ test("release gate rejects a malformed database migration", () => {
   assert.match(errors, /must export id/);
   assert.match(errors, /must export an up/);
   rmSync(dir, { recursive: true });
+});
+test("release gate rejects unsupported migration files and folders", () => {
+  const dir = payload((put) => {
+    put("migrations/migration-0.2.2.ts", "export const up = async () => {};\n");
+    put("migrations/archive/readme.txt", "not run by the installed migration runner\n");
+  });
+  const errors = verifyPackage({ dir, version: "1.0.1", registry }).join("\n");
+  assert.match(errors, /Unsupported migration file: migrations\/migration-0\.2\.2\.ts/);
+  assert.match(errors, /Unsupported migration directory: migrations\/archive/);
+  rmSync(dir, { recursive: true });
+});
+
+test("GitHub update failures retain the network cause in UI status and server logs", () => {
+  const maintenance = readFileSync(new URL("../../release/runtime/scripts/windows/backup-runtime/maintenance.ps1", import.meta.url), "utf8");
+  const helper = readFileSync(new URL("../../release/runtime/scripts/windows/github-release.mjs", import.meta.url), "utf8");
+  assert.match(maintenance, /\$Node\s+\$github\s+latest\s+2>&1/);
+  assert.match(maintenance, /GitHub release lookup failed \(exit code \$exitCode\): \$detail/);
+  assert.match(maintenance, /throw "GitHub release check failed \(exit code \$exitCode\): \$detail"/);
+  assert.match(helper, /error\.cause\.code/);
+  assert.match(helper, /console\.error\(code \?/);
 });

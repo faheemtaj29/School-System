@@ -33,8 +33,10 @@ function normalizePermissions(values: string[]): AccessPermission[] {
  */
 export async function liveAccess(session: SessionUser): Promise<SessionUser | null> {
   await dbConnect();
-  const user = await User.findById(session.id).select("name email role isActive isOwner accessRoleKey").lean();
+  const user = await User.findById(session.id).select("name email role isActive isOwner accessRoleKey tokenVersion").lean();
   if (!user || user.isActive === false || user.role !== session.role) return null;
+  // A password change/reset invalidates every token issued before it.
+  if ((session.tokenVersion ?? 0) !== (user.tokenVersion ?? 0)) return null;
 
   // Built-in roles keep their role, but name/email/owner are refreshed from the DB.
   if (!session.accessRoleKey) {

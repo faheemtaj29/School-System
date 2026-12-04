@@ -16,6 +16,7 @@ import {
   usePaginatedList,
 } from "@/components/ui";
 import { PersonPhoto, savePickedPhoto } from "@/components/PersonPhoto";
+import { blankOptionalFields, STAFF_CLEARABLE_FIELDS } from "@/lib/people-form-fields";
 import { formatCnic } from "@/components/forms/PeopleForms";
 import { DEDUCTION_HEADS, EARNING_HEADS, SalaryLines, cleanLines, lineTotal, type PayLine } from "@/components/hr/SalaryLines";
 import { formatNumber, fullName, photoSrc } from "@/lib/types";
@@ -149,6 +150,7 @@ export default function StaffPage() {
         ...cleanLines(deductionHeads).map((l) => ({ ...l, kind: "deduction" as const })),
       ],
       employeeId: idMode === "auto" && !editing ? "" : form.employeeId,
+      ...(editing ? { clearFields: blankOptionalFields(STAFF_CLEARABLE_FIELDS, form) } : {}),
     };
     const res = await fetch(editing ? `/api/staff/${editing._id}` : "/api/staff", {
       method: editing ? "PUT" : "POST",

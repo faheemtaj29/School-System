@@ -57,6 +57,7 @@ type Attention = {
   pendingLeaves: number;
   pendingApprovals: number;
   lowStock: number;
+  newAdmissions: number;
 };
 
 function FeeTrendChart({ data }: { data: NonNullable<Charts["feeTrend"]> }) {
@@ -88,6 +89,13 @@ function FeeTrendChart({ data }: { data: NonNullable<Charts["feeTrend"]> }) {
 
 function NeedsAttention({ data, role }: { data: Attention; role: string }) {
   const rows = [
+    {
+      show: data.newAdmissions > 0,
+      href: "/website?tab=leads",
+      tone: "amber",
+      text: `${data.newAdmissions} new admission application${data.newAdmissions === 1 ? "" : "s"}`,
+      detail: "Review applications in Website.",
+    },
     {
       show: data.absentCount > 0,
       href: "/attendance",

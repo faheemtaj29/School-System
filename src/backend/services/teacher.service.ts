@@ -6,7 +6,7 @@ import { Teacher } from "@/backend/models/Teacher";
 import { cascadeService } from "@/backend/services/cascade.service";
 import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError } from "@/backend/types";
-import type { TeacherInput } from "@/backend/validators/teacher.validator";
+import type { TeacherInput, TeacherUpdateInput } from "@/backend/validators/teacher.validator";
 import { numberingService } from "@/backend/services/numbering.service";
 
 function toPayload(data: TeacherInput) {
@@ -65,9 +65,13 @@ export const teacherService = {
     return populated(String(item._id));
   },
 
-  async update(id: string, data: TeacherInput) {
+  async update(id: string, data: TeacherUpdateInput) {
     await dbConnect();
-    const item = await Teacher.findByIdAndUpdate(id, toPayload(data), { new: true })
+    const { clearFields = [], ...details } = data;
+    const payload = toPayload(details);
+    const clear = Object.fromEntries(clearFields.map((key) => [key, 1]));
+    for (const key of clearFields) delete payload[key];
+    const item = await Teacher.findByIdAndUpdate(id, { $set: payload, $unset: clear }, { returnDocument: "after", runValidators: true })
       .populate("subjects", "name code")
       .populate("classes", "name section");
     if (!item) throw new ServiceError("NOT_FOUND", "Teacher not found", 404);

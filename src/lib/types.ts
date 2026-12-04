@@ -162,6 +162,7 @@ export type ExamItem = {
   _id: string;
   title: string;
   examType: "quiz" | "midterm" | "final" | "assignment";
+  sourceKey?: string;
   classId: ClassItem | string;
   subjectId: SubjectItem | string;
   teacherId?: TeacherItem | string | null;

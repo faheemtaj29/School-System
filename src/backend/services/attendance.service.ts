@@ -24,6 +24,30 @@ function calendarDate(value: string) {
 }
 
 export const attendanceService = {
+  async dailySummary(value: string, classIds?: string[]) {
+    await dbConnect();
+    const date = calendarDate(value);
+    const next = new Date(date);
+    next.setUTCDate(next.getUTCDate() + 1);
+    const classFilter = classIds ? { _id: { $in: classIds } } : {};
+    const attendanceFilter = classIds ? { classId: { $in: classIds } } : {};
+    const [classes, sheets] = await Promise.all([
+      ClassModel.find(classFilter).select("name section").sort({ name: 1, section: 1 }).lean(),
+      Attendance.find({ ...attendanceFilter, date: { $gte: date, $lt: next } }).select("classId records.status").lean(),
+    ]);
+    const byClass = new Map<string, Pick<IAttendance["records"][number], "status">[]>(
+      sheets.map(sheet => [String(sheet.classId), sheet.records]),
+    );
+    return classes.map(cls => {
+      const records = byClass.get(String(cls._id));
+      return {
+        classId: String(cls._id), name: cls.name, section: cls.section,
+        marked: Boolean(records), total: records?.length ?? 0,
+        absent: records?.filter(record => record.status === "absent").length ?? 0,
+      };
+    });
+  },
+
   async list(filters: { classId?: string | null; classIds?: string[]; date?: string | null; page?: number; pageSize?: number }) {
     await dbConnect();
     const query: Record<string, unknown> = {};

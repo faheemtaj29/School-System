@@ -731,11 +731,13 @@ export const noticeController = {
 
 export const reportsController = {
   async run(req: Request) {
-    const { session, error } = await requireAuth(["admin", "teacher", "student", "parent"]);
+    const { session, error } = await requireAuth(["admin", "teacher", "staff", "student", "parent"]);
     if (error) return error;
     try {
       const params = new URL(req.url).searchParams;
       const type = params.get("type") || "overview";
+      const canReadFinance = session!.role === "admin" ||
+        (session!.role === "staff" && !session!.accessRoleKey);
       if (
         (session!.role === "student" || session!.role === "parent") &&
         type !== "transcript" &&
@@ -768,12 +770,19 @@ export const reportsController = {
         case "transcript": {
           let studentId = params.get("studentId");
           if (session!.role === "student" || session!.role === "parent") {
-            const { resolveStudent } = await import("@/backend/lib/portal");
-            const student = await resolveStudent(session!);
-            if (!student) return jsonError("No linked student profile", 400);
+            const { resolveChildren } = await import("@/backend/lib/portal");
+            const children = await resolveChildren(session!);
+            const student = studentId
+              ? children.find(child => String(child._id) === studentId)
+              : children.length === 1 ? children[0] : undefined;
+            if (!student) return jsonError(studentId ? "Student not found" : "Choose a linked student", studentId ? 404 : 400);
             studentId = String(student._id);
           }
           if (!studentId) return jsonError("studentId is required", 400);
+          // Teachers can only read transcripts for students in assigned classes.
+          if (session!.role === "teacher" && !(await canSeeStudent(session!, studentId))) {
+            return jsonError("You are not assigned to this student's class", 403);
+          }
           return jsonOk({
             report: "transcript",
             data: await reportsService.transcript(studentId),
@@ -788,19 +797,22 @@ export const reportsController = {
         case "exams":
           return jsonOk({ report: "exams", rows: await reportsService.examOverview() });
         case "staff":
+          if (!canReadFinance) return jsonError("Finance and staff records require administrator or office access", 403);
           return jsonOk({ report: "staff", rows: await reportsService.staffDirectory() });
         case "classes":
           return jsonOk({ report: "classes", rows: await reportsService.classStrength() });
         case "finance":
+          if (!canReadFinance) return jsonError("Finance records require administrator or office access", 403);
           return jsonOk({ report: "finance", data: await reportsService.financeSnapshot() });
         case "inventory":
+          if (!canReadFinance) return jsonError("Inventory records require administrator or office access", 403);
           return jsonOk({ report: "inventory", rows: await reportsService.inventoryReport() });
         default:
           return jsonOk({
             report: "overview",
             data: {
               classes: await reportsService.classStrength(),
-              finance: await reportsService.financeSnapshot(),
+              finance: canReadFinance ? await reportsService.financeSnapshot() : null,
               attendance: await reportsService.attendanceSummary(),
             },
           });
@@ -1241,7 +1253,6 @@ export const academicController = {
       if (["draft-syllabus", "save-syllabus", "lesson", "paper", "add-question", "seed-question-bank", "tutor"].includes(str("action"))) {
         assertAcademicScope(scope, classId || undefined, subjectId || undefined);
       }
-      if (["draft-datesheet", "save-datesheet"].includes(str("action"))) assertAcademicScope(scope, classId || undefined);
       switch (b.action) {
         case "seed-class-syllabi":
           if (session!.role !== "admin") return jsonError("Only admins can add starter syllabuses", 403);
@@ -1260,9 +1271,8 @@ export const academicController = {
         case "paper":
           return jsonOk(await academicService.paper({ classId: str("classId"), subjectId: str("subjectId"), totalMarks: num("totalMarks"), mcq: num("mcq"), short: num("short"), long: num("long"), term: str("term") || undefined, minutes: num("minutes"), seed: num("seed"), units: Array.isArray(b.units) ? (b.units as unknown[]).map(Number).filter(Boolean) : undefined }));
         case "draft-datesheet":
-          return jsonOk(await academicService.draftDateSheet({ classId: str("classId"), start: str("start"), gapDays: num("gapDays"), skipFriday: b.skipFriday === true, startTime: str("startTime") || undefined, endTime: str("endTime") || undefined }));
         case "save-datesheet":
-          return jsonOk(await academicService.saveDateSheet({ classId: str("classId"), termId: str("termId") || undefined, rows: Array.isArray(b.rows) ? (b.rows as never) : [] }, session!));
+          return jsonError("Plan and publish date sheets from Exam Center → Date Sheet.", 409);
         case "add-question":
           return jsonOk({ question: await academicService.addQuestion(b as never, session!) }, 201);
         case "seed-question-bank":

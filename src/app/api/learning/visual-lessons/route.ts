@@ -1,17 +1,29 @@
 import { z } from "zod";
+import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
 import { fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
 import { resolveTeacher } from "@/backend/lib/portal";
 import { ClassModel } from "@/backend/models/Class";
 import { VisualLesson } from "@/backend/models/ELearning";
+import { Student } from "@/backend/models/Student";
+import { LearningProgress } from "@/backend/models/LearningProgress";
+import { lessonQuestions } from "@/lib/lessonQuiz";
 
 const id = z.string().regex(/^[a-f0-9]{24}$/i);
+const question = z.object({
+  prompt: z.string().trim().min(1).max(500),
+  choices: z.array(z.string().trim().min(1).max(120)).min(2).max(6),
+  correctChoice: z.string().trim().min(1).max(120),
+}).refine(
+  ({ choices, correctChoice }) => new Set(choices).size === choices.length && choices.includes(correctChoice),
+  "Use distinct choices and select a correct answer from the list",
+);
 const bodySchema = z.object({
   id: id.optional(), classId: id, subjectId: id, unit: z.string().max(200).optional(), topic: z.string().min(2).max(200),
   ageBand: z.enum(["early", "primary", "middle", "senior"]), language: z.enum(["english", "urdu", "bilingual"]),
   summary: z.string().min(10).max(4000), videoUrl: z.string().url().max(2000).optional().or(z.literal("")), visualUrl: z.string().url().max(2000).optional().or(z.literal("")),
   transcript: z.string().max(12000).optional(), practice: z.array(z.object({ prompt: z.string().min(1).max(1000), answer: z.string().max(1000).optional() })).max(15), status: z.enum(["draft", "published"]),
-  interactive: z.object({ symbol: z.string().max(40), word: z.string().max(120), sentence: z.string().max(500).optional(), spelling: z.string().max(200).optional(), prompt: z.string().max(500).optional(), choices: z.array(z.string().max(120)).max(6).optional(), correctChoice: z.string().max(120).optional() }).optional(),
+  interactive: z.object({ symbol: z.string().max(40), word: z.string().max(120), sentence: z.string().max(500).optional(), spelling: z.string().max(200).optional(), prompt: z.string().max(500).optional(), choices: z.array(z.string().max(120)).max(6).optional(), correctChoice: z.string().max(120).optional(), additionalQuestions: z.array(question).max(9).optional() }).optional(),
 });
 async function allowed(session: NonNullable<Awaited<ReturnType<typeof requireAuth>>["session"]>, classId: string, subjectId: string) {
   if (session.role === "admin") return true;
@@ -23,6 +35,26 @@ export async function GET(req: Request) {
   const query = new URL(req.url).searchParams; const classId = query.get("classId"); const subjectId = query.get("subjectId");
   if (!id.safeParse(classId).success || !id.safeParse(subjectId).success) return jsonError("Choose class and subject");
   try { await dbConnect(); if (!await allowed(session!, classId!, subjectId!)) return jsonError("Class and subject are not assigned to you", 403);
+    const progressId = query.get("progress");
+    if (progressId) {
+      if (!id.safeParse(progressId).success) return jsonError("Invalid lesson");
+      const lesson = await VisualLesson.findOne({ _id: progressId, classId, subjectId }).select("interactive updatedAt topic").lean();
+      if (!lesson) return jsonError("Lesson not found", 404);
+      const studentIds = await Student.find({ classId, status: "active" }).distinct("_id");
+      const progress = await LearningProgress.find({ classId, subjectId, resourceId: progressId, studentId: { $in: studentIds } }).select("status quiz").lean();
+      const questions = lessonQuestions(lesson.interactive);
+      const attempts = progress.filter(row => row.quiz?.lessonUpdatedAt?.getTime() === lesson.updatedAt.getTime() && row.quiz?.correct?.length === questions.length);
+      return jsonOk({
+        topic: lesson.topic,
+        students: studentIds.length,
+        completed: progress.filter(row => row.status === "completed").length,
+        attempted: attempts.length,
+        questions: questions.map((item, index) => ({
+          prompt: item.prompt,
+          incorrect: attempts.filter(row => row.quiz?.correct?.[index] === false).length,
+        })),
+      });
+    }
     const historyId = query.get("history");
     if (historyId) {
       if (!id.safeParse(historyId).success) return jsonError("Invalid lesson");
@@ -44,20 +76,31 @@ export async function POST(req: Request) {
       const current = await VisualLesson.findOne({ _id: restore.data.restoreId, classId: restore.data.classId, subjectId: restore.data.subjectId });
       const snapshot = current?.revisions?.[restore.data.revisionIndex]?.snapshot;
       if (!current || !snapshot) return jsonError("Previous version not found", 404);
-      current.revisions = [...(current.revisions || []), { changedAt: new Date(), changedBy: session!.id as never, snapshot: current.toObject() }];
-      current.set(snapshot); await current.save(); return jsonOk({ restored: true });
+      const { revisions: previousRevisions, ...previousContent } = current.toObject();
+      const { _id: _snapshotId, revisions: _oldRevisions, classId: _class, subjectId: _subject, createdBy: _owner, updatedAt: _updated, createdAt: _created, __v: _version, ...restoredContent } = snapshot;
+      current.set(restoredContent);
+      current.revisions = [...(previousRevisions || []), { changedAt: new Date(), changedBy: new Types.ObjectId(session!.id), snapshot: previousContent }];
+      await current.save(); return jsonOk({ restored: true });
     }
     if (!parsed.success) return jsonError("Check lesson fields and video links");
     if (!await allowed(session!, parsed.data.classId, parsed.data.subjectId)) return jsonError("Class and subject are not assigned to you", 403);
     if (!await ClassModel.exists({ _id: parsed.data.classId, subjects: parsed.data.subjectId })) return jsonError("Subject is not assigned to this class");
-    const fields = { ...parsed.data, videoUrl: parsed.data.videoUrl || undefined, visualUrl: parsed.data.visualUrl || undefined, createdBy: session!.id };
-    const lesson = parsed.data.id
+    const { id: lessonId, classId, subjectId, ...fields } = parsed.data;
+    const edited = { ...fields, videoUrl: fields.videoUrl || null, visualUrl: fields.visualUrl || null, interactive: fields.interactive ?? null };
+    const literalFields = Object.fromEntries(Object.entries(edited).map(([key, value]) => [key, { $literal: value }]));
+    const lesson = lessonId
       ? await VisualLesson.findOneAndUpdate(
-        { _id: parsed.data.id, ...(session!.role === "admin" ? {} : { createdBy: session!.id }) },
-        [{ $set: { revisions: { $concatArrays: [{ $ifNull: ["$revisions", []] }, [{ changedAt: "$$NOW", changedBy: session!.id, snapshot: "$$ROOT" }]] } } }, { $set: fields }],
-        { new: true },
+        { _id: lessonId, classId, subjectId, ...(session!.role === "admin" ? {} : { createdBy: session!.id }) },
+        [
+          { $set: { revisions: { $concatArrays: [{ $ifNull: ["$revisions", []] }, [{
+            changedAt: "$$NOW", changedBy: new Types.ObjectId(session!.id),
+            snapshot: { $arrayToObject: { $filter: { input: { $objectToArray: "$$ROOT" }, cond: { $ne: ["$$this.k", "revisions"] } } } },
+          }]] } } },
+          { $set: literalFields },
+        ],
+        { returnDocument: "after", updatePipeline: true },
       )
-      : await VisualLesson.create(fields);
+      : await VisualLesson.create({ ...fields, classId, subjectId, createdBy: session!.id });
     return lesson ? jsonOk({ lesson }) : jsonError("Lesson was not found", 404);
   } catch (cause) { return fromServiceError(cause); }
 }

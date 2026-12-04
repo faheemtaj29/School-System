@@ -12,6 +12,7 @@ type Final = {
   cards: {
     student: { _id: string; name: string; rollNo: string };
     terms: { termId: string; percent: number | null }[];
+    subjects: { subjectId: string; name: string; terms: { termId: string; max: number | null; obtained: number | null; absent: boolean }[] }[];
     percent: number;
     grade: string;
     position: number;
@@ -33,6 +34,19 @@ export function FinalResult({ terms, classes }: { terms: Term[]; classes: ClassO
   const selClass = classId || classes[0]?._id || "";
   const yearTerms = terms.filter((t) => t.academicYear === selYear);
   const weightTotal = yearTerms.filter((t) => t.status !== "draft").reduce((s, t) => s + t.weightPercent, 0);
+  const readiness = new Map<string, { termId: string; subjectId: string; subject: string; missing: number; absent: number }>();
+  for (const card of data?.cards ?? []) {
+    for (const subject of card.subjects) {
+      for (const paper of subject.terms) {
+        if (paper.max == null || (!paper.absent && paper.obtained != null)) continue;
+        const key = `${paper.termId}:${subject.subjectId}`;
+        const item = readiness.get(key) ?? { termId: paper.termId, subjectId: subject.subjectId, subject: subject.name, missing: 0, absent: 0 };
+        if (paper.absent) item.absent += 1;
+        else item.missing += 1;
+        readiness.set(key, item);
+      }
+    }
+  }
 
   useEffect(() => {
     if (!selYear || !selClass) return;
@@ -102,7 +116,19 @@ export function FinalResult({ terms, classes }: { terms: Term[]; classes: ClassO
       ) : null}
       {error ? <div className="alert err">{error}</div> : null}
       {loading ? <p>Calculating…</p> : null}
-      {data ? (
+      {data && !loading ? (
+        <>
+        {readiness.size ? (
+          <details>
+            <summary>Review missing marks and absences ({readiness.size} papers)</summary>
+            <ul>{[...readiness.values()].map(item => (
+              <li key={`${item.termId}:${item.subjectId}`}>
+                {data.terms.find(term => term._id === item.termId)?.name} · {item.subject} · {item.missing} missing, {item.absent} absent
+                {" · "}<a className="link-btn" href={`/exams?${new URLSearchParams({ tab: "marks", termId: item.termId, classId: selClass, subjectId: item.subjectId })}`}>Open Marks Entry</a>
+              </li>
+            ))}</ul>
+          </details>
+        ) : null}
         <div className="table-wrap">
           <table className="table">
             <thead>
@@ -131,6 +157,7 @@ export function FinalResult({ terms, classes }: { terms: Term[]; classes: ClassO
             </tbody>
           </table>
         </div>
+        </>
       ) : null}
     </Panel>
   );

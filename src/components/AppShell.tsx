@@ -244,9 +244,9 @@ export function AppShell({
   const visibleGroups = navGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => user.accessRoleKey
-        ? canOpenPage(user.role, item.href, user.permissions, user.accessRoleKey)
-        : !item.roles || item.roles.some((role) => role.toLowerCase() === currentRole)
+      items: group.items.filter((item) =>
+        canOpenPage(user.role, item.href, user.permissions, user.accessRoleKey) &&
+        (user.accessRoleKey || !item.roles || item.roles.includes(currentRole))
       ).map((item) => user.accessRoleKey && item.href === "/website"
         ? { ...item, href: "/website?tab=leads", label: "Admissions Desk" }
         : item),

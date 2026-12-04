@@ -299,7 +299,7 @@ export interface IVisualLesson {
   videoUrl?: string;
   visualUrl?: string;
   transcript?: string;
-  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string };
+  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[] };
   practice: { prompt: string; answer?: string }[];
   status: "draft" | "published";
   revisions?: { changedAt: Date; changedBy?: Types.ObjectId; snapshot: Record<string, unknown> }[];
@@ -321,6 +321,7 @@ const VisualLessonSchema = new Schema<IVisualLesson>({
   transcript: { type: String, maxlength: 12000 },
   interactive: {
     symbol: { type: String, maxlength: 40 }, word: { type: String, maxlength: 120 }, sentence: { type: String, maxlength: 500 }, spelling: { type: String, maxlength: 200 }, prompt: { type: String, maxlength: 500 }, choices: [{ type: String, maxlength: 120 }], correctChoice: { type: String, maxlength: 120 },
+    additionalQuestions: { type: [{ _id: false, prompt: String, choices: [String], correctChoice: String }], default: undefined },
   },
   practice: [{ prompt: { type: String, required: true, maxlength: 1000 }, answer: { type: String, maxlength: 1000 } }],
   status: { type: String, enum: ["draft", "published"], default: "draft", index: true },

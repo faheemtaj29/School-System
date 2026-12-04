@@ -385,7 +385,7 @@ export const examCenterService = {
         }
       }
     }
-    const saved: string[] = [];
+    const prepared = [];
     for (const sheet of data.schedules) {
       const rows = sheet.rows.map((row) => {
         const components = row.components?.length ? row.components : [];
@@ -395,12 +395,17 @@ export const examCenterService = {
         return { ...row, components, totalMarks: total, passingMarks: Math.min(row.passingMarks, total) };
       });
       try {
-        validateRows(rows, { startDate: term.startDate, endDate: term.endDate });
+        validateRows(rows, { startDate: term.startDate, endDate: term.endDate }, data.status);
       } catch (e) {
         const cls = await ClassModel.findById(sheet.classId).select("name section").lean();
         const label = cls ? classLabel(cls as ClassLean) : "class";
         throw new ServiceError("VALIDATION", `${label}: ${(e as Error).message}`, 400);
       }
+      prepared.push({ classId: sheet.classId, rows });
+    }
+    const saved: string[] = [];
+    for (const sheet of prepared) {
+      const { rows } = sheet;
       const payload = {
         academicYear: term.academicYear,
         termId: term._id,

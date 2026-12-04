@@ -12,7 +12,7 @@ import {
 import { teacherService } from "@/backend/services/teacher.service";
 import { cascadeService } from "@/backend/services/cascade.service";
 import { isValidObjectId } from "mongoose";
-import { teacherSchema } from "@/backend/validators/teacher.validator";
+import { teacherSchema, teacherUpdateSchema } from "@/backend/validators/teacher.validator";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -61,7 +61,7 @@ export const teacherController = {
     try {
       const { id } = await ctx.params;
       const body = await req.json();
-      const parsed = teacherSchema.safeParse(body);
+      const parsed = teacherUpdateSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       const teacher = await teacherService.update(id, parsed.data);
       await recordAudit({ module: "teachers", action: "updated", entity: "teacher", entityId: id, summary: `Edited teacher ${nameOf(parsed.data)}`, actor: session });

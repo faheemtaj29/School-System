@@ -128,6 +128,7 @@ export const passwordService = {
     const user = await User.findById(row.userId);
     if (!user) throw new ServiceError("NOT_FOUND", "Account not found", 404);
     user.password = await hashPassword(password);
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
     row.usedAt = new Date();
     await row.save();
@@ -145,6 +146,7 @@ export const passwordService = {
     if (current === next) throw new ServiceError("VALIDATION", "Choose a password different from the current one", 400);
     checkStrength(next);
     user.password = await hashPassword(next);
+    user.tokenVersion = (user.tokenVersion ?? 0) + 1;
     await user.save();
     return { ok: true };
   },

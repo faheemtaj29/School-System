@@ -10,7 +10,7 @@ export const ADMIN_PAGES = [
 ];
 
 /** Finance / ops — admin + campus staff */
-export const OPS_PAGES = ["/fees", "/inventory", "/hr", "/campus", "/approvals", "/frontdesk", "/chat"];
+export const OPS_PAGES = ["/fees", "/inventory", "/hr", "/campus", "/approvals", "/frontdesk", "/chat", "/library", "/messages"];
 
 /** Teaching academics — admin + teacher */
 export const ACADEMIC_PAGES = [
@@ -18,6 +18,9 @@ export const ACADEMIC_PAGES = [
   "/classes",
   "/subjects",
   "/attendance",
+  "/timetable",
+  "/visual-lessons",
+  "/library",
   "/homework",
   "/exams",
   "/academics",
@@ -27,7 +30,7 @@ export const ACADEMIC_PAGES = [
 ];
 
 /** Everyone signed in */
-export const SHARED_PAGES = ["/dashboard", "/distance-learning", "/notices", "/print", "/challan", "/share", "/account"];
+export const SHARED_PAGES = ["/dashboard", "/distance-learning", "/notices", "/print", "/challan", "/share", "/account", "/help"];
 
 export function canOpenPage(role: string, pathname: string, permissions?: string[], accessRoleKey?: string) {
   pathname = pathname.split("?")[0];
@@ -62,14 +65,7 @@ export function canOpenPage(role: string, pathname: string, permissions?: string
     return false;
   }
 
-  if (normalizedRole === "staff") {
-    if (hit(OPS_PAGES.filter((p) => p !== "/hr"))) return true;
-    if (pathname === "/fees" || pathname.startsWith("/fees/")) return true;
-    if (pathname === "/inventory" || pathname.startsWith("/inventory/")) return true;
-    if (pathname === "/approvals" || pathname.startsWith("/approvals/")) return true;
-    if (pathname === "/messages") return true;
-    return false;
-  }
+  if (normalizedRole === "staff") return hit(OPS_PAGES);
 
   if (normalizedRole === "student" || normalizedRole === "parent") {
     if (pathname === "/portal" || pathname.startsWith("/portal/")) return true;

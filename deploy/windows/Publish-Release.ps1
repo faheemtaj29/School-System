@@ -1,5 +1,7 @@
-# One-click release: checks, builds, signs and publishes a school update to GitHub.
+# One-click release: verifies and saves all artifacts before publishing a school update.
 # Double-click Publish-Release.bat in the project folder. Nothing here changes school data.
+param([switch]$BuildOnly)
+
 $ErrorActionPreference = 'Stop'
 $Root = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 Set-Location $Root
@@ -7,6 +9,8 @@ Set-Location $Root
 # ---- Settings you may need to change once -------------------------------------------------
 $KeyFile  = 'D:\ReleaseKeys\pilot-release-private.pem'
 $Repo     = 'faheemtaj29/School-System'
+$ReleaseFolder = 'D:\Sabaq-v0.1.9'
+$BootstrapRuntime = Join-Path $env:ProgramFiles 'Sabaq School Server\runtime'
 $RcloneSha = (Get-Content (Join-Path $Root 'release\runtime\runtime.json') -Raw | ConvertFrom-Json).rclone.sha256
 # --------------------------------------------------------------------------------------------
 
@@ -41,17 +45,26 @@ if ($LASTEXITCODE -ne 0) {
     if ($LASTEXITCODE -ne 0) { Fail 'GitHub login did not finish. Double-click this file to try again.' }
 }
 if (-not (Test-Path -LiteralPath $KeyFile)) { Fail "Signing key not found at $KeyFile" }
+if (!(Test-Path -LiteralPath $ReleaseFolder -PathType Container)) { Fail "Release folder not found: $ReleaseFolder" }
+$inno = @(
+    (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
+) | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+if (!$inno) { Fail 'Inno Setup 6 is required to build the full installer.' }
+if (!(Test-Path -LiteralPath $BootstrapRuntime -PathType Container)) { Fail "Bootstrap runtime not found: $BootstrapRuntime" }
 if (-not (Test-Path (Join-Path $Root 'node_modules'))) { Run 'Installing packages (first time only)' { npm ci } }
 
 # ---- Decide the version ------------------------------------------------------------------
 $notesFile = Join-Path $Root 'src\backend\data\releases.json'
 $top = (Get-Content $notesFile -Raw | ConvertFrom-Json)[0].version
-cmd /c "gh release view v$top --repo $Repo >nul 2>&1"
-if ($LASTEXITCODE -eq 0) {
+$latest = gh release view --repo $Repo --json tagName --jq .tagName
+if ($LASTEXITCODE -or $latest -notmatch '^v\d+\.\d+\.\d+$') { Fail 'Could not verify the latest published version.' }
+$latestVersion = [version]$latest.Substring(1)
+if ([version]$top -le $latestVersion) {
     # Latest notes entry is already published, so this is a new release.
-    $parts = $top.Split('.')
-    $version = "$($parts[0]).$($parts[1]).$([int]$parts[2] + 1)"
-    Write-Host "Version $top is already published. This release will be $version." -ForegroundColor Yellow
+    $version = "$($latestVersion.Major).$($latestVersion.Minor).$($latestVersion.Build + 1)"
+    Write-Host "Latest published release is $latest. This release will be $version." -ForegroundColor Yellow
     $feature = Read-Host 'In one line, what is NEW in this release?'
     $fix = Read-Host 'In one line, what was FIXED in this release?'
     if ($feature.Trim().Length -lt 10 -or $fix.Trim().Length -lt 10) { Fail 'Please write at least a short sentence for both questions.' }
@@ -66,7 +79,10 @@ if ($LASTEXITCODE -eq 0) {
 # ---- Checks, build, package ---------------------------------------------------------------
 Run 'Checking nothing is missing from the source' { node scripts/release/verify-package.mjs --source . --version $version }
 Run 'Type check' { npm run typecheck }
+Run 'Lint' { npm run lint }
 Run 'Tests' { npm test }
+Run 'Dependency advisories' { npm audit --audit-level=high }
+Run 'Migration validation' { node scripts/migrations/run.js check }
 $env:SCHOOL_WINDOWS_PACKAGE = '1'
 $env:SCHOOL_RELEASE_VERSION = $version
 Run 'Building the production app (this takes a few minutes)' { npm run local:build }
@@ -108,20 +124,55 @@ New-Item -ItemType Directory -Path $check | Out-Null
 Run 'Unpacking the package in a clean folder' { tar.exe -xf (Join-Path $out 'school-update.zip') -C $check }
 Run 'Checking the package contents (Backups, Google Drive, updater, login files...)' { node scripts/release/verify-package.mjs --package $check --version $version }
 Run 'Starting the packaged server and loading the login page' { node deploy/windows/smoke.cjs $check }
+Run 'Checking admin setup, login and core modules on an isolated database' {
+    node scripts/release/smoke-modules.mjs $check (Join-Path $BootstrapRuntime 'mongod.exe')
+}
 $manifest = Get-Content (Join-Path $out 'school-update.json') -Raw | ConvertFrom-Json
 $zip = Get-Item (Join-Path $out 'school-update.zip')
 if ($manifest.version -ne $version -or $manifest.bytes -ne $zip.Length -or $manifest.sha256 -ine (Get-FileHash $zip).Hash) { Fail 'The signed manifest does not match the package.' }
 
-# ---- Publish (draft first, so schools never see a half-uploaded release) -------------------
-Step "Publishing v$version to GitHub"
+Step 'Building the full Windows installer from this signed package'
+& (Join-Path $PSScriptRoot 'build.ps1') -Version $version -PackageDirectory $out -BootstrapRuntime $BootstrapRuntime -InnoCompiler $inno
+$installer = Join-Path $PSScriptRoot 'dist\SeekSchoolServer-Setup.exe'
+
+if ($BuildOnly) {
+    Write-Host "Verified candidate v$version. Installer: $installer"
+    return
+}
+
+# Draft first, while the signed assets and the local release set are being verified.
+Step "Preparing v$version on GitHub"
 $entry = (Get-Content $notesFile -Raw | ConvertFrom-Json)[0]
 $notes = "## $($entry.version)`n`n**New:** $($entry.feature)`n`n**Fixed:**`n" + (($entry.bugFixes | ForEach-Object { "- $_" }) -join "`n")
 $notesPath = Join-Path $env:TEMP 'release-notes.md'
 Set-Content -Path $notesPath -Value $notes
-gh release create "v$version" --repo $Repo --draft --title "v$version" --notes-file $notesPath (Join-Path $out 'school-update.json') (Join-Path $out 'school-update.sig') (Join-Path $out 'school-update.zip')
-if ($LASTEXITCODE -ne 0) { Fail 'Could not upload to GitHub.' }
+$assetNames = @('school-update.json', 'school-update.sig', 'school-update.zip')
+$assets = @($assetNames | ForEach-Object { Join-Path $out $_ })
+$releaseList = gh release list --repo $Repo --limit 100 --json tagName,isDraft
+if ($LASTEXITCODE) { Fail 'Could not list existing GitHub releases.' }
+$existing = @($releaseList | ConvertFrom-Json | Where-Object { $_.tagName -ceq "v$version" })
+if ($existing.Count -gt 0) {
+    if (!$existing[0].isDraft) { Fail "v$version is already published." }
+    gh release upload "v$version" --repo $Repo --clobber @assets
+} else {
+    gh release create "v$version" --repo $Repo --draft --title "v$version" --notes-file $notesPath @assets
+}
+if ($LASTEXITCODE) { Fail 'Could not upload the signed assets to a draft release.' }
+$draft = gh release view "v$version" --repo $Repo --json isDraft,assets | ConvertFrom-Json
+if ($LASTEXITCODE -or !$draft.isDraft) { Fail 'Could not verify the GitHub draft.' }
+foreach ($name in $assetNames) {
+    $match = @($draft.assets | Where-Object name -CEQ $name)
+    $hash = (Get-FileHash -LiteralPath (Join-Path $out $name)).Hash.ToLowerInvariant()
+    if ($match.Count -ne 1 -or $match[0].state -ne 'uploaded' -or $match[0].digest -cne "sha256:$hash") {
+        Fail "GitHub digest mismatch for $name."
+    }
+}
+
+Step 'Saving and verifying the EXE, full source ZIP and signed package on D:'
+& (Join-Path $PSScriptRoot 'Save-ReleaseArtifacts.ps1') -Version $version -PackageDirectory $out -Installer $installer -Destination $ReleaseFolder
+
 gh release edit "v$version" --repo $Repo --draft=false --latest
-if ($LASTEXITCODE -ne 0) { Fail 'Uploaded as a draft but could not publish it. Open GitHub > Releases and press Publish.' }
+if ($LASTEXITCODE -ne 0) { Fail 'The verified release remains a draft. Rerun this release command to retry.' }
 
 Write-Host ''
 Write-Host "DONE. Version $version is published. School servers will install it automatically." -ForegroundColor Green

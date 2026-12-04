@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createReadStream } from "fs";
-import { stat } from "fs/promises";
+import { realpath, stat } from "fs/promises";
 import path from "path";
 import { Readable } from "stream";
 import { requireAuth } from "@/backend/lib/http";
@@ -38,7 +38,7 @@ const TYPES: Record<string, string> = {
 function safeParts(parts: string[]) {
   if (!parts?.length) return null;
   for (const p of parts) {
-    if (!p || p === "." || p === ".." || p.includes("\\") || p.includes("/") || p.includes("\0")) return null;
+    if (!p || p === "." || p === ".." || /[\\/:\0]/.test(p)) return null;
   }
   return parts;
 }
@@ -56,10 +56,11 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ pat
   ];
 
   for (const base of bases) {
-    const full = path.resolve(base, ...parts);
-    const root = path.resolve(base);
-    if (!full.startsWith(root + path.sep)) continue;
     try {
+      const root = await realpath(base);
+      const full = await realpath(path.join(root, ...parts));
+      const relative = path.relative(root, full);
+      if (!relative || relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) continue;
       const s = await stat(full);
       if (!s.isFile()) continue;
       const ext = path.extname(full).toLowerCase();

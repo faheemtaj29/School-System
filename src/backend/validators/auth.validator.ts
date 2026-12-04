@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { STAFF_CLEARABLE_FIELDS } from "@/lib/people-form-fields";
 
 export const loginSchema = z.object({
   email: z.string().email(),
@@ -20,6 +21,7 @@ export const studentSignupSchema = z
   });
 
 export const setupAdminSchema = z.object({
+  setupKey: z.string().trim().min(1).max(256),
   name: z.string().min(2),
   email: z.string().email(),
   password: z.string().min(6),
@@ -71,3 +73,7 @@ export type StudentSignupInput = z.infer<typeof studentSignupSchema>;
 export type SetupAdminInput = z.infer<typeof setupAdminSchema>;
 export type PortalAccessInput = z.infer<typeof portalAccessSchema>;
 export type StaffInput = z.infer<typeof staffSchema>;
+export const staffUpdateSchema = staffSchema.extend({
+  clearFields: z.array(z.enum(STAFF_CLEARABLE_FIELDS)).optional(),
+});
+export type StaffUpdateInput = z.infer<typeof staffUpdateSchema>;

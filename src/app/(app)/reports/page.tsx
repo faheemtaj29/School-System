@@ -4,7 +4,7 @@ import { SendDocument } from "@/components/SendDocument";
 import { printSection } from "@/lib/print";
 import { gradingScaleText } from "@/lib/gradingScale";
 import { Defaulters } from "@/components/fees/Defaulters";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { EmptyState, Hero, Panel, StatusBadge, NameCell, inputClass } from "@/components/ui";
 import { PrintIcon } from "@/components/Icons";
 import { DocFoot, DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
@@ -75,13 +75,16 @@ const EXAM_TYPES = ["", "midterm", "final", "quiz", "assignment"];
 
 export default function ReportsPage() {
   const [type, setType] = useState<(typeof REPORTS)[number]["id"]>("overview");
+  const [role, setRole] = useState("");
+  const [accessError, setAccessError] = useState("");
+  const [reportError, setReportError] = useState("");
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [loading, setLoading] = useState(false);
   const [generatedAt, setGeneratedAt] = useState("");
   const [classes, setClasses] = useState<{ _id: string; name: string; section: string }[]>([]);
   const [classId, setClassId] = useState("all");
   const [examType, setExamType] = useState("final");
-  const [students, setStudents] = useState<{ _id: string; firstName: string; lastName: string; admissionNo: string }[]>([]);
+  const [students, setStudents] = useState<{ _id: string; name: string; admissionNo: string }[]>([]);
   const [studentId, setStudentId] = useState("");
   const [school, setSchool] = useState<SchoolProfile>({ schoolName: "School" });
 
@@ -113,43 +116,66 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/classes")
-      .then((r) => r.json())
-      .then((d) => setClasses(d.classes || []))
-      .catch(() => undefined);
-    fetch("/api/students")
-      .then((r) => r.json())
-      .then((d) => setStudents(d.students || []))
-      .catch(() => undefined);
+    const controller = new AbortController();
+    async function read(path: string) {
+      const response = await fetch(path, { signal: controller.signal });
+      if (!response.ok) throw new Error("Could not load report access.");
+      return response.json();
+    }
+    async function loadAccess() {
+      const me = await read("/api/auth/me");
+      const currentRole: string = me.user?.role || "";
+      if (!currentRole) throw new Error("Could not determine your report access.");
+      if (currentRole === "student" || currentRole === "parent") {
+        const result = await read("/api/portal/children");
+        if (controller.signal.aborted) return;
+        setStudents(result.children || []);
+        setStudentId(result.children?.[0]?._id || "");
+        setType("result-cards");
+      } else {
+        const [classList, studentList] = await Promise.all([read("/api/classes"), read("/api/students")]);
+        if (controller.signal.aborted) return;
+        setClasses(classList.classes || []);
+        setStudents((studentList.students || []).map((student: Parameters<typeof fullName>[0] & { _id: string; admissionNo: string }) =>
+          ({ _id: student._id, name: fullName(student), admissionNo: student.admissionNo })));
+      }
+      setRole(currentRole);
+    }
+    void loadAccess().catch(error => { if (!controller.signal.aborted) setAccessError(error.message); });
+    return () => controller.abort();
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const params = new URLSearchParams({ type });
-      if (type === "result-cards") {
-        params.set("classId", classId || "all");
-        if (examType) params.set("examType", examType);
-      }
-      if (type === "transcript" && studentId) {
-        params.set("studentId", studentId);
-      }
-      if (type === "transcript" && !studentId) {
-        setData(null);
-        setLoading(false);
-        return;
-      }
-      const res = await fetch(`/api/reports?${params}`);
-      const json = await res.json();
-      setData(json);
-    } finally {
-      setLoading(false);
-    }
-  }, [type, classId, examType, studentId]);
-
+  const family = role === "student" || role === "parent";
   useEffect(() => {
-    load();
-  }, [load]);
+    if (!role || (family && !["result-cards", "transcript"].includes(type))) return;
+    const controller = new AbortController();
+    async function load() {
+      setData(null);
+      setReportError("");
+      if (type === "transcript" && !studentId) { setLoading(false); return; }
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({ type });
+        if (type === "result-cards") {
+          if (!family) params.set("classId", classId || "all");
+          if (examType) params.set("examType", examType);
+        }
+        if (type === "transcript") params.set("studentId", studentId);
+        const response = await fetch(`/api/reports?${params}`, { signal: controller.signal });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Could not load the report.");
+        if (!controller.signal.aborted) setData(payload);
+      } catch (error) {
+        if (!controller.signal.aborted) setReportError(error instanceof Error ? error.message : "Could not load the report.");
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void load();
+    return () => controller.abort();
+  }, [role, family, type, classId, examType, studentId]);
+
+  if (!role) return <Panel title="Reports & Print">{accessError ? <div role="alert" className="alert err">{accessError}</div> : <p role="status">Loading reports…</p>}</Panel>;
 
   /** Prints only the report on screen (or just the result cards), never the whole app page. */
   const printReport = () =>
@@ -168,14 +194,14 @@ export default function ReportsPage() {
     <>
       <Hero
         title="Reports & Print"
-        subtitle="Generate printable campus reports from live data"
+        subtitle={family ? "View and print results for your linked students" : "Generate printable campus reports from live data"}
         actionLabel={type === "result-cards" ? "Print All Cards" : "Print Report"}
         actionIcon={<PrintIcon />}
         onAction={printReport}
       />
 
       <div className="chips no-print" style={{ marginBottom: 18 }}>
-        {REPORTS.map((r) => (
+        {REPORTS.filter(r => !family || r.id === "result-cards" || r.id === "transcript").map((r) => (
           <button
             key={r.id}
             type="button"
@@ -187,6 +213,7 @@ export default function ReportsPage() {
         ))}
       </div>
 
+      {reportError ? <div role="alert" className="alert err">{reportError}</div> : null}
       {type === "transcript" ? (
         <Panel title="Official transcript" meta="GPA / CGPA">
           <div className="chips no-print" style={{ marginBottom: 14 }}>
@@ -198,14 +225,14 @@ export default function ReportsPage() {
               <option value="">Select student</option>
               {students.map((s) => (
                 <option key={s._id} value={s._id}>
-                  {s.admissionNo} — {s.firstName} {s.lastName}
+                  {s.admissionNo} — {s.name}
                 </option>
               ))}
             </select>
             <button type="button" className="btn-dark" disabled={!studentId} onClick={printReport}>
               Print transcript
             </button>
-            {studentId ? <SendDocument className="btn-ghost" label="Send transcript" path={`/print/transcript?student=${studentId}`} filename="Transcript" text="Assalam o Alaikum. Please find the transcript attached." /> : null}
+            {studentId && !family ? <SendDocument className="btn-ghost" label="Send transcript" path={`/print/transcript?student=${studentId}`} filename="Transcript" text="Assalam o Alaikum. Please find the transcript attached." /> : null}
           </div>
           {!studentId ? (
             <EmptyState message="Choose a student to build their transcript and CGPA." />
@@ -297,20 +324,20 @@ export default function ReportsPage() {
               <div className="num">{results?.examCount ?? 0}</div>
             </div>
           </div>
-          <p className="no-print" style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--text-dim)" }}>
+          {!family ? <p className="no-print" style={{ margin: "0 0 14px", fontSize: 12.5, color: "var(--text-dim)" }}>
             Fully automated — subjects, marks, grades, % and positions come from{" "}
             <strong>Exams & Results</strong>. Do not re-enter marks here. Select a class or All Classes,
             then Print All Cards.
-          </p>
+          </p> : null}
           <div className="chips no-print" style={{ marginBottom: 18 }}>
-            <select className={inputClass} value={classId} onChange={(e) => setClassId(e.target.value)}>
+            {!family ? <select className={inputClass} value={classId} onChange={(e) => setClassId(e.target.value)}>
               <option value="all">All classes — campus batch</option>
               {classes.map((c) => (
                 <option key={c._id} value={c._id}>
                   {c.name} — {c.section}
                 </option>
               ))}
-            </select>
+            </select> : null}
             <select
               className={inputClass}
               value={examType}
@@ -357,7 +384,7 @@ export default function ReportsPage() {
           <EmptyState message="Building result cards from exam marks…" />
         ) : type === "result-cards" ? (
           !results?.cards?.length ? (
-            <EmptyState message="No active students (or no graded exams) for this selection. Enter marks under Exams & Results first." />
+            <EmptyState message={family ? "No result cards are available for your linked students yet." : "No active students (or no graded exams) for this selection. Enter marks under Exams & Results first."} />
           ) : (
             <div className="result-cards reports-result-cards print-pages">
               {results.cards.map((card) => (

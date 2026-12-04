@@ -165,7 +165,9 @@ export const settingsService = {
       defaultBranchCode: (data.defaultBranchCode || branches[0]?.code || "MAIN").toUpperCase(),
       optionLists,
     };
-    const doc = await Settings.findOneAndUpdate({}, payload, {
+    const update = data.email === "" ? { $set: payload, $unset: { email: 1 } } : { $set: payload };
+    if (data.email === "") delete payload.email;
+    const doc = await Settings.findOneAndUpdate({}, update, {
       upsert: true,
       new: true,
       setDefaultsOnInsert: true,

@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Field, inputClass } from "@/components/ui";
@@ -10,18 +10,9 @@ export default function SetupPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [setupKey, setSetupKey] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
-  const [checking, setChecking] = useState(true);
-
-  useEffect(() => {
-    fetch("/api/auth/login", { method: "PUT" })
-      .then((r) => {
-        if (r.status === 403) router.replace("/login");
-      })
-      .catch(() => undefined)
-      .finally(() => setChecking(false));
-  }, [router]);
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -31,7 +22,7 @@ export default function SetupPage() {
       const res = await fetch("/api/auth/login", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, password }),
+        body: JSON.stringify({ name, email, password, setupKey }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -40,12 +31,12 @@ export default function SetupPage() {
       }
       router.push("/dashboard");
       router.refresh();
+    } catch {
+      setError("Could not reach the school server. Try again.");
     } finally {
       setLoading(false);
     }
   }
-
-  if (checking) return <div className="auth">Loading…</div>;
 
   return (
     <div className="auth">
@@ -72,6 +63,18 @@ export default function SetupPage() {
                 placeholder="e.g. Faheem Taj"
                 required
               />
+            </Field>
+            <Field label="First-admin setup key" required>
+              <input
+                className={inputClass}
+                type="password"
+                autoComplete="off"
+                value={setupKey}
+                onChange={(e) => setSetupKey(e.target.value)}
+                maxLength={256}
+                required
+              />
+              <small>On the Windows server, open Sabaq School Server → Show First Admin Setup Key.</small>
             </Field>
             <Field label="Email" required>
               <input

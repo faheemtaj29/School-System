@@ -111,6 +111,10 @@ try {
     throw new Error("Unknown release operation.");
   }
 } catch (error) {
-  console.error(error.message);
+  const detail = error instanceof Error ? error.message : String(error);
+  const code = error && typeof error === "object" && "cause" in error && error.cause && typeof error.cause === "object" && "code" in error.cause
+    ? String(error.cause.code)
+    : "";
+  console.error(code ? `${detail} (${code})` : detail);
   process.exitCode = 1;
 }

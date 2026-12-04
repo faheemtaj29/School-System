@@ -1,0 +1,109 @@
+/**
+ * Migration v0.2.2: Schema validation and index optimization
+ * 
+ * This migration is part of the Sabaq School System update framework.
+ * Migrations are version-controlled and idempotent.
+ * 
+ * @module migrations/migration-0.2.2
+ */
+
+export const up = async (): Promise<void> => {
+  const mongoose = require('mongoose');
+  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/school_build');
+
+  try {
+    // Add index on Student emails for faster lookup (if not exists)
+    try {
+      await mongoose.model('Student').createIndex({ email: 1 }, { unique: true, sparse: true });
+      console.log('✓ Created unique index on Student.email');
+    } catch (e) {
+      console.log('- Student.email index already exists or skipped');
+    }
+
+    // Add index on Fee payments for faster reporting
+    try {
+      await mongoose.model('Fee').createIndex({ createdAt: -1 });
+      console.log('✓ Created index on Fee.createdAt');
+    } catch (e) {
+      console.log('- Fee.createdAt index already exists or skipped');
+    }
+
+    // Add index on Attendance records
+    try {
+      await mongoose.model('Attendance').createIndex({ date: -1, studentId: 1 });
+      console.log('✓ Created index on Attendance.date + studentId');
+    } catch (e) {
+      console.log('- Attendance index already exists or skipped');
+    }
+
+    // Update AI learning records index
+    try {
+      await mongoose.model('ELearning').createIndex({ updatedAt: -1 });
+      console.log('✓ Created index on ELearning.updatedAt');
+    } catch (e) {
+      console.log('- ELearning index already exists or skipped');
+    }
+
+    console.log('Migration v0.2.2 executed successfully');
+  } catch (error) {
+    console.error('Migration v0.2.2 failed:', error);
+    throw error;
+  } finally {
+    await mongoose.disconnect();
+  }
+};
+
+export const down = async (): Promise<void> => {
+  const mongoose = require('mongoose');
+  await mongoose.connect(process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/school_build');
+
+  try {
+    // Downgrade indexes (best effort)
+    try {
+      await mongoose.model('Student').deleteIndex({ email: 1 });
+      console.log('✓ Removed index on Student.email');
+    } catch (e) {
+      console.log('- Could not remove Student.email index');
+    }
+
+    try {
+      await mongoose.model('Fee').deleteIndex({ createdAt: -1 });
+      console.log('✓ Removed index on Fee.createdAt');
+    } catch (e) {
+      console.log('- Could not remove Fee.createdAt index');
+    }
+
+    try {
+      await mongoose.model('Attendance').deleteIndex({ date: -1, studentId: 1 });
+      console.log('✓ Removed index on Attendance.date + studentId');
+    } catch (e) {
+      console.log('- Could not remove Attendance index');
+    }
+
+    try {
+      await mongoose.model('ELearning').deleteIndex({ updatedAt: -1 });
+      console.log('✓ Removed index on ELearning.updatedAt');
+    } catch (e) {
+      console.log('- Could not remove ELearning index');
+    }
+
+    console.log('Rollback for migration v0.2.2 executed');
+  } catch (error) {
+    console.error('Migration v0.2.2 rollback failed:', error);
+    throw error;
+  } finally {
+    await mongoose.disconnect();
+  }
+};
+
+/**
+ * Migration metadata
+ */
+export const metadata = {
+  version: '0.2.2',
+  name: 'Schema validation and index optimization',
+  description: 'Adds database indexes for improved query performance and ensures data integrity',
+  tags: ['index', 'optimization', 'validation'],
+};
+
+export default { up, down, metadata };

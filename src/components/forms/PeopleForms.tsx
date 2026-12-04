@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { PersonPhoto, savePickedPhoto } from "@/components/PersonPhoto";
+import { blankOptionalFields, TEACHER_CLEARABLE_FIELDS } from "@/lib/people-form-fields";
 import { DEDUCTION_HEADS, EARNING_HEADS, SalaryLines, cleanLines, lineTotal, type PayLine } from "@/components/hr/SalaryLines";
 import { Field, ModalForm, OptionSelect, inputClass } from "@/components/ui";
 import {
@@ -698,6 +699,7 @@ export function TeacherForm({
         ...cleanLines(deductionHeads).map((l) => ({ ...l, kind: "deduction" as const })),
       ],
       employeeId: idMode === "auto" && !initial ? "" : form.employeeId,
+      ...(initial ? { clearFields: blankOptionalFields(TEACHER_CLEARABLE_FIELDS, form) } : {}),
     };
     const res = await fetch(initial ? `/api/teachers/${initial._id}` : "/api/teachers", {
       method: initial ? "PUT" : "POST",

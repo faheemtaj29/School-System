@@ -21,6 +21,9 @@ export const attendanceController = {
     try {
       const { searchParams } = new URL(req.url);
       const classId = searchParams.get("classId");
+      const date = searchParams.get("date");
+      const daily = searchParams.get("view") === "day";
+      if (daily && !date) return jsonError("Choose an attendance date", 400);
       const page = Number(searchParams.get("page") || 1);
       const pageSize = Number(searchParams.get("pageSize") || 50);
       if (!Number.isInteger(page) || page < 1 || ![25, 50, 100].includes(pageSize)) {
@@ -32,14 +35,16 @@ export const attendanceController = {
         }
         if (!classId) {
           const teacher = await resolveTeacher(session!);
-          if (!teacher) return jsonOk({ attendance: [] });
+          if (!teacher) return jsonOk(daily ? { classes: [] } : { attendance: [] });
           const assignedIds = (teacher.classes || []).map((id: unknown) => String(id));
           const leadClasses = await ClassModel.find({ classTeacher: teacher._id }).distinct("_id");
           const allowedIds = [...new Set([...assignedIds, ...leadClasses.map(String)])];
+          if (daily) return jsonOk({ classes: await attendanceService.dailySummary(date!, allowedIds) });
           const result = await attendanceService.list({ classIds: allowedIds, date: searchParams.get("date"), page, pageSize });
           return jsonOk(result);
         }
       }
+      if (daily) return jsonOk({ classes: await attendanceService.dailySummary(date!, classId ? [classId] : undefined) });
       return jsonOk(await attendanceService.list({ classId, date: searchParams.get("date"), page, pageSize }));
     } catch (e) {
       return fromServiceError(e);

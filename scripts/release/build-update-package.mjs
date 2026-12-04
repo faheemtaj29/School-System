@@ -62,7 +62,42 @@ cpSync(rcloneFile, rcloneTarget);
 const npm = spawnSync(process.platform === "win32" ? "npm.cmd" : "npm",
   ["install", `mongoose@${runtime.mongoose}`, "--prefix", path.join(stage, "scripts/windows"), "--omit=dev", "--no-audit", "--no-fund", "--ignore-scripts"],
   { stdio: "inherit", shell: process.platform === "win32" });
-if (npm.status !== 0) fail("could not install the sync worker's mongoose dependency.");
+if (npm.status !== 0) {
+  const sourceModules = path.resolve("node_modules");
+  const targetModules = path.join(stage, "scripts/windows/node_modules");
+  const copyRuntimeTree = (name, sourceParent, targetParent, seen = new Set()) => {
+    const source = path.join(sourceParent, ...name.split("/"));
+    const metadataPath = path.join(source, "package.json");
+    if (!existsSync(metadataPath)) throw new Error(`Local runtime dependency ${name} is unavailable.`);
+    const metadata = JSON.parse(readFileSync(metadataPath, "utf8"));
+    const target = path.join(targetParent, ...name.split("/"));
+    const key = `${target}:${name}@${metadata.version}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    mkdirSync(path.dirname(target), { recursive: true });
+    if (existsSync(target) && !existsSync(path.join(target, "package.json"))) rmSync(target, { recursive: true, force: true });
+    if (!existsSync(target)) cpSync(source, target, { recursive: true });
+    const installed = JSON.parse(readFileSync(path.join(target, "package.json"), "utf8"));
+    if (name === "mongoose" && installed.version !== runtime.mongoose) {
+      throw new Error(`Local Mongoose ${installed.version} does not match pinned ${runtime.mongoose}.`);
+    }
+    const dependencies = { ...metadata.dependencies, ...metadata.optionalDependencies };
+    for (const dependencyName of Object.keys(dependencies)) {
+      const dependencySource = path.join(sourceModules, ...dependencyName.split("/"));
+      if (!existsSync(path.join(dependencySource, "package.json"))) {
+        if (metadata.optionalDependencies?.[dependencyName]) continue;
+        throw new Error(`Local runtime dependency ${dependencyName} is unavailable.`);
+      }
+      copyRuntimeTree(dependencyName, sourceModules, path.join(target, "node_modules"), seen);
+    }
+  };
+  try {
+    copyRuntimeTree("mongoose", sourceModules, targetModules);
+    console.warn("npm registry unavailable; packaged the pinned Mongoose runtime from local node_modules.");
+  } catch (error) {
+    fail(error instanceof Error ? error.message : "could not install the sync worker's mongoose dependency.");
+  }
+}
 
 // 4. Zip with forward-slash names.
 const zip = new JSZip();

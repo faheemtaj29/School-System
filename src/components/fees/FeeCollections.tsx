@@ -17,6 +17,7 @@ export type CollectionReport = {
   byDay: { label: string; count: number; amount: number }[];
   byClass: { label: string; count: number; amount: number }[];
   byHead: { label: string; amount: number }[];
+  reconciliation?: { feeId: string; receiptNo: string; expected: number; posted: number | null; issue: string }[];
   school: { currency: string };
 };
 
@@ -74,6 +75,17 @@ export function FeeCollections({ classes }: { classes: { _id: string; name: stri
       {err ? <div className="alert err">{err}</div> : null}
       {data ? (
         <>
+          {data.reconciliation?.length ? (
+            <div className="alert" role="status">
+              <strong>Receipts needing ledger review</strong>
+              <ul>{data.reconciliation.map(item => (
+                <li key={`${item.feeId}:${item.receiptNo}`}>
+                  {item.receiptNo} · {item.issue} · Receipt {cur} {formatNumber(item.expected)}
+                  {item.posted == null ? "" : ` · Ledger ${cur} ${formatNumber(item.posted)}`}
+                </li>
+              ))}</ul>
+            </div>
+          ) : null}
           <div className="pay-stat-row">
             <div className="pay-stat"><div className="tag">Total collected</div><div className="num" style={{ color: "var(--jade-dark)" }}>{cur} {formatNumber(data.total)}</div></div>
             {data.byMethod.map((m) => (

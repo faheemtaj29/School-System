@@ -9,6 +9,7 @@ const LearningProgressSchema = new Schema({
   status: { type: String, enum: ["started", "completed"], default: "started" },
   startedAt: { type: Date, default: Date.now },
   completedAt: Date,
+  quiz: { lessonUpdatedAt: Date, correct: { type: [Boolean], default: undefined } },
 }, { timestamps: true });
 LearningProgressSchema.index({ studentId: 1, resourceId: 1 }, { unique: true });
 export const LearningProgress = models.LearningProgress || model("LearningProgress", LearningProgressSchema);

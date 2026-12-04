@@ -2,11 +2,12 @@
  * Auth — login (with portal role check), setup, portal grants.
  */
 import { dbConnect } from "@/backend/config/database";
+import { env } from "@/backend/config/env";
 import { User } from "@/backend/models/User";
 import { Student } from "@/backend/models/Student";
 import { Teacher } from "@/backend/models/Teacher";
 import { Staff } from "@/backend/models/Staff";
-import { hashPassword, verifyPassword } from "@/backend/lib/password";
+import { hashPassword, verifyPassword, verifySetupKey } from "@/backend/lib/password";
 import { startSession } from "@/backend/lib/cookies";
 import { ServiceError } from "@/backend/types";
 import { AccessRole } from "@/backend/models/AccessRole";
@@ -69,12 +70,16 @@ export const authService = {
       accessRoleKey,
       permissions: role?.permissions || undefined,
       isOwner: user.isOwner || false,
+      tokenVersion: user.tokenVersion ?? 0,
     });
 
     return { user: publicUser(user) };
   },
 
   async setupAdmin(input: SetupAdminInput) {
+    if (!verifySetupKey(input.setupKey, env.setupKey)) {
+      throw new ServiceError("FORBIDDEN", "Enter the first-admin setup key from the school server.", 403);
+    }
     await dbConnect();
     const existing = await User.countDocuments();
     if (existing > 0) {

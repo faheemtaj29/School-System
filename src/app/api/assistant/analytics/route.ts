@@ -4,6 +4,7 @@ import { AssistantAction, AssistantLog, KnowledgeDoc, KnowledgeChunk } from "@/b
 import { assistantService } from "@/backend/services/assistant.service";
 import { ClassModel } from "@/backend/models/Class";
 import { Syllabus } from "@/backend/models/ELearning";
+import { academicYearNow } from "@/backend/services/elearning.service";
 
 /** Admin-only feedback loop for improving the school-owned assistant. */
 export async function GET() {
@@ -12,10 +13,13 @@ export async function GET() {
   try {
     await dbConnect();
     const since = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const [total, answeredByAi, rules, failed, negative, modelFailures, slow, requests, docs, actions] = await Promise.all([
+    const [total, answeredByAi, rules, failedCount, negativeCount, modelFailureCount, failed, negative, modelFailures, slow, requests, docs, actions] = await Promise.all([
       AssistantLog.countDocuments({ createdAt: { $gte: since } }),
       AssistantLog.countDocuments({ createdAt: { $gte: since }, mode: "ai", ok: true }),
       AssistantLog.countDocuments({ createdAt: { $gte: since }, mode: "rules", ok: true }),
+      AssistantLog.countDocuments({ createdAt: { $gte: since }, $or: [{ skill: "fallback" }, { ok: false }] }),
+      AssistantLog.countDocuments({ createdAt: { $gte: since }, helpful: false }),
+      AssistantLog.countDocuments({ createdAt: { $gte: since }, aiAttempt: { $in: ["failed", "empty"] } }),
       AssistantLog.find({ createdAt: { $gte: since }, $or: [{ skill: "fallback" }, { ok: false }] }).select("question role createdAt skill").sort({ createdAt: -1 }).limit(20).lean(),
       AssistantLog.find({ createdAt: { $gte: since }, helpful: false }).select("question role createdAt skill").sort({ createdAt: -1 }).limit(20).lean(),
       AssistantLog.find({ createdAt: { $gte: since }, aiAttempt: { $in: ["failed", "empty"] } }).select("question role createdAt aiAttempt aiError").sort({ createdAt: -1 }).limit(20).lean(),
@@ -33,7 +37,7 @@ export async function GET() {
       Syllabus.find().select("classId subjectId published academicYear").lean<{ classId: unknown; subjectId: unknown; published?: boolean; academicYear?: string }[]>(),
       KnowledgeDoc.find({ classId: { $exists: true, $ne: null }, subjectId: { $exists: true, $ne: null }, path: { $ne: "pending" } }).select("classId subjectId published").lean<{ classId: unknown; subjectId: unknown; published?: boolean }[]>(),
     ]);
-    const currentYear = new Date().getMonth() >= 3 ? `${new Date().getFullYear()}-${String(new Date().getFullYear() + 1).slice(2)}` : `${new Date().getFullYear() - 1}-${String(new Date().getFullYear()).slice(2)}`;
+    const currentYear = academicYearNow();
     const syllabusReady = new Set(syllabi.filter((item) => item.academicYear === currentYear && item.published).map((item) => `${item.classId}:${item.subjectId}`));
     const sourceCounts = new Map<string, { total: number; published: number }>();
     for (const doc of curriculumDocs) {
@@ -51,7 +55,7 @@ export async function GET() {
     return jsonOk({
       status: await assistantService.status(),
       range: "Last 7 days",
-      summary: { total, answeredByAi, rules, failed: failed.length, negative: negative.length, modelFailures: modelFailures.length, avgMs: Math.round(slow[0]?.avg || 0) },
+      summary: { total, answeredByAi, rules, failed: failedCount, negative: negativeCount, modelFailures: modelFailureCount, avgMs: Math.round(slow[0]?.avg || 0) },
       unanswered: failed.map((item) => ({ question: item.question, role: item.role, at: item.createdAt })),
       negative: negative.map((item) => ({ question: item.question, role: item.role, at: item.createdAt, skill: item.skill })),
       modelFailures: modelFailures.map((item) => ({ question: item.question, role: item.role, at: item.createdAt, status: item.aiAttempt, error: item.aiError || "No usable model response" })),

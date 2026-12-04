@@ -67,6 +67,7 @@ function toPayload(data: StudentInput) {
     ...discount,
     email: data.email || undefined,
     parentEmail: data.parentEmail || undefined,
+    gender: data.gender || undefined,
     branchCode: data.branchCode ? data.branchCode.toUpperCase() : undefined,
     dateOfBirth: parseOptionalDate(data.dateOfBirth),
     admissionDate: parseOptionalDate(data.admissionDate) ?? new Date(),
@@ -160,6 +161,20 @@ export const studentService = {
       (existing.rollNumber || "") !== (data.rollNumber || "") ||
       (existing.branchCode || "") !== (data.branchCode || "");
     const update: Record<string, unknown> = { $set: payload };
+    const cleared: Record<string, 1> = {};
+    for (const key of ["email", "parentEmail", "gender", "branchCode", "dateOfBirth", "admissionDate"] as const) {
+      if (data[key] !== "") continue;
+      delete payload[key];
+      cleared[key] = 1;
+    }
+    if (!payload.linkedTeacherId && (
+      data.linkedTeacherId === null || data.linkedTeacherId === "" ||
+      (data.discountType !== "teacher_child" && data.discountType !== "staff_child")
+    )) {
+      delete payload.linkedTeacherId;
+      cleared.linkedTeacherId = 1;
+    }
+    if (Object.keys(cleared).length) update.$unset = cleared;
     if (placementChanged) {
       const before = await placementSnapshot(existing);
       const after = await placementSnapshot({

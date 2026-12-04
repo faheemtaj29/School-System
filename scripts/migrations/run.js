@@ -18,6 +18,7 @@ const path = require("path");
 const mongoose = require("mongoose");
 
 const MIGRATION_COLLECTION = "_migrations";
+const MIGRATION_LOCK_COLLECTION = "_migration_locks";
 
 function loadEnvLocal(rootDir) {
   const envPath = path.join(rootDir, ".env.local");
@@ -76,6 +77,27 @@ function loadMigrations(migrationsDir) {
 async function ensureIndexes(db) {
   await db.collection(MIGRATION_COLLECTION).createIndex({ id: 1 }, { unique: true });
   await db.collection(MIGRATION_COLLECTION).createIndex({ appliedAt: 1 });
+  await db.collection(MIGRATION_LOCK_COLLECTION).createIndex({ expiresAt: 1 });
+}
+
+async function acquireMigrationLock(db) {
+  const locks = db.collection(MIGRATION_LOCK_COLLECTION);
+  const token = crypto.randomBytes(16).toString("hex");
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 30 * 60 * 1000);
+  try {
+    await locks.insertOne({ _id: "global", token, acquiredAt: now, expiresAt });
+    return token;
+  } catch (error) {
+    if (error?.code !== 11000) throw error;
+  }
+  const replaced = await locks.findOneAndUpdate(
+    { _id: "global", expiresAt: { $lt: now } },
+    { $set: { token, acquiredAt: now, expiresAt } },
+    { returnDocument: "after" }
+  );
+  if (!replaced) throw new Error("Another migration run is already in progress.");
+  return token;
 }
 
 async function status(db, migrationEntries) {
@@ -93,29 +115,43 @@ async function status(db, migrationEntries) {
 }
 
 async function runUp(db, migrationEntries) {
-  const applied = await db.collection(MIGRATION_COLLECTION).find({}).toArray();
-  const appliedIds = new Set(applied.map((m) => m.id));
+  const token = await acquireMigrationLock(db);
+  try {
+    const applied = await db.collection(MIGRATION_COLLECTION).find({}).toArray();
+    const appliedIds = new Set(applied.map((m) => m.id));
+    const appliedById = new Map(applied.map((m) => [m.id, m]));
 
-  const pending = migrationEntries.filter((m) => m.enabled && !appliedIds.has(m.id));
-  if (!pending.length) {
-    console.log("No pending migrations.");
-    return;
+    // Never silently run a release against a previously applied migration with changed contents.
+    for (const m of migrationEntries) {
+      const previous = appliedById.get(m.id);
+      if (previous?.checksum && previous.checksum !== m.checksum) {
+        throw new Error(`Applied migration ${m.id} has changed; create a new migration instead.`);
+      }
+    }
+
+    const pending = migrationEntries.filter((m) => m.enabled && !appliedIds.has(m.id));
+    if (!pending.length) {
+      console.log("No pending migrations.");
+      return;
+    }
+
+    for (const m of pending) {
+      console.log(`Applying ${m.id}...`);
+      await m.up(db);
+      await db.collection(MIGRATION_COLLECTION).insertOne({
+        id: m.id,
+        description: m.description,
+        checksum: m.checksum,
+        release: process.env.SCHOOL_RELEASE_VERSION || null,
+        appliedAt: new Date(),
+      });
+      console.log(`Applied ${m.id}`);
+    }
+
+    console.log(`Done. Applied ${pending.length} migration(s).`);
+  } finally {
+    await db.collection(MIGRATION_LOCK_COLLECTION).deleteOne({ _id: "global", token }).catch(() => {});
   }
-
-  for (const m of pending) {
-    console.log(`Applying ${m.id}...`);
-    await m.up(db);
-    await db.collection(MIGRATION_COLLECTION).insertOne({
-      id: m.id,
-      description: m.description,
-      checksum: m.checksum,
-      release: process.env.SCHOOL_RELEASE_VERSION || null,
-      appliedAt: new Date(),
-    });
-    console.log(`Applied ${m.id}`);
-  }
-
-  console.log(`Done. Applied ${pending.length} migration(s).`);
 }
 
 async function main() {

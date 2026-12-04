@@ -1,0 +1,377 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import mongoose from "mongoose";
+
+export async function verifyFormWrites(request, cookie, uri) {
+  const connection = await mongoose.createConnection(uri).asPromise();
+  try {
+    async function save(route, payload, method = "POST") {
+      const response = await request(route, {
+        method, headers: { cookie, "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const result = await response.json();
+      assert.equal(response.status, method === "POST" ? 201 : 200, `${method} ${route}: ${result.error ?? ""}`);
+      return result;
+    }
+
+    async function stored(collection, id) {
+      assert.ok(id, `No record ID returned for ${collection}.`);
+      const record = await connection.db.collection(collection).findOne({ _id: new mongoose.Types.ObjectId(id) });
+      assert.ok(record, `${collection} record missing from MongoDB.`);
+      return record;
+    }
+
+    function fields(record, expected) {
+      const normalize = (value) => {
+        const parsed = JSON.parse(JSON.stringify(value ?? null));
+        const stripGeneratedIds = (item) => {
+          if (Array.isArray(item)) return item.map(stripGeneratedIds);
+          if (item && typeof item === "object") {
+            delete item._id;
+            for (const child of Object.values(item)) stripGeneratedIds(child);
+          }
+          return item;
+        };
+        return stripGeneratedIds(parsed);
+      };
+      for (const [key, value] of Object.entries(expected)) {
+        assert.deepEqual(normalize(record[key]), normalize(value), `MongoDB field ${key}`);
+      }
+    }
+
+    const subject = { name: "Audit Mathematics", code: "AUD-MATH", credits: 3, description: "Example subject",
+      stage: "middle", markComponents: [{ key: "written", label: "Written", maxMarks: 70 }] };
+    const { subject: { _id: subjectId } } = await save("/api/subjects", subject);
+    await save(`/api/subjects/${subjectId}`, { ...subject, credits: 4 }, "PUT");
+    fields(await stored("subjects", subjectId), { ...subject, credits: 4 });
+
+    const classInput = { name: "Audit Class", section: "A", academicYear: "2026", room: "R-12",
+      capacity: 36, stage: "middle", stream: "General", level: 6, subjects: [subjectId] };
+    const { class: { _id: classId } } = await save("/api/classes", classInput);
+    await save(`/api/classes/${classId}`, { ...classInput, room: "R-13" }, "PUT");
+    fields(await stored("classes", classId), { ...classInput, room: "R-13" });
+    const yearsResponse = await request("/api/timetable?action=years", { headers: { cookie } });
+    assert.equal(yearsResponse.status, 200);
+    const years = await yearsResponse.json();
+    assert.ok(years.academicYears.includes("2026"), "Timetable academic years must come from stored classes.");
+    assert.equal(years.defaultAcademicYear, "2026", "Timetable should default to an academic year that has classes.");
+    const timetableClasses = await request("/api/timetable?action=classes&academicYear=2026", { headers: { cookie } });
+    assert.equal(timetableClasses.status, 200);
+    assert.ok((await timetableClasses.json()).some((entry) => entry._id === classId),
+      "Timetable class selector did not return the class for its stored academic year.");
+
+    const visualLessonInput = { classId, subjectId, unit: "Numbers", topic: "Count to three",
+      summary: "Count three objects and choose the matching number.", status: "published", ageBand: "primary",
+      language: "english", practice: [], interactive: { symbol: "3", word: "Three", prompt: "How many apples?",
+        choices: ["One", "Three", "Five"], correctChoice: "Three",
+        additionalQuestions: [{ prompt: "What follows three?", choices: ["Two", "Four"], correctChoice: "Four" }] } };
+    const lessonResponse = await request("/api/learning/visual-lessons", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(visualLessonInput),
+    });
+    assert.equal(lessonResponse.status, 200, `POST /api/learning/visual-lessons: ${(await lessonResponse.clone().json()).error ?? ""}`);
+    const { lesson } = await lessonResponse.json();
+    assert.ok(lesson?._id, "Interactive lesson ID missing.");
+    fields(await stored("visuallessons", lesson._id), { topic: visualLessonInput.topic, status: "published",
+      interactive: visualLessonInput.interactive, classId: new mongoose.Types.ObjectId(classId), subjectId: new mongoose.Types.ObjectId(subjectId) });
+    const editedLesson = await request("/api/learning/visual-lessons", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...visualLessonInput, id: lesson._id, topic: "$Edited lesson" }),
+    });
+    assert.equal(editedLesson.status, 200, await editedLesson.clone().text());
+    fields(await stored("visuallessons", lesson._id), {
+      topic: "$Edited lesson", classId: new mongoose.Types.ObjectId(classId), subjectId: new mongoose.Types.ObjectId(subjectId),
+    });
+    const lessonQuery = `/api/learning/visual-lessons?classId=${classId}&subjectId=${subjectId}`;
+    const lessonList = await request(lessonQuery, { headers: { cookie } });
+    assert.ok((await lessonList.json()).lessons.some(item => item._id === lesson._id), "Updated lesson disappeared from its class.");
+    const restoredLesson = await request("/api/learning/visual-lessons", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ restoreId: lesson._id, revisionIndex: 0, classId, subjectId }),
+    });
+    assert.equal(restoredLesson.status, 200, await restoredLesson.clone().text());
+    const restoredDocument = await stored("visuallessons", lesson._id);
+    assert.equal(restoredDocument.topic, visualLessonInput.topic);
+    assert.equal(restoredDocument.revisions.length, 2, "Restoring must preserve undo history.");
+
+    const teacher = { firstName: "Audit", lastName: "Teacher", email: "teacher@audit.example",
+      phone: "000000001", gender: "female", dateOfBirth: "1990-01-02", joinDate: "2020-09-01",
+      address: "Audit Address", subjects: [subjectId], classes: [classId], qualification: "MSc",
+      fatherName: "Fixture Parent", cnic: "00000-0000000-0", taxNumber: "TEST-1",
+      designation: "Subject Teacher", department: "Science", experienceYears: 8, maritalStatus: "single",
+      bloodGroup: "A+", city: "Audit City", emergencyName: "Emergency Contact", emergencyPhone: "000000002",
+      basicSalary: 35000, employmentType: "permanent", paymentMethod: "bank", bankName: "Audit Bank",
+      bankAccount: "00001", status: "active", salaryHeads: [{ head: "Transport", kind: "earning", amount: 1500 }] };
+    const { teacher: { _id: teacherId } } = await save("/api/teachers", teacher);
+    await save(`/api/teachers/${teacherId}`, { ...teacher, qualification: "MPhil" }, "PUT");
+    fields(await stored("teachers", teacherId), { ...teacher, qualification: "MPhil", allowances: 1500,
+      dateOfBirth: "1990-01-02T00:00:00.000Z", joinDate: "2020-09-01T00:00:00.000Z" });
+    const { phone: _teacherPhone, bankAccount: _bank, ...teacherDetails } = teacher;
+    void _teacherPhone;
+    void _bank;
+    await save(`/api/teachers/${teacherId}`, { ...teacherDetails, qualification: "MPhil",
+      clearFields: ["phone", "bankAccount"] }, "PUT");
+    fields(await stored("teachers", teacherId), { phone: null, bankAccount: null, email: teacher.email, qualification: "MPhil" });
+    const invalidClear = await request(`/api/teachers/${teacherId}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...teacherDetails, clearFields: ["email"] }),
+    });
+    assert.equal(invalidClear.status, 400, "Required teacher fields cannot be cleared.");
+
+    const courseInput = { code: "AUD-ONLINE", title: "Audit Online Course", mode: "online", level: "short",
+      teacherId, durationWeeks: 4, fee: 1200, maxSeats: 10, status: "open", outline: [{ week: 1, title: "Introduction", type: "lecture" }] };
+    const { course } = await save("/api/elearning?kind=course", courseInput);
+    fields(await stored("courses", course._id), courseInput);
+    const lectureInput = { courseId: course._id, title: "First live class", type: "live", teacherId,
+      scheduledAt: "2026-12-10T10:00:00.000Z", durationMin: 40, meetingUrl: "https://example.com/audit-room",
+      status: "scheduled", order: 1, notes: "Audit smoke lesson" };
+    const { lecture } = await save("/api/elearning?kind=lecture", lectureInput);
+    fields(await stored("lectures", lecture._id), { ...lectureInput, scheduledAt: "2026-12-10T10:00:00.000Z" });
+
+    const timetableCreate = await save("/api/timetable", { classId, academicYear: "2026", days: ["Mon", "Tue"], periodsPerDay: 4 });
+    assert.equal(timetableCreate.classId, classId);
+    const timetableSlot = { day: "Mon", period: 1, subject: subjectId, teacher: teacherId,
+      room: "R-12", startTime: "08:00", endTime: "08:45" };
+    const slotResult = await save(`/api/timetable/${classId}`, {
+      action: "setSlot", academicYear: "2026", slot: timetableSlot,
+    }, "PUT");
+    assert.equal(slotResult.timetable.slots[0].subjectName, subject.name);
+    assert.equal(slotResult.timetable.slots[0].teacherName, "Audit Teacher");
+    const savedTimetable = await stored("timetables", timetableCreate._id);
+    fields(savedTimetable, { academicYear: "2026", days: ["Mon", "Tue"], periodsPerDay: 4 });
+    fields(savedTimetable.slots[0], { day: "Mon", period: 1, subject: new mongoose.Types.ObjectId(subjectId),
+      teacher: new mongoose.Types.ObjectId(teacherId), room: "R-12", startTime: "08:00", endTime: "08:45" });
+    const timetableRead = await request(`/api/timetable/${classId}?academicYear=2026`, { headers: { cookie } });
+    assert.equal(timetableRead.status, 200);
+    assert.equal((await timetableRead.json()).slots[0].room, "R-12", "Timetable slot did not round-trip through the read API.");
+
+    const staff = { firstName: "Audit", lastName: "Staff", email: "staff@audit.example", phone: "000000003",
+      cnic: "00000-0000000-1", address: "Audit Address", department: "Office", designation: "Assistant",
+      joinDate: "2021-03-04", basicSalary: 24000, salaryHeads: [{ head: "Lunch", kind: "earning", amount: 500 }],
+      employmentType: "contract", paymentMethod: "cash", taxNumber: "TEST-2", status: "active" };
+    const { staff: { _id: staffId } } = await save("/api/staff", staff);
+    await save(`/api/staff/${staffId}`, { ...staff, designation: "Office Assistant" }, "PUT");
+    fields(await stored("staffs", staffId), { ...staff, designation: "Office Assistant", joinDate: "2021-03-04T00:00:00.000Z" });
+    const { taxNumber: _taxNumber, ...staffDetails } = staff;
+    void _taxNumber;
+    await save(`/api/staff/${staffId}`, { ...staffDetails, clearFields: ["taxNumber"] }, "PUT");
+    fields(await stored("staffs", staffId), { taxNumber: null, phone: staff.phone, email: staff.email });
+
+    const student = { firstName: "Audit", lastName: "Student", email: "student@audit.example", phone: "000000004",
+      gender: "male", dateOfBirth: "2014-02-03", address: "Student Address", classId,
+      rollNumber: "14", parentName: "Audit Parent", parentPhone: "000000005", parentEmail: "parent@audit.example",
+      admissionDate: "2026-01-12", status: "active", branchCode: "audit", discountType: "teacher_child",
+      discountPercent: 15, linkedTeacherId: teacherId, cnic: "00000-0000000-2", nationality: "Pakistani",
+      religion: "Fixture Value", previousSchool: "Previous School", custom: { transport: "Route 2" } };
+    const { student: { _id: studentId } } = await save("/api/students", student);
+    fields(await stored("students", studentId), { ...student, branchCode: "AUDIT",
+      dateOfBirth: "2014-02-03T00:00:00.000Z", admissionDate: "2026-01-12T00:00:00.000Z" });
+    const updated = { ...student, email: "", parentEmail: "", gender: "", dateOfBirth: "", branchCode: "",
+      discountType: "none", linkedTeacherId: null, rollNumber: "19" };
+    await save(`/api/students/${studentId}`, updated, "PUT");
+    fields(await stored("students", studentId), { rollNumber: "19", email: null, parentEmail: null,
+      gender: null, dateOfBirth: null, branchCode: null, linkedTeacherId: null, discountPercent: 0,
+      classId, status: "active", custom: student.custom });
+    await save("/api/students", { firstName: "No Gender", classId, gender: "" });
+
+    const records = [{ studentId, status: "late", note: "Audit late arrival" }];
+    const attendanceInput = { classId, date: "2026-12-03", records };
+    const { attendance } = await save("/api/attendance", attendanceInput);
+    const sheet = await stored("attendances", attendance._id);
+    fields(sheet, { classId, date: "2026-12-03T00:00:00.000Z" });
+    fields(sheet.records[0], records[0]);
+    const registers = await request("/api/attendance?view=day&date=2026-12-03", { headers: { cookie } });
+    assert.equal(registers.status, 200);
+    const dailyClass = (await registers.json()).classes.find(entry => entry.classId === classId);
+    fields(dailyClass, { marked: true, total: 1, absent: 0 });
+
+    const noticeInput = { title: "Audit Notice", body: "Parent meeting at 10 AM.", audience: "class",
+      classId, priority: "high", publishDate: "2026-12-03", expiryDate: "2026-12-07" };
+    const { notice } = await save("/api/notices", noticeInput);
+    fields(await stored("notices", notice._id), { ...noticeInput, publishDate: "2026-12-03T00:00:00.000Z",
+      expiryDate: "2026-12-07T00:00:00.000Z" });
+
+    const feeInput = { studentId, title: "Audit Tuition", lines: [{ head: "Audit Tuition", amount: 700 }],
+      dueDate: "2026-12-25", notes: "Audit fee note", status: "pending", paidAmount: 0 };
+    const { fee } = await save("/api/fees", feeInput);
+    const feeRecord = await stored("fees", fee._id);
+    fields(feeRecord, { studentId, title: feeInput.title, dueDate: "2026-12-25T00:00:00.000Z",
+      notes: feeInput.notes, status: "pending", paidAmount: 0, amount: 700 });
+    fields(feeRecord.lines[0], feeInput.lines[0]);
+    const payment = await save(`/api/fees/${fee._id}/collect`, { amount: 200, method: "cash", date: "2026-12-03" });
+    assert.equal(payment.ledgerSyncPending, false);
+    const collectionsUrl = "/api/fees/collections?from=2026-12-03&to=2026-12-03";
+    const collections = await request(collectionsUrl, { headers: { cookie } });
+    assert.equal(collections.status, 200);
+    assert.deepEqual((await collections.json()).reconciliation, []);
+    const removedLedger = await connection.db.collection("ledgerentries").deleteOne({
+      sourceType: "fee", sourceId: `${fee._id}:${payment.receiptNo}`,
+    });
+    assert.equal(removedLedger.deletedCount, 1);
+    const report = await request(collectionsUrl, { headers: { cookie } });
+    assert.equal(report.status, 200);
+    const issue = (await report.json()).reconciliation.find(row => row.feeId === fee._id);
+    fields(issue, { receiptNo: payment.receiptNo, expected: 200, posted: null, issue: "Missing ledger entry" });
+
+    const inventoryInput = { sku: "AUD-INV", name: "Audit Marker", category: "Stationery", unit: "pcs",
+      quantity: 0, reorderLevel: 3, unitCost: 18, salePrice: 22, location: "Shelf 2", supplier: "Audit Vendor",
+      notes: "Audit stock note", branchCode: "MAIN" };
+    const { item } = await save("/api/inventory", inventoryInput);
+    fields(await stored("inventoryitems", item._id), inventoryInput);
+
+    const settingsInput = { schoolName: "Audit School", academicYear: "2026", registrationNo: "AUD-REG",
+      address: "Audit School Address", phone: "000000030", email: "office@audit.example",
+      currency: "PKR", feeDueDay: 12, smsFeeReminders: false, whatsappAttendance: false, emailResults: true };
+    const { settings } = await save("/api/settings", settingsInput, "PUT");
+    fields(await stored("settings", settings._id), settingsInput);
+    await save("/api/settings", { ...settingsInput, email: "" }, "PUT");
+    fields(await stored("settings", settings._id), { email: null, schoolName: settingsInput.schoolName });
+
+    const applicantToken = "isolated-audit-applicant-session-token";
+    const applicantEmail = "applicant@audit.example";
+    const applicantId = new mongoose.Types.ObjectId();
+    const activeSession = await connection.db.collection("academicsessions").findOne({ status: "active" });
+    const admissionYear = activeSession?.name || settingsInput.academicYear;
+    await connection.db.collection("classes").updateOne(
+      { _id: new mongoose.Types.ObjectId(classId) }, { $set: { academicYear: admissionYear, branchCode: "MAIN" } },
+    );
+    const auditClass = await connection.db.collection("classes").findOne({ _id: new mongoose.Types.ObjectId(classId) });
+    assert.equal(auditClass.academicYear, admissionYear, "Admission test class year did not match the active school session.");
+    assert.ok(await connection.db.collection("classes").findOne({
+      _id: new mongoose.Types.ObjectId(classId), academicYear: admissionYear,
+      $or: [{ branchCode: "MAIN" }, { branchCode: { $exists: false } }],
+    }), `Admission test class is unavailable for year ${admissionYear}: ${JSON.stringify(auditClass)}`);
+    await connection.db.collection("admissionapplicants").insertOne({
+      _id: applicantId, email: applicantEmail, phone: "03000000001", passwordHash: "unused-in-smoke-test",
+      verifiedAt: new Date(), codeAttempts: 0,
+      sessionHash: createHash("sha256").update(applicantToken).digest("hex"),
+      sessionExpiresAt: new Date(Date.now() + 60_000), createdAt: new Date(), updatedAt: new Date(),
+    });
+    const admissionInput = {
+      applicantName: "Audit Applicant", gender: "female", dateOfBirth: "2013-05-06", placeOfBirth: "Audit City",
+      nationality: "Pakistani", religion: "Test", bloodGroup: "B+", studentCnic: "00000-0000000-0",
+      previousSchool: "Audit Previous School", previousClass: "5", lastResult: "A", hasPreviousEducation: true,
+      photoData: "data:image/png;base64,YQ==", guardianName: "Audit Guardian", guardianRelation: "father",
+      guardianCnic: "11111-1111111-1", guardianPhone: "03000000002", guardianEmail: "guardian@audit.example",
+      guardianOccupation: "Teacher", motherName: "Audit Mother", motherCnic: "22222-2222222-2",
+      motherPhone: "03000000003", motherOccupation: "Nurse", email: applicantEmail, phone: "03000000001",
+      whatsapp: "03000000004", address: "123 Audit Road", city: "Audit City", province: "Audit Province",
+      postalCode: "75000", emergencyName: "Audit Emergency", emergencyPhone: "03000000005",
+      emergencyRelation: "Uncle", branchCode: "MAIN", academicYear: admissionYear, interest: "school",
+      classApplied: auditClass.stream ? `${auditClass.name} (${auditClass.stream})` : auditClass.name,
+      transportRequired: true, medicalNotes: "No known issues", howHeard: "Audit fixture",
+      message: "Audit admission form", declaration: true,
+    };
+    const admissionResponse = await request("/api/site/admissions", {
+      method: "POST", headers: { cookie: `school_applicant=${applicantToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify(admissionInput),
+    });
+    assert.equal(admissionResponse.status, 201, `POST /api/site/admissions: ${(await admissionResponse.clone().json()).error ?? ""}`);
+    const { applicationId } = await admissionResponse.json();
+    assert.ok(applicationId, "Admission application ID missing.");
+    fields(await stored("admissions", applicationId), { applicantId: String(applicantId), applicantName: "Audit Applicant", gender: "female",
+      dateOfBirth: "2013-05-06T00:00:00.000Z", studentCnic: "00000-0000000-0", guardianName: "Audit Guardian",
+      guardianCnic: "11111-1111111-1", guardianPhone: "03000000002", motherName: "Audit Mother",
+      phone: "03000000001", address: "123 Audit Road", city: "Audit City", branchCode: "MAIN",
+      academicYear: "2026", previousSchool: "Audit Previous School",
+      previousClass: "5", transportRequired: true, medicalNotes: "No known issues", message: "Audit admission form",
+      declaration: true, status: "new" });
+    const admissionUpdate = await request(`/api/site/admissions/${applicationId}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify({ status: "contacted" }),
+    });
+    assert.equal(admissionUpdate.status, 200, `PUT /api/site/admissions/${applicationId}: ${(await admissionUpdate.clone().json()).error ?? ""}`);
+    assert.equal((await connection.db.collection("admissions").findOne({ _id: new mongoose.Types.ObjectId(applicationId) })).status,
+      "contacted", "Admission status edit did not persist.");
+    const { student: existingApplicant } = await save("/api/students", {
+      firstName: "Existing Applicant", classId, cnic: "0000000000000",
+    });
+    await save(`/api/site/admissions/${applicationId}`, { status: "offered" }, "PUT");
+    const duplicateEnrollment = await request(`/api/site/admissions/${applicationId}/complete-enrollment`, {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify({ classId }),
+    });
+    assert.equal(duplicateEnrollment.status, 409, "Matching identity needs reviewed enrollment.");
+    const linkedResponse = await request(`/api/site/admissions/${applicationId}/complete-enrollment`, {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ classId, existingAdmissionNo: existingApplicant.admissionNo }),
+    });
+    const linked = await linkedResponse.json();
+    assert.equal(linkedResponse.status, 200, linked.error ?? "Could not link the reviewed student.");
+    assert.equal(linked.studentId, existingApplicant._id, "Enrollment must reuse the reviewed student record.");
+
+    const termInput = { name: "Audit Term", academicYear: "2026", status: "active",
+      startDate: "2026-12-01", endDate: "2026-12-31", remarks: "Audit term" };
+    const termResponse = await request("/api/exams/terms", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(termInput),
+    });
+    assert.equal(termResponse.status, 201, `POST /api/exams/terms: ${(await termResponse.clone().json()).error ?? ""}`);
+    const { term } = await termResponse.json();
+    assert.ok(term?._id, "Exam term ID missing.");
+    fields(await stored("examterms", term._id), { ...termInput, startDate: "2026-12-01T00:00:00.000Z",
+      endDate: "2026-12-31T00:00:00.000Z", institutionCode: "MAIN" });
+
+    const datesheetInput = { termId: term._id, status: "published", schedules: [{ classId, rows: [{
+      subjectId, examDate: "2026-12-15", startTime: "09:00", endTime: "10:00", totalMarks: 70,
+      passingMarks: 28, room: "Audit Hall", instructions: "Audit paper", status: "published",
+      components: [{ key: "written", label: "Written", maxMarks: 70 }],
+    }] }] };
+    const missingDate = structuredClone(datesheetInput);
+    missingDate.schedules[0].rows[0].examDate = null;
+    const invalidSchedule = await request("/api/exams/center/datesheets", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(missingDate),
+    });
+    assert.equal(invalidSchedule.status, 400, "Publishing a paper without its date must fail.");
+    const datesheetResponse = await request("/api/exams/center/datesheets", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(datesheetInput),
+    });
+    assert.equal(datesheetResponse.status, 200, `POST /api/exams/center/datesheets: ${(await datesheetResponse.clone().json()).error ?? ""}`);
+    const schedule = await connection.db.collection("examschedules").findOne({ termId: new mongoose.Types.ObjectId(term._id), classId: new mongoose.Types.ObjectId(classId) });
+    assert.ok(schedule, "Date sheet missing from MongoDB.");
+    fields(schedule.rows[0], { subjectId: new mongoose.Types.ObjectId(subjectId), examDate: new Date("2026-12-15T00:00:00.000Z"),
+      startTime: "09:00", endTime: "10:00", totalMarks: 70, passingMarks: 28, room: "Audit Hall",
+      instructions: "Audit paper", status: "published", components: [{ key: "written", label: "Written", maxMarks: 70 }] });
+
+    const marksInput = { termId: term._id, classId, subjectId,
+      entries: [{ studentId, marks: { written: 63 }, absent: false, remarks: "Audit mark" }] };
+    const marksResponse = await request("/api/exams/center/marks", {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(marksInput),
+    });
+    assert.equal(marksResponse.status, 200, `PUT /api/exams/center/marks: ${(await marksResponse.clone().json()).error ?? ""}`);
+    const marksDoc = await connection.db.collection("exammarks").findOne({ scheduleId: schedule._id, subjectId: new mongoose.Types.ObjectId(subjectId), studentId: new mongoose.Types.ObjectId(studentId) });
+    assert.ok(marksDoc, "Exam marks missing from MongoDB.");
+    fields(marksDoc, { termId: new mongoose.Types.ObjectId(term._id), classId: new mongoose.Types.ObjectId(classId),
+      marks: [{ key: "written", obtained: 63 }], total: 63, absent: false, remarks: "Audit mark" });
+    const marksRead = await request(`/api/exams/center/marks?termId=${term._id}&classId=${classId}&subjectId=${subjectId}`, { headers: { cookie } });
+    assert.equal(marksRead.status, 200);
+    assert.equal((await marksRead.json()).students.find((entry) => entry._id === studentId)?.marks.written, 63,
+      "Saved exam mark did not round-trip through the read API.");
+    const termResult = await connection.db.collection("exams").findOne({
+      sourceKey: `term:${term._id}:${classId}:${subjectId}`,
+    });
+    assert.ok(termResult, "The standalone register is missing the term result.");
+    const deleteResult = await request(`/api/exams/${termResult._id}`, { method: "DELETE", headers: { cookie } });
+    assert.equal(deleteResult.status, 404, "The standalone register must not delete an Exam Center result.");
+    assert.ok(await stored("exams", termResult._id), "The term result was deleted.");
+
+    const payslipInput = { teacherId, month: "2026-12", basic: 35000, allowances: 1500, deductions: 200,
+      earnings: [{ head: "Transport", amount: 1500 }], deductionItems: [{ head: "Tax", amount: 200 }],
+      workingDays: 26, unpaidDays: 0, paymentMethod: "bank", exemptAllowance: 0, incomeTax: 0,
+      status: "pending", notes: "Audit payslip", branchCode: "audit" };
+    const payslipResponse = await request("/api/hr/payslips", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(payslipInput),
+    });
+    assert.equal(payslipResponse.status, 201, `POST /api/hr/payslips: ${(await payslipResponse.clone().json()).error ?? ""}`);
+    const { payslip } = await payslipResponse.json();
+    assert.ok(payslip?._id, "Payslip ID missing.");
+    fields(await stored("payslips", payslip._id), { teacherId: new mongoose.Types.ObjectId(teacherId), employeeModel: "Teacher",
+      month: "2026-12", basic: 35000, allowances: 1500, deductions: 200, net: 36300,
+      earnings: payslipInput.earnings, deductionItems: payslipInput.deductionItems, workingDays: 26,
+      unpaidDays: 0, paymentMethod: "bank", exemptAllowance: 0, incomeTax: 0,
+      taxableIncome: 36500, status: "pending", notes: "Audit payslip", branchCode: "AUDIT" });
+    const payslipsRead = await request("/api/hr", { headers: { cookie } });
+    assert.equal(payslipsRead.status, 200, "HR read API failed after saving payslip.");
+
+    console.log("PASS MongoDB field and readback checks for timetable, interactive lessons, distance courses/lectures, subjects, classes, teachers, staff, students, attendance, notices, fees, inventory, settings, exam terms, date sheets, marks and payroll.");
+  } finally {
+    await connection.close();
+  }
+}

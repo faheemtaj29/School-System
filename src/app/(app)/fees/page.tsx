@@ -91,10 +91,12 @@ export default function FeesPage() {
     setRole(myRole);
     const access = me.user?.accessRoleKey ? (me.user.permissions || []) as string[] : null;
     setPermissions(access);
-    if (access && !access.includes("fees.write")) setTab("pending");
+    const family = myRole === "student" || myRole === "parent";
+    if (family) setTab(current => current === "generate" ? "pending" : current);
+    else if (access && !access.includes("fees.write")) setTab(current => current === "generate" ? "pending" : current);
     const f = await fetch("/api/fees").then((r) => r.json());
     setFees(f.fees || []);
-    if (!access || access.includes("students.read")) {
+    if (!family && (!access || access.includes("students.read"))) {
       const [s, c] = await Promise.all([
         fetch("/api/students").then((r) => r.json()),
         fetch("/api/classes").then((r) => r.json()),
@@ -360,7 +362,7 @@ export default function FeesPage() {
     <>
       <Hero
         title="Fee Management"
-        subtitle="Generate, collect and track student fees"
+        subtitle={role === "student" || role === "parent" ? "View outstanding balances and fee receipts" : "Generate, collect and track student fees"}
         actionLabel={canEdit ? "Single Voucher" : undefined}
         onAction={canEdit ? () => { setEditFee(null); setEditOpen(true); } : undefined}
       />
@@ -398,7 +400,7 @@ export default function FeesPage() {
       {/* ── Main tabs ──────────────────────────────────────────────────── */}
       <div className="chips fee-tabs">
         {[
-          { key: "generate", label: "Generate Fees" },
+          ...(canEdit ? [{ key: "generate", label: "Generate Fees" }] : []),
           ...(role === "admin" ? [{ key: "structure", label: "Fee Structure & Monthly Billing" }] : []),
           { key: "pending",  label: `Pending (${stats.pending})` },
           { key: "received", label: `Received (${stats.paid})` },

@@ -10,6 +10,9 @@ export async function GET(req: NextRequest) {
     const academicYear = searchParams.get("academicYear") || new Date().getFullYear().toString();
     const branchCode = searchParams.get("branchCode") || undefined;
     const action = searchParams.get("action");
+    if (action === "years") {
+      return jsonOk(await timetableService.academicYears());
+    }
     if (action === "classes") {
       return jsonOk(await timetableService.listClasses(academicYear));
     }

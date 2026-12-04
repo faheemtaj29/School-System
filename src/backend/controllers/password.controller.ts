@@ -3,16 +3,26 @@
  * office sends for a student, parent, teacher or staff login (admin).
  */
 import { z } from "zod";
+import { env } from "@/backend/config/env";
 import { firstZodError, fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
 import { clientIp, hitRateLimit } from "@/backend/lib/rateLimit";
 import { passwordService } from "@/backend/services/password.service";
 
-/** The address people open the link on (behind a proxy, the forwarded host). */
+/** A reset link must never inherit an attacker-controlled Host header. */
 function originOf(req: Request) {
   const url = new URL(req.url);
-  const host = req.headers.get("x-forwarded-host");
-  const proto = req.headers.get("x-forwarded-proto");
-  return host ? `${proto || "https"}://${host}` : url.origin;
+  if (env.publicBaseUrl) {
+    try { return new URL(env.publicBaseUrl).origin; } catch { /* fall back to request origin */ }
+  }
+  // Forwarded headers are trusted only behind an explicitly configured proxy.
+  if (env.trustProxy) {
+    const host = req.headers.get("x-forwarded-host");
+    const proto = req.headers.get("x-forwarded-proto");
+    if (host && (proto === "https" || proto === "http" || !proto)) {
+      return `${proto || "https"}://${host}`;
+    }
+  }
+  return url.origin;
 }
 
 export const passwordController = {

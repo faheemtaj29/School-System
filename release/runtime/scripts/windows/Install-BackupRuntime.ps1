@@ -27,7 +27,7 @@ $ran = Use-ServerLock {
         if ($previousVersion -gt (Convert-Version $version)) { throw 'Refusing a Windows runtime downgrade.' }
     }
     $snapshot = Join-Path $State "backup-runtime-$([guid]::NewGuid())"
-    $names = @('common.ps1', 'github-release.mjs', 'backup.ps1', 'drive-mirror.ps1', 'pc-backup.ps1', 'Open-PCBackupFolder.ps1', 'rollback.ps1', 'update.ps1', 'maintenance.ps1')
+    $names = @('common.ps1', 'github-release.mjs', 'backup.ps1', 'drive-mirror.ps1', 'pc-backup.ps1', 'Open-PCBackupFolder.ps1', 'rollback.ps1', 'restore.ps1', 'update.ps1', 'maintenance.ps1')
     $scripts = @{}
     foreach ($name in $names) {
         $source = Get-Item -LiteralPath (Join-Path $worker "backup-runtime\$name") -ErrorAction SilentlyContinue

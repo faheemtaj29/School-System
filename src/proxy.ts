@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionToken, COOKIE_NAME } from "@/backend/lib/session";
 import { canOpenPage } from "@/lib/access";
+import { isPublicRequestPath } from "@/lib/public-request-path";
 import { liveAccess } from "@/backend/services/accessRole.service";
 
 /** Public marketing website + auth screens. */
@@ -21,18 +22,10 @@ const publicPaths = [
   "/share",
 ];
 
-/** Public read/submit endpoints for the website. */
-const publicApi = ["/api/auth", "/api/site", "/api/settings/logo", "/api/public"];
-
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  if (
-    pathname.startsWith("/_next") ||
-    publicApi.some((p) => pathname.startsWith(p)) ||
-    pathname.startsWith("/uploads/") ||
-    pathname.includes(".")
-  ) {
+  if (isPublicRequestPath(pathname)) {
     return NextResponse.next();
   }
 
@@ -48,6 +41,12 @@ export async function proxy(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     return NextResponse.redirect(new URL("/login", req.url));
+  }
+
+  if (session && pathname.startsWith("/uploads/")) {
+    const url = req.nextUrl.clone();
+    url.pathname = `/api/uploads/files${pathname.slice("/uploads".length)}`;
+    return NextResponse.rewrite(url);
   }
 
   if (session && (pathname === "/login" || pathname === "/setup")) {

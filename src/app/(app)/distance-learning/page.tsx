@@ -193,6 +193,7 @@ export default function DistanceLearningPage() {
   const [enrollForm, setEnrollForm] = useState(enrollBlank);
   const [diplomaForm, setDiplomaForm] = useState(diplomaBlank);
   const [err, setErr] = useState("");
+  const [loading, setLoading] = useState(true);
   const [role, setRole] = useState("admin");
   const [uploading, setUploading] = useState(false);
   const [watching, setWatching] = useState<Lecture | null>(null);
@@ -200,29 +201,39 @@ export default function DistanceLearningPage() {
   const isStudent = role === "student" || role === "parent";
 
   const load = useCallback(async () => {
-    const me = await fetch("/api/auth/me").then((r) => r.json()).catch(() => ({}));
-    const myRole = me.user?.role || "admin";
-    setRole(myRole);
-    const [c, l, e, d, q] = await Promise.all([
-      fetch("/api/elearning?kind=course").then((r) => r.json()),
-      fetch("/api/elearning?kind=lecture").then((r) => r.json()),
-      fetch("/api/elearning?kind=enrollment").then((r) => r.json()),
-      fetch("/api/elearning?kind=diploma").then((r) => r.json()),
-      fetch("/api/elearning?kind=quiz").then((r) => r.json()),
-    ]);
-    setStats(c.stats || l.stats || { courses: 0, lectures: 0, enrollments: 0, diplomas: 0, liveNow: 0 });
-    setCourses(c.courses || []);
-    setLectures(l.lectures || []);
-    setEnrollments(e.enrollments || []);
-    setDiplomas(d.diplomas || []);
-    setQuizzes(q.quizzes || []);
-    if (myRole === "admin" || myRole === "teacher") {
-      const [t, s] = await Promise.all([
-        fetch("/api/teachers").then((r) => r.json()),
-        fetch("/api/students").then((r) => r.json()),
+    setLoading(true);
+    setErr("");
+    try {
+      const meResponse = await fetch("/api/auth/me");
+      if (!meResponse.ok) throw new Error("Your session has ended. Sign in again to open Distance Learning.");
+      const me = await meResponse.json();
+      const myRole = me.user?.role || "admin";
+      setRole(myRole);
+      const responses = await Promise.all([
+        fetch("/api/elearning?kind=course"), fetch("/api/elearning?kind=lecture"),
+        fetch("/api/elearning?kind=enrollment"), fetch("/api/elearning?kind=diploma"),
+        fetch("/api/elearning?kind=quiz"),
       ]);
-      setTeachers(t.teachers || []);
-      setStudents(s.students || []);
+      const failed = responses.find((response) => !response.ok);
+      if (failed) throw new Error("Some Distance Learning data could not be loaded. Refresh and try again.");
+      const [c, l, e, d, q] = await Promise.all(responses.map((response) => response.json()));
+      setStats(c.stats || l.stats || { courses: 0, lectures: 0, enrollments: 0, diplomas: 0, liveNow: 0 });
+      setCourses(c.courses || []);
+      setLectures(l.lectures || []);
+      setEnrollments(e.enrollments || []);
+      setDiplomas(d.diplomas || []);
+      setQuizzes(q.quizzes || []);
+      if (myRole === "admin" || myRole === "teacher") {
+        const [teacherResponse, studentResponse] = await Promise.all([fetch("/api/teachers"), fetch("/api/students")]);
+        if (!teacherResponse.ok || !studentResponse.ok) throw new Error("Class lists could not be loaded. Refresh and try again.");
+        const [teachersData, studentsData] = await Promise.all([teacherResponse.json(), studentResponse.json()]);
+        setTeachers(teachersData.teachers || []);
+        setStudents(studentsData.students || []);
+      }
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "Distance Learning could not be loaded.");
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -507,6 +518,8 @@ export default function DistanceLearningPage() {
         actionLabel={canManage && tab !== "materials" && tab !== "catalogue" ? actionLabel : undefined}
         onAction={canManage && tab !== "materials" && tab !== "catalogue" ? openCreate : undefined}
       />
+
+      {loading ? <p role="status" className="mk-muted">Loading Distance Learning data…</p> : null}
 
       <div className="pay-stat-row">
         <div className="pay-stat">

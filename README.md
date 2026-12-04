@@ -53,7 +53,7 @@ npm run dev
 
 5. Open [http://localhost:3000](http://localhost:3000)
 
-6. Go to **Initial setup** and create the first admin with a unique strong password.
+6. Set a separate random `SCHOOL_SETUP_KEY` in `.env.local`, restart the app, then use that key in **Initial setup** to create the first admin. The Windows installer generates a key and makes it available through **Sabaq School Server → Show First Admin Setup Key** on the server.
 
 ## Branding a sold installation
 

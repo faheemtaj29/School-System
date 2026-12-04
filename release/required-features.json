@@ -14,6 +14,7 @@
     "scripts/windows/backup-runtime/maintenance.ps1",
     "scripts/windows/backup-runtime/update.ps1",
     "scripts/windows/backup-runtime/rollback.ps1",
+    "scripts/windows/backup-runtime/restore.ps1",
     "scripts/windows/github-release.mjs",
     "scripts/windows/common.ps1",
     "scripts/migrations/run.js",
@@ -28,7 +29,7 @@
     "api/settings/software-updates",
     "api/settings/releases",
     "api/public/school-health",
-    "api/auth/login"
+    "api/auth/login", "api/elearning/mastery", "api/portal/weekly-summary"
   ],
   "pages": [
     "login",
@@ -41,7 +42,7 @@
     { "file": "src/components/settings/SchoolBackups.tsx", "mustContain": ["googleDrive", "pcCopyPath"] },
     { "file": "src/components/settings/SoftwareUpdates.tsx", "mustContain": ["software-updates", "pause-auto", "autoInstall"] },
     { "file": "src/app/api/settings/software-updates/route.ts", "mustContain": ["pending-update.json", "pause-auto"] },
-    { "file": "release/runtime/scripts/windows/backup-runtime/maintenance.ps1", "mustContain": ["pending-update.json", "auto-update-pause.txt"] },
+    { "file": "release/runtime/scripts/windows/backup-runtime/maintenance.ps1", "mustContain": ["pending-update.json", "auto-update-pause.txt", "GitHub release lookup failed (exit code"] },
     { "file": "release/runtime/scripts/windows/backup-runtime/update.ps1", "mustContain": ["Install-ManagedRuntime", "Invoke-ReleaseMigrations", "migrations\\run.js"] },
     { "file": "release/runtime/scripts/windows/common.ps1", "mustContain": ["migrationsPending"] },
     { "file": "src/app/api/public/school-health/route.ts", "mustContain": ["migrationsPending", "_migrations"] }

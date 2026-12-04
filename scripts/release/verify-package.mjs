@@ -55,7 +55,16 @@ export function checkMigrations(root) {
     errors.push("Signed database migrations folder is missing: migrations/");
     return errors;
   }
-  const files = readdirSync(folder).filter((name) => /\.(cjs|js)$/.test(name) && name !== "run.js");
+  const entries = readdirSync(folder, { withFileTypes: true });
+  for (const entry of entries) {
+    if (entry.isDirectory()) {
+      errors.push(`Unsupported migration directory: migrations/${entry.name}. Migrations must be flat files supported by scripts/migrations/run.js.`);
+    } else if (entry.name !== "run.js" && !/\.(cjs|js)$/.test(entry.name)) {
+      errors.push(`Unsupported migration file: migrations/${entry.name}. Use .cjs or .js so the installed migration runner can execute it.`);
+    }
+  }
+  const files = entries.filter((entry) => entry.isFile()).map((entry) => entry.name)
+    .filter((name) => /\.(cjs|js)$/.test(name) && name !== "run.js");
   if (!files.length) errors.push("The signed release has no database migration files.");
   for (const name of files) {
     const base = name.replace(/\.(cjs|js)$/, "");

@@ -5,7 +5,9 @@ import path from "node:path";
 let migrationsStarted = false;
 
 function runReleaseMigrations() {
-  if (migrationsStarted || !process.env.MONGODB_URI) return;
+  // An installed Windows server runs migrations from its signed updater before activating a
+  // release. Running them here too could apply one twice, so only unmanaged runs (dev) do it.
+  if (migrationsStarted || !process.env.MONGODB_URI || process.env.SCHOOL_RELEASE_VERSION) return;
   const runner = path.join(process.cwd(), "scripts", "migrations", "run.js");
   if (!existsSync(runner)) return;
   migrationsStarted = true;

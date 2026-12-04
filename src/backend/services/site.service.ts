@@ -249,7 +249,7 @@ export const siteService = {
     return Admission.findOne({ applicantId }).select("+photoData").lean();
   },
 
-  async completeEnrollment(id: string, classId: string) {
+  async completeEnrollment(id: string, classId: string, existingAdmissionNo?: string) {
     await dbConnect();
     const application = await Admission.findById(id).select("+photoData");
     if (!application) throw new ServiceError("NOT_FOUND", "Application not found", 404);
@@ -257,11 +257,41 @@ export const siteService = {
     if (!application.studentId && !["offered", "enrolled"].includes(application.status)) throw new ServiceError("VALIDATION", "Offer admission before creating the student record", 400);
     const targetClass = await ClassModel.findById(classId).select("_id").lean();
     if (!targetClass) throw new ServiceError("VALIDATION", "Select a valid class", 400);
+    const identity = (application.studentCnic ?? "").replace(/\D/g, "");
+    let existingStudentId: string | undefined;
+    if (!application.studentId && identity.length === 13) {
+      const separator = "[\\s-]*";
+      const identityPattern = new RegExp(`^\\s*${identity.split("").join(separator)}\\s*$`);
+      const matches = await Student.find({
+        cnic: identityPattern,
+      }).select("admissionNo classId sourceAdmissionId status").limit(2).lean();
+      const match = matches[0];
+      if (matches.length > 1) {
+        throw new ServiceError("CONFLICT", "Multiple student records match this identity. Review them before enrollment.", 409);
+      }
+      if (match && !existingAdmissionNo && String(match.sourceAdmissionId) !== id) {
+        throw new ServiceError("CONFLICT", `A student with this identity already exists (admission ${match.admissionNo}). Review that record and enter its admission number to link it.`, 409);
+      }
+      if (existingAdmissionNo && (!match || match.admissionNo !== existingAdmissionNo || String(match.classId) !== classId || (match.sourceAdmissionId && String(match.sourceAdmissionId) !== id) || match.status !== "active")) {
+        throw new ServiceError("CONFLICT", "The existing student must match this identity, be active in the selected class, and have no linked application.", 409);
+      }
+      if (match) existingStudentId = String(match._id);
+    } else if (!application.studentId && existingAdmissionNo) {
+      throw new ServiceError("VALIDATION", "A valid student identity number is required to link an existing admission.", 400);
+    }
     if (!application.studentId && !application.enrollmentStartedAt) {
       const claimed = await Admission.updateOne({ _id: id, status: { $in: ["offered", "enrolled"] }, enrollmentStartedAt: { $exists: false } }, { $set: { enrollmentStartedAt: new Date() } });
       if (!claimed.modifiedCount) throw new ServiceError("CONFLICT", "Application changed during enrollment. Refresh and retry.", 409);
     }
-    let student = await Student.findOne({ sourceAdmissionId: id }).select("_id admissionNo photoUpdatedAt").lean();
+    if (existingStudentId) {
+      const linked = await Student.updateOne(
+        { _id: existingStudentId, classId, status: "active", $or: [{ sourceAdmissionId: { $exists: false } }, { sourceAdmissionId: id }] },
+        { $set: { sourceAdmissionId: id } },
+      );
+      if (!linked.matchedCount) throw new ServiceError("CONFLICT", "The existing student changed during enrollment. Refresh and retry.", 409);
+    }
+    let student = await Student.findOne(application.studentId ? { _id: application.studentId } : { sourceAdmissionId: id }).select("_id admissionNo photoUpdatedAt").lean();
+    if (!student && (application.studentId || existingStudentId)) throw new ServiceError("CONFLICT", "Could not find the linked student record.", 409);
     if (!student) {
       const names = application.applicantName.trim().split(/\s+/);
       const input = studentSchema.parse({

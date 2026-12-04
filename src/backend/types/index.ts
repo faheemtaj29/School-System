@@ -11,6 +11,7 @@ export type SessionUser = {
   accessRoleKey?: string;
   permissions?: string[];
   isOwner?: boolean;
+  tokenVersion?: number;
 };
 
 export type ServiceErrorCode =

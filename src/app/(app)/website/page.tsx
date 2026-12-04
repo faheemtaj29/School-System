@@ -126,6 +126,7 @@ export default function WebsitePage() {
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [convertId, setConvertId] = useState<string | null>(null);
   const [convertClass, setConvertClass] = useState("");
+  const [existingAdmissionNo, setExistingAdmissionNo] = useState("");
   const restricted = Boolean(access?.roleKey);
   const canManageAdmissions = !restricted || Boolean(access?.permissions.includes("admissions.write"));
 
@@ -225,13 +226,14 @@ export default function WebsitePage() {
     const res = await fetch(`/api/site/admissions/${appId}/complete-enrollment`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ classId: convertClass }),
+      body: JSON.stringify({ classId: convertClass, existingAdmissionNo: existingAdmissionNo.trim() || undefined }),
     });
     const data = await res.json();
     if (!res.ok) { setErr(data.error || "Could not create student"); return; }
     await load();
     setConvertId(null);
     setConvertClass("");
+    setExistingAdmissionNo("");
     setMsg(`Student enrolled — Admission No. ${data.admissionNo || "assigned"}${data.feeId ? " · fee challan moved to Fee Vouchers" : ""}`);
   }
 
@@ -547,6 +549,7 @@ export default function WebsitePage() {
                                   onClick={() => {
                                     setConvertId(convertId === a._id ? null : a._id);
                                     setConvertClass("");
+                                    setExistingAdmissionNo("");
                                   }}
                                 >
                                   → Enroll as Student
@@ -585,12 +588,15 @@ export default function WebsitePage() {
                                   </select>
                                 </Field>
                                 </div>
+                                <Field label="Existing student admission number (optional)">
+                                  <input className={inputClass} value={existingAdmissionNo} onChange={event => setExistingAdmissionNo(event.target.value)} />
+                                </Field>
                                 <button
                                   type="button"
                                   className="btn-dark"
                                   onClick={() => convertToStudent(a._id)}
                                 >
-                                  Create Student Record
+                                  {existingAdmissionNo.trim() ? "Link Existing Student" : "Create Student Record"}
                                 </button>
                                 <button
                                   type="button"

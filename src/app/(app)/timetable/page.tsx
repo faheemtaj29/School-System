@@ -6,18 +6,16 @@ import type { Weekday } from "@/backend/models/Timetable";
 
 type ClassRow = { _id: string; name: string; section: string; hasTimetable: boolean };
 type Meta = { subjects: { _id: string; name: string; code: string }[]; teachers: { _id: string; name: string }[] };
+type YearList = { academicYears: string[]; defaultAcademicYear: string };
 
 const DAYS: Weekday[] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-function getYear() {
-  const n = new Date();
-  const y = n.getFullYear();
-  return n.getMonth() >= 3 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
-}
-
 export default function TimetablePage() {
-  const [academicYear, setAcademicYear] = useState(getYear());
+  const [academicYear, setAcademicYear] = useState("");
+  const [academicYears, setAcademicYears] = useState<string[]>([]);
   const [classes, setClasses] = useState<ClassRow[]>([]);
+  const [classesLoading, setClassesLoading] = useState(false);
+  const [classesError, setClassesError] = useState("");
   const [selectedClass, setSelectedClass] = useState<string>("");
   const [tt, setTt] = useState<TimetableView | null>(null);
   const [meta, setMeta] = useState<Meta | null>(null);
@@ -37,14 +35,40 @@ export default function TimetablePage() {
   const [slotEnd, setSlotEnd] = useState("");
 
   useEffect(() => {
-    fetch(`/api/timetable?action=classes&academicYear=${academicYear}`)
-      .then((r) => r.json())
-      .then(setClasses)
-      .catch(() => setClasses([]));
-    fetch(`/api/timetable?action=meta`)
-      .then((r) => r.json())
+    const controller = new AbortController();
+    fetch("/api/timetable?action=years", { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error("Academic years could not be loaded.");
+        return r.json() as Promise<YearList>;
+      })
+      .then((data) => {
+        setAcademicYears(data.academicYears || []);
+        setAcademicYear((current) => current && data.academicYears?.includes(current) ? current : data.defaultAcademicYear || "");
+      })
+      .catch(() => { if (!controller.signal.aborted) setClassesError("Academic years could not be loaded. Please refresh and try again."); });
+    fetch("/api/timetable?action=meta", { signal: controller.signal })
+      .then((r) => r.ok ? r.json() : Promise.reject())
       .then(setMeta)
       .catch(() => {});
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    setSelectedClass("");
+    setTt(null);
+    if (!academicYear) { setClasses([]); setClassesLoading(false); return; }
+    const controller = new AbortController();
+    setClassesLoading(true);
+    setClassesError("");
+    fetch(`/api/timetable?action=classes&academicYear=${encodeURIComponent(academicYear)}`, { signal: controller.signal })
+      .then(async (r) => {
+        if (!r.ok) throw new Error("Classes could not be loaded.");
+        return r.json() as Promise<ClassRow[]>;
+      })
+      .then((rows) => setClasses(Array.isArray(rows) ? rows : []))
+      .catch(() => { if (!controller.signal.aborted) { setClasses([]); setClassesError("Classes could not be loaded. Please try again."); } })
+      .finally(() => { if (!controller.signal.aborted) setClassesLoading(false); });
+    return () => controller.abort();
   }, [academicYear]);
 
   useEffect(() => {
@@ -135,14 +159,11 @@ export default function TimetablePage() {
       <div className="page-head">
         <h1 className="page-title">Timetable</h1>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="form-select" style={{ width: "auto" }}>
-            {[0, 1, 2].map((offset) => {
-              const y = new Date().getFullYear() - 1 + offset;
-              const label = `${y}-${y + 1}`;
-              return <option key={label} value={label}>{label}</option>;
-            })}
+          <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="form-select" style={{ width: "auto" }} disabled={!academicYears.length}>
+            {!academicYears.length && <option value="">No academic years</option>}
+            {academicYears.map((year) => <option key={year} value={year}>{year}</option>)}
           </select>
-          <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="form-select" style={{ minWidth: 180 }}>
+          <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="form-select" style={{ minWidth: 180 }} disabled={!academicYear || classesLoading || !classes.length}>
             <option value="">Select Class</option>
             {classes.map((c) => (
               <option key={c._id} value={c._id}>{c.name} {c.section}{c.hasTimetable ? " ✓" : ""}</option>
@@ -166,7 +187,11 @@ export default function TimetablePage() {
         </div>
       )}
 
-      {!selectedClass && <p className="mk-muted" style={{ marginTop: 24 }}>Select a class to view or edit its timetable.</p>}
+      {classesError && <p role="alert" className="mk-muted" style={{ marginTop: 24 }}>{classesError}</p>}
+      {!classesError && !academicYears.length && <p className="mk-muted" style={{ marginTop: 24 }}>Classes are not set up for an academic year yet. Add classes under Classes first.</p>}
+      {!classesError && academicYear && !classesLoading && !classes.length && <p className="mk-muted" style={{ marginTop: 24 }}>No classes found for {academicYear}. Add a class for this academic year under Classes.</p>}
+      {classesLoading && <p className="mk-muted" style={{ marginTop: 24 }}>Loading classes…</p>}
+      {!selectedClass && classes.length > 0 && <p className="mk-muted" style={{ marginTop: 24 }}>Select a class to view or edit its timetable.</p>}
 
       {selectedClass && loading && <p className="mk-muted" style={{ marginTop: 24 }}>Loading…</p>}
 

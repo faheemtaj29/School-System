@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
     [Parameter(Mandatory)][string]$PackageDirectory,
     [Parameter(Mandatory)][string]$BootstrapRuntime,
-    [Parameter(Mandatory)][string]$InnoCompiler
+    [Parameter(Mandatory)][string]$InnoCompiler,
+    [string]$OutputDirectory
 )
 $ErrorActionPreference = 'Stop'
 $project = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -18,6 +19,7 @@ if ($manifest.version -cne $Version -or $manifest.bytes -ne $zip.Length -or
 
 $stage = Join-Path $PSScriptRoot "stage\sabaq-$Version-$([guid]::NewGuid())"
 $null = New-Item -ItemType Directory -Path $stage
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'Install-WithDiagnostics.ps1') -Destination $stage
 $freshInstallFiles = @(
     'install.ps1', 'bootstrap-mongo.mjs', 'run-app.ps1', 'local-update.ps1', 'show-setup-key.ps1',
     'node.exe', 'mongod.exe', 'mongodump.exe', 'mongorestore.exe', 'SabaqSchoolApp.exe', 'SabaqSchoolMongo.exe',
@@ -37,7 +39,7 @@ $worker = Join-Path $project 'release\runtime\scripts\windows'
 foreach ($file in 'common.ps1','github-release.mjs') {
     Copy-Item -LiteralPath (Join-Path $worker $file) -Destination $stage
 }
-foreach ($file in 'backup.ps1','drive-mirror.ps1','pc-backup.ps1','Open-PCBackupFolder.ps1','rollback.ps1','update.ps1','maintenance.ps1') {
+foreach ($file in 'backup.ps1','drive-mirror.ps1','pc-backup.ps1','Open-PCBackupFolder.ps1','rollback.ps1','restore.ps1','update.ps1','maintenance.ps1') {
     Copy-Item -LiteralPath (Join-Path $worker "backup-runtime\$file") -Destination $stage
 }
 Copy-Item -LiteralPath (Join-Path $project 'release\release-public.xml') -Destination $stage
@@ -46,5 +48,7 @@ $expectedRclone = (Get-Content -LiteralPath (Join-Path $project 'release\runtime
 if ((Get-FileHash -LiteralPath $rclone).Hash -ine $expectedRclone) { throw 'rclone checksum mismatch.' }
 Copy-Item -LiteralPath $rclone -Destination $stage
 
-& $compiler "/DReleaseVersion=$Version" "/DRuntimeStage=$stage" "/DPackageDirectory=$package" (Join-Path $PSScriptRoot 'Server.iss')
+$compilerArguments = @("/DReleaseVersion=$Version", "/DRuntimeStage=$stage", "/DPackageDirectory=$package")
+if ($OutputDirectory) { $compilerArguments += "/O$OutputDirectory" }
+& $compiler @compilerArguments (Join-Path $PSScriptRoot 'Server.iss')
 if ($LASTEXITCODE) { throw 'Installer build failed.' }

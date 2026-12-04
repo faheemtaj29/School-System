@@ -11,6 +11,7 @@ OutputDir=dist
 OutputBaseFilename=SeekSchoolServer-Setup
 Compression=lzma2/fast
 Uninstallable=no
+SetupLogging=yes
 
 [Files]
 Source: "{#RuntimeStage}\*"; DestDir: "{app}\runtime"; Flags: recursesubdirs ignoreversion
@@ -33,12 +34,21 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var ExitCode: Integer;
+var
+  ExitCode: Integer;
+  Diagnostics: String;
 begin
   if CurStep <> ssPostInstall then Exit;
+  Diagnostics := ExpandConstant('{app}\runtime\setup-diagnostics.log');
   if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\runtime\install.ps1') +
+    '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\runtime\Install-WithDiagnostics.ps1') +
     '" -PackageDirectory "' + ExpandConstant('{tmp}\sabaq-release') + '"',
-    '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) or (ExitCode <> 0) then
-    RaiseException('Sabaq School Server setup failed.');
+    '', SW_SHOWNORMAL, ewWaitUntilTerminated, ExitCode) then
+    RaiseException('Windows could not start the Sabaq installation script. See the Inno Setup log.');
+  if ExitCode <> 0 then
+  begin
+    Log('Sabaq installer exit code: ' + IntToStr(ExitCode) + '. Diagnostics: ' + Diagnostics);
+    RaiseException('Sabaq School Server could not finish setup (exit code ' + IntToStr(ExitCode) +
+      '). Open this diagnostic log for the cause:' + #13#10 + Diagnostics);
+  end;
 end;
