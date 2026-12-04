@@ -24,6 +24,7 @@ const actionSchema = prepareSchema.extend({
   /** Staff opened WhatsApp themselves — just record it. */
   manual: z.boolean().optional(),
   attachmentToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional(),
+  deliveryChannel: z.enum(["gateway", "email"]).optional(),
 });
 const configSchema = z.object({
   provider: z.enum(["none", "twilio", "http"]).optional(),

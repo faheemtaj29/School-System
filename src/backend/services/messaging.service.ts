@@ -11,7 +11,7 @@ import { MessageLog, type MessageKind } from "@/backend/models/Messaging";
 import { Settings, type MessagingConfig } from "@/backend/models/Settings";
 import { MessageAttachment } from "@/backend/models/MessageAttachment";
 import { env } from "@/backend/config/env";
-import { mailReady } from "@/backend/lib/mailer";
+import { mailReady, sendMail } from "@/backend/lib/mailer";
 import { Student } from "@/backend/models/Student";
 import { challanUrl, shareUrl } from "@/backend/lib/challanLink";
 import { examCenterService } from "@/backend/services/examCenter.service";
@@ -51,6 +51,7 @@ export type PrepareInput = {
   /** Public address of this app (for challan links), e.g. https://school.example.com */
   baseUrl?: string;
   attachmentToken?: string;
+  deliveryChannel?: "gateway" | "email";
 };
 
 export type MessageRow = {
@@ -59,6 +60,7 @@ export type MessageRow = {
   parent: string;
   className: string;
   phone: string;
+  email: string;
   text: string;
   /** Opens WhatsApp with the message filled in. */
   waLink: string | null;
@@ -163,7 +165,7 @@ export const messagingService = {
     const classIds = (input.classIds || []).filter((id) => isValidObjectId(id));
     const rows: MessageRow[] = [];
     const push = (
-      st: { _id: unknown; firstName: string; lastName: string; parentName?: string; parentPhone?: string; phone?: string },
+      st: { _id: unknown; firstName: string; lastName: string; parentName?: string; parentPhone?: string; phone?: string; parentEmail?: string },
       cls: string,
       template: string,
       vars: Record<string, string | number>
@@ -178,6 +180,7 @@ export const messagingService = {
         parent,
         className: cls,
         phone,
+        email: String(st.parentEmail || "").trim(),
         text,
         waLink: phone ? `https://wa.me/${phone}?text=${encodeURIComponent(text)}` : null,
       });
@@ -320,19 +323,28 @@ export const messagingService = {
    */
   async send(input: PrepareInput, studentIds: string[], session: SessionUser, manual = false) {
     const { cfg } = await loadConfig();
+    const emailMode = input.deliveryChannel === "email";
+    if (input.kind === "result" && input.attachmentToken && new Set(studentIds).size > 1) {
+      throw new ServiceError("VALIDATION", "Send an individual result-card PDF to one parent at a time to protect student privacy", 400);
+    }
+    if (emailMode && !mailReady()) throw new ServiceError("VALIDATION", "Email is not set up. Configure SMTP_HOST, SMTP_USER and SMTP_PASS first.", 400);
     let mediaUrl: string | undefined;
     let attachmentName: string | undefined;
+    let attachmentData: Buffer | undefined;
     if (input.attachmentToken) {
-      if (manual || cfg.provider !== "twilio" || cfg.channel !== "whatsapp") {
+      if (!emailMode && (manual || cfg.provider !== "twilio" || cfg.channel !== "whatsapp")) {
         throw new ServiceError("VALIDATION", "Automatic PDF attachments require a configured Twilio WhatsApp sender", 400);
       }
-      const baseUrl = env.publicBaseUrl.replace(/\/$/, "");
-      if (!/^https:\/\/[^/]+/i.test(baseUrl)) throw new ServiceError("VALIDATION", "Set PUBLIC_BASE_URL to the school's public HTTPS address before sending PDF attachments", 400);
       const tokenHash = (await import("crypto")).createHash("sha256").update(input.attachmentToken).digest("hex");
-      const attachment = await MessageAttachment.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select("filename").lean();
+      const attachment = await MessageAttachment.findOne({ tokenHash, expiresAt: { $gt: new Date() } }).select(emailMode ? "+data filename" : "filename").lean();
       if (!attachment) throw new ServiceError("NOT_FOUND", "PDF attachment expired or not found", 404);
-      mediaUrl = `${baseUrl}/api/public/message-attachment/${input.attachmentToken}`;
       attachmentName = attachment.filename;
+      if (emailMode) attachmentData = Buffer.from(attachment.data);
+      else {
+        const baseUrl = env.publicBaseUrl.replace(/\/$/, "");
+        if (!/^https:\/\/[^/]+/i.test(baseUrl)) throw new ServiceError("VALIDATION", "Set PUBLIC_BASE_URL to the school's public HTTPS address before sending PDF attachments", 400);
+        mediaUrl = `${baseUrl}/api/public/message-attachment/${input.attachmentToken}`;
+      }
     }
     const wanted = new Set(studentIds);
     const rows = (await this.prepare(input)).filter((r) => wanted.has(r.studentId));
@@ -340,10 +352,26 @@ export const messagingService = {
     for (const r of rows) {
       let status: "sent" | "failed" | "opened" = "opened";
       let error = "";
-      const channel = manual || cfg.provider === "none" ? "manual" : cfg.channel;
-      if (!r.phone) {
+      const channel = emailMode ? "email" : manual || cfg.provider === "none" ? "manual" : cfg.channel;
+      if (emailMode && !r.email) {
+        status = "failed";
+        error = "No parent email address";
+      } else if (!emailMode && !r.phone) {
         status = "failed";
         error = "No parent phone number";
+      } else if (emailMode) {
+        try {
+          await sendMail({
+            to: r.email,
+            subject: `${input.kind === "result" ? "Student result" : input.kind === "datesheet" ? "Exam date sheet" : "School message"} — ${r.student}`,
+            text: r.text,
+            ...(attachmentData && attachmentName ? { attachment: { filename: attachmentName, content: attachmentData } } : {}),
+          });
+          status = "sent";
+        } catch (e) {
+          status = "failed";
+          error = e instanceof Error ? e.message : "Email delivery failed";
+        }
       } else if (channel !== "manual") {
         try {
           await deliver(cfg, r.phone, r.text);
@@ -357,7 +385,7 @@ export const messagingService = {
       await MessageLog.create({
         kind: input.kind,
         studentId: r.studentId,
-        to: r.phone || "-",
+        to: emailMode ? r.email || "-" : r.phone || "-",
         recipientName: r.parent,
         text: r.text,
         channel,

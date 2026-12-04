@@ -11,9 +11,11 @@ import { Homework } from "@/backend/models/Homework";
 import { Notice } from "@/backend/models/Notice";
 import { TimetableSlot } from "@/backend/models/CampusModules";
 import { Subject } from "@/backend/models/Subject";
+import { Teacher } from "@/backend/models/Teacher";
 import { CURRICULUM, canonicalSubjects, curriculumSummary } from "@/backend/data/curriculum";
 import { ServiceError } from "@/backend/types";
 import { setupRevision } from "@/backend/lib/setupHistory";
+import type { ISetupRevision } from "@/backend/models/SetupRevision";
 import type { ClassInput, CurriculumImportInput } from "@/backend/validators/class.validator";
 
 /** Shared between parallel first requests so the ladder is only seeded once. */
@@ -109,7 +111,31 @@ export const classService = {
     await dbConnect();
     const item = await ClassModel.findById(id).select("+setupHistory").lean();
     if (!item) throw new ServiceError("NOT_FOUND", "Class not found", 404);
-    return item.setupHistory || [];
+    const history: ISetupRevision[] = item.setupHistory || [];
+    const subjectIds = [...new Set(history.flatMap((revision) => {
+      const value = revision.snapshot.subjects;
+      return Array.isArray(value) ? value.map(String).filter((subjectId) => /^[a-f\d]{24}$/i.test(subjectId)) : [];
+    }))];
+    const teacherIds = [...new Set(history.map((revision) => String(revision.snapshot.classTeacher || ""))
+      .filter((teacherId) => /^[a-f\d]{24}$/i.test(teacherId)))];
+    const [subjects, teachers] = await Promise.all([
+      subjectIds.length ? Subject.find({ _id: { $in: subjectIds } }).select("name code").lean() : [],
+      teacherIds.length ? Teacher.find({ _id: { $in: teacherIds } }).select("firstName lastName employeeId").lean() : [],
+    ]);
+    const subjectLabels = new Map(subjects.map((subject) => [String(subject._id), `${subject.name} (${subject.code})`]));
+    const teacherLabels = new Map(teachers.map((teacher) => [String(teacher._id), `${teacher.firstName} ${teacher.lastName}`.trim() + (teacher.employeeId ? ` · ${teacher.employeeId}` : "")]));
+    return history.map((revision) => {
+      const snapshot = { ...revision.snapshot };
+      if (Array.isArray(snapshot.subjects)) {
+        snapshot.subjects = snapshot.subjects.map((subjectId) => subjectLabels.get(String(subjectId)) || "Deleted subject");
+      }
+      if (snapshot.classTeacher) {
+        snapshot.classTeacher = teacherLabels.get(String(snapshot.classTeacher)) || "Deleted teacher";
+      } else if ("classTeacher" in snapshot) {
+        snapshot.classTeacher = "Unassigned";
+      }
+      return { ...revision, snapshot };
+    });
   },
 
   async remove(id: string) {

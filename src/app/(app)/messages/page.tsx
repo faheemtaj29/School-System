@@ -6,7 +6,7 @@ import { prettyDate, toDateInput } from "@/lib/types";
 
 type Kind = "absence" | "fee" | "result" | "datesheet" | "custom";
 type Tab = Kind | "log" | "settings";
-type Row = { studentId: string; student: string; parent: string; className: string; phone: string; text: string; waLink: string | null };
+type Row = { studentId: string; student: string; parent: string; className: string; phone: string; email: string; text: string; waLink: string | null };
 type ClassOpt = { _id: string; name: string; section?: string };
 type Config = {
   provider: "none" | "twilio" | "http";
@@ -90,6 +90,7 @@ export default function MessagesPage() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [pdf, setPdf] = useState<File | null>(null);
+  const [deliveryChannel, setDeliveryChannel] = useState<"gateway" | "email">("gateway");
   const [log, setLog] = useState<LogRow[]>([]);
   const rowsPagination = usePaginatedList(rows || []);
   const logPagination = usePaginatedList(log);
@@ -215,8 +216,8 @@ export default function MessagesPage() {
     try {
       let attachmentToken: string | undefined;
       if (pdf) {
-        if (config?.provider !== "twilio" || config.channel !== "whatsapp") throw new Error("Automatic PDF attachments need a Twilio WhatsApp sender. In manual mode, attach the selected file in WhatsApp yourself.");
-        if (!config.pdfReady) throw new Error("PDF sending needs the school's public HTTPS address in PUBLIC_BASE_URL. Localhost cannot serve attachments to Twilio.");
+        if (deliveryChannel === "gateway" && (config?.provider !== "twilio" || config.channel !== "whatsapp")) throw new Error("Automatic PDF attachments on WhatsApp need a Twilio WhatsApp sender. For manual WhatsApp, attach the selected file in each opened chat.");
+        if (deliveryChannel === "gateway" && !config?.pdfReady) throw new Error("PDF sending needs the school's public HTTPS address in PUBLIC_BASE_URL. Localhost cannot serve attachments to Twilio.");
         const form = new FormData();
         form.set("file", pdf);
         const uploaded = await fetch("/api/messages/attachment", { method: "POST", body: form });
@@ -224,7 +225,7 @@ export default function MessagesPage() {
         if (!uploaded.ok) throw new Error(attachment.error || "Could not upload PDF");
         attachmentToken = attachment.token;
       }
-      const d = await call({ action: "send", studentIds: [...picked], ...(attachmentToken ? { attachmentToken } : {}) }, preparedFilters || undefined);
+      const d = await call({ action: "send", studentIds: [...picked], deliveryChannel, ...(attachmentToken ? { attachmentToken } : {}) }, preparedFilters || undefined);
       setDone(Object.fromEntries(d.results.map((r: { studentId: string; status: string }) => [r.studentId, r.status])));
       setMsg({ ok: !d.failed, text: `Sent ${d.sent}${d.failed ? ` · ${d.failed} failed (see Sent log)` : ""}.` });
     } catch (e) {
@@ -379,21 +380,32 @@ export default function MessagesPage() {
           {rows && rows.length ? (
             <>
               {role !== "teacher" ? <div className="alert" style={{ margin: "12px 0" }}>
+                <label htmlFor="message-channel"><b>Send channel</b></label>{" "}
+                <select id="message-channel" className={inputClass} value={deliveryChannel} onChange={(event) => {
+                  const next = event.target.value as "gateway" | "email";
+                  setDeliveryChannel(next);
+                  setPicked(new Set(rows.filter((r) => next === "email" ? r.email : r.phone).map((r) => r.studentId)));
+                }} style={{ maxWidth: 260 }}>
+                  <option value="gateway">{config?.channel === "sms" ? "SMS / configured gateway" : "WhatsApp / configured gateway"}</option>
+                  <option value="email" disabled={!config?.emailReady}>Email{config?.emailReady ? "" : " (SMTP not configured)"}</option>
+                </select>{" "}
                 <label htmlFor="message-pdf"><b>Attach a PDF (optional, up to 5 MB)</b></label>{" "}
                 <input id="message-pdf" type="file" accept="application/pdf,.pdf" onChange={(event) => {
                   const file = event.target.files?.[0] || null;
                   if (file && file.size > 5 * 1024 * 1024) { setMsg({ ok: false, text: "PDF must be 5 MB or smaller." }); setPdf(null); return; }
                   setPdf(file);
                 }} />
-                <p className="muted small">Twilio WhatsApp sends the PDF after the message{config?.provider === "twilio" && !config.pdfReady ? " once a public HTTPS address is configured" : ""}. In manual WhatsApp, choose the file in the opened chat.</p>
+                <p className="muted small">Email attaches this PDF to every selected parent email. Result-card PDFs are limited to one selected student at a time for privacy. Automatic WhatsApp attachment requires Twilio WhatsApp and a public HTTPS address; manual WhatsApp chats need the file attached separately.</p>
               </div> : null}
               <div className="chips" style={{ margin: "12px 0", alignItems: "center" }}>
-                <button type="button" className="filter-chip" onClick={() => setPicked(new Set(rows.filter((r) => r.phone).map((r) => r.studentId)))}>Select all</button>
+                <button type="button" className="filter-chip" onClick={() => setPicked(new Set(rows.filter((r) => deliveryChannel === "email" ? r.email : r.phone).map((r) => r.studentId)))}>Select all</button>
                 <button type="button" className="filter-chip" onClick={() => setPicked(new Set())}>Select none</button>
                 <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
-                  {picked.size} selected · {rows.filter((r) => !r.phone).length} without a parent phone
+                  {picked.size} selected · {rows.filter((r) => deliveryChannel === "email" ? !r.email : !r.phone).length} without a parent {deliveryChannel === "email" ? "email" : "phone"}
                 </span>
-                {gateway ? (
+                {deliveryChannel === "email" ? config?.emailReady ? (
+                  <button type="button" className="btn-dark" disabled={busy || !picked.size} onClick={sendAll}>Send {picked.size} by email</button>
+                ) : null : gateway ? (
                   <button type="button" className="btn-dark" disabled={busy || !picked.size} onClick={sendAll}>
                     Send {picked.size} by {config!.channel === "whatsapp" ? "WhatsApp" : "SMS"}
                   </button>
@@ -424,7 +436,7 @@ export default function MessagesPage() {
                         <td>
                           <input
                             type="checkbox"
-                            disabled={!r.phone}
+                            disabled={deliveryChannel === "email" ? !r.email : !r.phone}
                             checked={picked.has(r.studentId)}
                             onChange={(e) =>
                               setPicked((p) => {
@@ -437,12 +449,12 @@ export default function MessagesPage() {
                           />
                         </td>
                         <td><b>{r.student}</b><small className="msg-sub">{r.className}</small></td>
-                        <td>{r.parent}<small className="msg-sub">{r.phone ? `+${r.phone}` : "No phone saved"}</small></td>
+                        <td>{r.parent}<small className="msg-sub">{deliveryChannel === "email" ? r.email || "No parent email saved" : r.phone ? `+${r.phone}` : "No phone saved"}</small></td>
                         <td className="msg-preview">{r.text}</td>
                         <td className="right">
                           {done[r.studentId] ? (
                             <StatusBadge status={done[r.studentId] === "failed" ? "overdue" : "paid"} />
-                          ) : r.waLink ? (
+                          ) : deliveryChannel === "gateway" && r.waLink ? (
                             <button type="button" className="wa-btn" onClick={() => openWhatsApp(r)}>{pdf ? "Open chat · attach PDF" : "Send on WhatsApp"}</button>
                           ) : null}
                         </td>
@@ -484,7 +496,7 @@ export default function MessagesPage() {
                       <td>{prettyDate(l.createdAt)}<small className="msg-sub">{new Date(l.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></td>
                       <td>{TAB_LABEL[l.kind]}</td>
                       <td>{l.studentId ? `${l.studentId.firstName} ${l.studentId.lastName}` : "—"}</td>
-                      <td>{l.to !== "-" ? `+${l.to}` : "—"}<small className="msg-sub">{l.recipientName}</small></td>
+                      <td>{l.to !== "-" ? l.channel === "email" ? l.to : `+${l.to}` : "—"}<small className="msg-sub">{l.recipientName}</small></td>
                       <td>{l.channel === "manual" ? "WhatsApp (by hand)" : l.channel.toUpperCase()}<small className="msg-sub">{l.sentBy?.name}</small></td>
                       <td className="msg-preview">{l.text}{l.attachmentName ? <small className="msg-sub">PDF: {l.attachmentName}</small> : null}{l.error ? <small className="msg-err">{l.error}</small> : null}</td>
                       <td className="right"><span className={`sp-res sp-res-${l.status === "failed" ? "fail" : "pass"}`}>{l.status.toUpperCase()}</span></td>

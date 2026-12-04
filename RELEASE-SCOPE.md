@@ -1,12 +1,12 @@
-# Next combined release scope
+# Follow-up audit and learning scope
 
-Updated 4 December 2026. Status is scoped, with implementation and release verification pending. Target version remains v0.3.1, subject to checking the latest published version before building.
+Updated 4 December 2026. The immediate release candidate is v0.3.4 and contains the reviewed workspace changes against published v0.3.3. The larger connected-learning and audit work below remains a future backlog; it is not claimed complete or included as finished functionality in v0.3.4.
 
-The owner requested one combined release containing the existing workspace changes, the audit fixes and the complete connected learning flow described below. Publication follows completion of the acceptance checks. This document supersedes the earlier smaller next-release scope.
+The owner previously requested a broad connected-learning improvement. Keep its acceptance scope here so it can be implemented and verified in a later release without shipping incomplete work as finished.
 
 ## Included existing work
 
-The workspace contains 99 modified or untracked entries relative to Git HEAD. Some are work already shipped in the v0.3.0 package. Establish the baseline from the verified v0.3.0 source archive and review each difference before assembling the candidate. Record genuinely new changes in the release notes and preserve shipped behavior.
+Use published v0.3.3 as the release baseline. Review the pending workspace diff and preserve shipped behavior when assembling v0.3.4.
 
 | Area | Existing work to carry forward and verify |
 | --- | --- |
@@ -56,6 +56,7 @@ Authorization is checked on read, mutation, upload and download endpoints. Role 
 
 ## Audit fixes included
 
+- Add a shared bulk email delivery option for parent messages with optional PDF attachments, respecting saved parent email addresses and recording delivery results in the sent log. WhatsApp automatic media still requires a configured Twilio sender and public HTTPS URL; manual click-to-chat requires staff to attach the file in WhatsApp.
 - Repair nine broken role/menu destinations and unauthorized teacher list requests.
 - Complete teacher published Date Sheet viewing and printing.
 - Correct linked-family Fees and Reports entry points.

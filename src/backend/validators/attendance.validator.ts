@@ -9,7 +9,7 @@ export const attendanceSchema = z.object({
       status: z.enum(["present", "absent", "late", "excused"]),
       note: z.string().optional(),
     })
-  ),
+  ).min(1, "An attendance sheet must include at least one student"),
 });
 
 export type AttendanceInput = z.infer<typeof attendanceSchema>;

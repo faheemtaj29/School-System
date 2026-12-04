@@ -75,6 +75,9 @@ export const attendanceService = {
   },
 
   async upsert(data: AttendanceInput, takenBy?: string) {
+    if (data.records.length === 0) {
+      throw new ServiceError("VALIDATION", "An attendance sheet must include at least one student", 400);
+    }
     await dbConnect();
     const cls = await ClassModel.findById(data.classId).select("_id").lean();
     if (!cls) throw new ServiceError("NOT_FOUND", "Class not found", 404);
@@ -87,6 +90,20 @@ export const attendanceService = {
     const existing = await Attendance.findOne({ classId: data.classId, date }).lean<IAttendance>();
     const eligible = await Student.find({ classId: data.classId, status: "active" }).select("_id").lean();
     const eligibleIds = new Set(eligible.map(student => String(student._id)));
+    const submittedIds = new Set(data.records.map(record => record.studentId));
+    const submittedActiveIds = new Set([...submittedIds].filter(id => eligibleIds.has(id)));
+    const previouslyMarkedActiveIds = new Set(
+      (existing?.records || [])
+        .map(record => String(record.studentId))
+        .filter(id => eligibleIds.has(id))
+    );
+    const unmarkedActive = [...eligibleIds].filter(id =>
+      !submittedActiveIds.has(id) && !previouslyMarkedActiveIds.has(id)
+    );
+    if (unmarkedActive.length) {
+      throw new ServiceError("VALIDATION", "Mark attendance for every active student before saving", 400);
+    }
+
     // Keep historical rows even if the learner has since left or changed class.
     const retained = (existing?.records || []).filter(record => !eligibleIds.has(String(record.studentId)));
     const retainedById = new Map(retained.map(record => [String(record.studentId), record]));
@@ -105,7 +122,13 @@ export const attendanceService = {
       {
         classId: data.classId,
         date,
-        records: [...data.records.filter(record => eligibleIds.has(record.studentId)), ...retained],
+        records: [
+          ...data.records.filter(record => eligibleIds.has(record.studentId)),
+          ...(existing?.records || []).filter(record =>
+            eligibleIds.has(String(record.studentId)) && !submittedIds.has(String(record.studentId))
+          ),
+          ...retained,
+        ],
         takenBy: takenBy || undefined,
       },
       { upsert: true, new: true, setDefaultsOnInsert: true }

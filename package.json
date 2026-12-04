@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "local:build": "node scripts/local-server.mjs build",
-    "local:start": "node scripts/local-server.mjs start",
+    "local:start": "node scripts/local-server.mjs preview",
     "lint": "eslint",
     "db:backup": "node scripts/db/backup.js",
     "backup:school": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-school.ps1",

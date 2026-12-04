@@ -127,6 +127,9 @@ Run 'Starting the packaged server and loading the login page' { node deploy/wind
 Run 'Checking admin setup, login and core modules on an isolated database' {
     node scripts/release/smoke-modules.mjs $check (Join-Path $BootstrapRuntime 'mongod.exe')
 }
+Run 'Checking upgrade from the previous release preserves existing data' {
+    node scripts/release/smoke-upgrade.mjs (Join-Path $ReleaseFolder 'school-update.zip') (Join-Path $out 'school-update.zip') (Join-Path $BootstrapRuntime 'mongod.exe')
+}
 $manifest = Get-Content (Join-Path $out 'school-update.json') -Raw | ConvertFrom-Json
 $zip = Get-Item (Join-Path $out 'school-update.zip')
 if ($manifest.version -ne $version -or $manifest.bytes -ne $zip.Length -or $manifest.sha256 -ine (Get-FileHash $zip).Hash) { Fail 'The signed manifest does not match the package.' }

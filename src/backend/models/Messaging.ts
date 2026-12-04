@@ -11,8 +11,8 @@ export interface IMessageLog {
   to: string;
   recipientName?: string;
   text: string;
-  /** sms / whatsapp through the gateway, or "manual" when opened in WhatsApp by hand. */
-  channel: "sms" | "whatsapp" | "manual";
+  /** sms / whatsapp through a gateway, email through SMTP, or "manual" when opened by hand. */
+  channel: "sms" | "whatsapp" | "manual" | "email";
   status: "sent" | "failed" | "opened";
   error?: string;
   attachmentName?: string;
@@ -28,7 +28,7 @@ const MessageLogSchema = new Schema<IMessageLog>(
     to: { type: String, required: true },
     recipientName: String,
     text: { type: String, required: true },
-    channel: { type: String, enum: ["sms", "whatsapp", "manual"], required: true },
+    channel: { type: String, enum: ["sms", "whatsapp", "manual", "email"], required: true },
     status: { type: String, enum: ["sent", "failed", "opened"], required: true },
     error: String,
     attachmentName: String,

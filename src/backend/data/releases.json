@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.3.4",
+    "publishedAt": "2026-12-04T13:40:04Z",
+    "feature": "Parent messaging can send PDF attachments by email, and class setup history shows readable subject and teacher names. Local preview now uses an isolated database and port.",
+    "bugFixes": [
+      "Attendance cannot save incomplete new sheets or erase saved rows through a partial or empty update.",
+      "Result-card PDFs can only be sent to one selected student at a time, preventing cross-student disclosure."
+    ]
+  },
+  {
     "version": "0.3.3",
     "publishedAt": "2026-12-04T09:18:22Z",
     "feature": "Attendance reload recovery, session/custom-role security hardening, verified database rollback and signed restore.",

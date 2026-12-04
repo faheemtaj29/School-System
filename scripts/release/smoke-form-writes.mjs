@@ -172,18 +172,59 @@ export async function verifyFormWrites(request, cookie, uri) {
     fields(await stored("students", studentId), { rollNumber: "19", email: null, parentEmail: null,
       gender: null, dateOfBirth: null, branchCode: null, linkedTeacherId: null, discountPercent: 0,
       classId, status: "active", custom: student.custom });
-    await save("/api/students", { firstName: "No Gender", classId, gender: "" });
+    const noGenderStudent = await save("/api/students", { firstName: "No Gender", classId, gender: "" });
 
-    const records = [{ studentId, status: "late", note: "Audit late arrival" }];
+    const classmate = await save("/api/students", {
+      firstName: "Audit Classmate", lastName: "Student", classId, rollNumber: "15", status: "active",
+    });
+    const records = [
+      { studentId, status: "late", note: "Audit late arrival" },
+      { studentId: classmate.student._id, status: "present", note: "" },
+      { studentId: noGenderStudent.student._id, status: "excused", note: "" },
+    ];
     const attendanceInput = { classId, date: "2026-12-03", records };
+    const incompleteAttendance = await request("/api/attendance", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...attendanceInput, records: [records[0]] }),
+    });
+    assert.equal(incompleteAttendance.status, 400, "A new sheet must include every active student.");
+    assert.equal(await connection.db.collection("attendances").countDocuments({
+      classId: new mongoose.Types.ObjectId(classId), date: new Date("2026-12-03T00:00:00.000Z"),
+    }), 0, "An incomplete new sheet must not be created.");
     const { attendance } = await save("/api/attendance", attendanceInput);
     const sheet = await stored("attendances", attendance._id);
     fields(sheet, { classId, date: "2026-12-03T00:00:00.000Z" });
     fields(sheet.records[0], records[0]);
+    fields(sheet.records[1], records[1]);
+    fields(sheet.records[2], records[2]);
+    const partialUpdate = await request("/api/attendance", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...attendanceInput, records: [{ ...records[0], status: "absent" }] }),
+    });
+    assert.equal(partialUpdate.status, 201, "Partial updates should preserve saved students that were not submitted.");
+    const afterPartialUpdate = await stored("attendances", attendance._id);
+    assert.equal(afterPartialUpdate.records.length, 3, "Partial update removed a previously saved student.");
+    fields(afterPartialUpdate.records.find(record => String(record.studentId) === studentId), {
+      ...records[0], status: "absent",
+    });
+    fields(afterPartialUpdate.records.find(record => String(record.studentId) === classmate.student._id), records[1]);
+    fields(afterPartialUpdate.records.find(record => String(record.studentId) === noGenderStudent.student._id), records[2]);
+    const emptyAttendance = await request("/api/attendance", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ classId, date: "2026-12-03", records: [] }),
+    });
+    assert.equal(emptyAttendance.status, 400, "An empty sheet must not overwrite saved attendance.");
+    const afterEmptyUpdate = await stored("attendances", attendance._id);
+    assert.equal(afterEmptyUpdate.records.length, 3, "Empty update removed saved students.");
+    fields(afterEmptyUpdate.records.find(record => String(record.studentId) === studentId), {
+      ...records[0], status: "absent",
+    });
+    fields(afterEmptyUpdate.records.find(record => String(record.studentId) === classmate.student._id), records[1]);
+    fields(afterEmptyUpdate.records.find(record => String(record.studentId) === noGenderStudent.student._id), records[2]);
     const registers = await request("/api/attendance?view=day&date=2026-12-03", { headers: { cookie } });
     assert.equal(registers.status, 200);
     const dailyClass = (await registers.json()).classes.find(entry => entry.classId === classId);
-    fields(dailyClass, { marked: true, total: 1, absent: 0 });
+    fields(dailyClass, { marked: true, total: 3, absent: 1 });
 
     const noticeInput = { title: "Audit Notice", body: "Parent meeting at 10 AM.", audience: "class",
       classId, priority: "high", publishDate: "2026-12-03", expiryDate: "2026-12-07" };

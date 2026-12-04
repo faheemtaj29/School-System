@@ -85,7 +85,7 @@ npm run local:build
 npm run local:start
 ```
 
-Open [http://127.0.0.1:3002](http://127.0.0.1:3002). Keep the server terminal open. Run `local:build` again after changing the application code, then restart `local:start`. This preview binds to the same computer only; school network access should be configured separately with TLS and access controls.
+Open [http://127.0.0.1:3003](http://127.0.0.1:3003). Keep the server terminal open. This preview uses a separate `<database>-preview` MongoDB database on the local development MongoDB service (port 27017). It refuses web port 3002 and MongoDB port 27019, which belong to the installed school server. Run `local:build` again after changing the application code, then restart `local:start`. The preview binds to the same computer only; school network access should be configured separately with TLS and access controls.
 
 ## Suggested data order
 
