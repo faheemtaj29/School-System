@@ -13,18 +13,25 @@ const repository = "faheemtaj29/School-System";
 const allowed = new Set(["api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"]);
 const version = /^(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})$/;
 
-async function download(url, signal, allowMissing = false) {
+async function download(url, signal, allowMissing = false, fetcher = fetch) {
   for (let count = 0; count < 5; count++) {
     if (url.protocol !== "https:" || !allowed.has(url.host) || url.username || url.password) {
       throw new Error("Unexpected GitHub download host.");
     }
-    const response = await fetch(url, {
+    const response = await fetcher(url, {
       redirect: "manual", signal, headers: { "User-Agent": "Sabaq-School-Server", Accept: "application/vnd.github+json, */*" },
     });
     if (response.ok) return response;
     if (allowMissing && response.status === 404) {
       await response.body?.cancel();
       return null;
+    }
+    // GitHub's unauthenticated API is limited per public IP. Resolve the latest
+    // published tag through GitHub's normal release page when that API is throttled.
+    if ([403, 429].includes(response.status) && url.host === "api.github.com" && url.pathname.endsWith("/releases/latest")) {
+      await response.body?.cancel();
+      url = new URL(`https://github.com/${repository}/releases/latest`);
+      continue;
     }
     if (![301, 302, 303, 307, 308].includes(response.status) || !response.headers.get("location")) {
       throw new Error(`GitHub returned HTTP ${response.status}.`);
@@ -33,6 +40,38 @@ async function download(url, signal, allowMissing = false) {
     url = new URL(response.headers.get("location"), url);
   }
   throw new Error("Too many GitHub redirects.");
+}
+
+function validVersion(tag) {
+  return typeof tag === "string" && tag.startsWith("v") && version.test(tag.slice(1)) ? tag.slice(1) : "";
+}
+
+async function latestRelease(fetcher = fetch) {
+  const response = await download(new URL(`https://api.github.com/repos/${repository}/releases/latest`), AbortSignal.timeout(20_000), true, fetcher);
+  if (!response) return "";
+
+  // A 403/429 API response is resolved through /releases/latest, which redirects
+  // to the stable release's versioned tag page. Its final URL is the release tag.
+  const pageTag = new URL(response.url).pathname.match(/^\/faheemtaj29\/School-System\/releases\/tag\/(v[^/]+)$/i)?.[1];
+  if (pageTag) {
+    const pageVersion = validVersion(pageTag);
+    if (!pageVersion) throw new Error("GitHub latest release page does not use a stable vMAJOR.MINOR.PATCH tag.");
+    return pageVersion;
+  }
+
+  const chunks = [];
+  await pipeline(Readable.fromWeb(response.body), limit(2 * 1024 * 1024), async (source) => {
+    for await (const chunk of source) chunks.push(chunk);
+  });
+  const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  const tag = result.tag_name;
+  if (result.draft || result.prerelease || !validVersion(tag)) {
+    throw new Error("Latest GitHub release does not use a stable vMAJOR.MINOR.PATCH tag.");
+  }
+  for (const name of ["school-update.json", "school-update.sig", "school-update.zip"]) {
+    if (!result.assets?.some((asset) => asset.name === name)) throw new Error(`GitHub release is missing ${name}.`);
+  }
+  return tag.slice(1);
 }
 
 function limit(maximum) {
@@ -81,23 +120,10 @@ async function saveAsset(folder, release, name, maximum, timeout, progressFile) 
 }
 
 const [action, folder, release, bytes, progressFile] = process.argv.slice(2);
-try {
+if (action) try {
   if (action === "latest") {
-    const response = await download(new URL(`https://api.github.com/repos/${repository}/releases/latest`), AbortSignal.timeout(20_000), true);
-    if (!response) process.exit(0);
-    const chunks = [];
-    await pipeline(Readable.fromWeb(response.body), limit(2 * 1024 * 1024), async (source) => {
-      for await (const chunk of source) chunks.push(chunk);
-    });
-    const result = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-    const tag = result.tag_name;
-    if (result.draft || result.prerelease || typeof tag !== "string" || !tag.startsWith("v") || !version.test(tag.slice(1))) {
-      throw new Error("Latest GitHub release does not use a stable vMAJOR.MINOR.PATCH tag.");
-    }
-    for (const name of ["school-update.json", "school-update.sig", "school-update.zip"]) {
-      if (!result.assets.some((asset) => asset.name === name)) throw new Error(`GitHub release is missing ${name}.`);
-    }
-    console.log(tag.slice(1));
+    const latest = await latestRelease();
+    if (latest) console.log(latest);
   } else if (action === "metadata") {
     await Promise.all([
       saveAsset(folder, release, "school-update.json", 16 * 1024, 30_000),
@@ -118,3 +144,5 @@ try {
   console.error(code ? `${detail} (${code})` : detail);
   process.exitCode = 1;
 }
+
+export { latestRelease };

@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.3.5",
+    "publishedAt": "2026-12-04T14:55:03Z",
+    "feature": "Software Update now discovers the latest stable release through GitHub's public release page when the releases API is temporarily throttled.",
+    "bugFixes": [
+      "Temporary GitHub API HTTP 403/429 responses no longer stop automatic update checks when the public release page is reachable."
+    ]
+  },
+  {
     "version": "0.3.4",
     "publishedAt": "2026-12-04T13:40:04Z",
     "feature": "Parent messaging can send PDF attachments by email, and class setup history shows readable subject and teacher names. Local preview now uses an isolated database and port.",
