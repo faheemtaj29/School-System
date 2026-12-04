@@ -98,7 +98,7 @@ export default function AttendancePage() {
       .then(async response => {
         const data = await response.json();
         if (!response.ok) throw new Error(data.error || "Cannot load daily attendance");
-        if (!controller.signal.aborted) setDayReview({ date, classes: data.classes });
+        if (!controller.signal.aborted) setDayReview({ date, classes: Array.isArray(data.classes) ? data.classes : [] });
       })
       .catch(error => {
         if (!controller.signal.aborted) setDayReview({ date, classes: [], error: error.message });
@@ -439,7 +439,7 @@ export default function AttendancePage() {
           <div className="alert err" role="alert">{dayReview.error}</div>
         ) : (
           <ul>
-            {dayReview.classes.map(cls => (
+            {(dayReview.classes || []).map(cls => (
               <li key={cls.classId}>
                 <button type="button" className="link-btn" onClick={() => setClassId(cls.classId)}>
                   {cls.name} {cls.section}

@@ -1,10 +1,10 @@
 [
   {
-    "version": "0.3.1",
-    "publishedAt": "2026-12-04T06:47:22Z",
-    "feature": "Attendance recovery keeps the class workspace usable during transient history or approved-leave failures and preserves saved roll-call rows.",
+    "version": "0.3.2",
+    "publishedAt": "2026-12-04T07:22:18Z",
+    "feature": "Attendance daily review recovers safely when register data is incomplete and keeps roll-call editing usable.",
     "bugFixes": [
-      "Daily register review no longer pushes the roll-call form out of view, saved sheets reopen safely, deleted student references cannot blank the page, and save failures are shown without losing the sheet."
+      "Daily register review no longer throws when classes data is missing; invalid daily data renders an empty list and existing roll-call state is preserved."
     ]
   },
   {
