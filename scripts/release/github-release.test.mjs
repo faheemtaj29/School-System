@@ -38,6 +38,23 @@ test("interrupted and truncated packages are removed and a fresh retry succeeds"
   } finally { await rm(folder, { recursive: true, force: true }); }
 });
 
+test("package download retries a transient connection interruption", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "sabaq-download-retry-"));
+  let calls = 0;
+  try {
+    await saveAsset(folder, "0.3.6", "school-update.zip", 4, 1000, undefined, async () => {
+      calls += 1;
+      if (calls === 1) return {
+        ok: true,
+        body: Readable.toWeb(Readable.from((async function* () { yield Buffer.from("ab"); throw new Error("connection interrupted"); })())),
+      };
+      return response({ body: "abcd" });
+    });
+    assert.equal(calls, 2);
+    assert.equal(await readFile(path.join(folder, "school-update.zip"), "utf8"), "abcd");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
 test("failed exclusive download preserves an existing asset", async () => {
   const folder = await mkdtemp(path.join(tmpdir(), "sabaq-download-"));
   const file = path.join(folder, "school-update.zip");

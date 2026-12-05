@@ -3,6 +3,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 // Downloads the signed GitHub release assets for the Windows updater.
 //   latest
@@ -106,31 +107,39 @@ function progressReporter(file, total) {
 async function saveAsset(folder, release, name, maximum, timeout, progressFile, fetcher = fetch) {
   if (!version.test(release)) throw new Error("Invalid GitHub release version.");
   const url = new URL(`https://github.com/${repository}/releases/download/v${release}/${name}`);
-  const response = await download(url, AbortSignal.timeout(timeout), false, fetcher);
-  const report = progressReporter(progressFile, maximum);
-  let received = 0;
-  const counter = new Transform({
-    transform(chunk, _encoding, callback) {
-      received += chunk.length;
-      report?.(received);
-      callback(null, chunk);
-    },
-  });
   const destination = path.join(folder, name);
-  const output = createWriteStream(destination, { flags: "wx" });
-  let created = false;
-  output.once("open", () => { created = true; });
-  try {
-    await pipeline(Readable.fromWeb(response.body), limit(maximum), counter, output);
-    if (name === "school-update.zip" && received !== maximum) {
-      throw new Error(`Incomplete GitHub package: received ${received} of ${maximum} bytes.`);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const report = progressReporter(progressFile, maximum);
+    let received = 0;
+    let created = false;
+    try {
+      const response = await download(url, AbortSignal.timeout(timeout), false, fetcher);
+      const counter = new Transform({
+        transform(chunk, _encoding, callback) {
+          received += chunk.length;
+          report?.(received);
+          callback(null, chunk);
+        },
+      });
+      const output = createWriteStream(destination, { flags: "wx" });
+      output.once("open", () => { created = true; });
+      await pipeline(Readable.fromWeb(response.body), limit(maximum), counter, output);
+      if (name === "school-update.zip" && received !== maximum) {
+        throw new Error(`Incomplete GitHub package: received ${received} of ${maximum} bytes.`);
+      }
+      report?.(received);
+      return;
+    } catch (error) {
+      // Remove only a partial file created by this attempt. Never remove a
+      // pre-existing asset when the exclusive open fails.
+      if (created) await rm(destination, { force: true });
+      if (progressFile) report?.(0);
+      const message = error instanceof Error ? error.message : String(error);
+      const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+      const permanent = code === "EEXIST" || /Unexpected GitHub download host|Invalid GitHub release|GitHub returned HTTP (400|401|404)|exceeded its expected size/i.test(message);
+      if (permanent || attempt === 3) throw error;
+      await delay(attempt * 750);
     }
-    report?.(received);
-  } catch (error) {
-    // Remove only a partial file created by this attempt. Never remove a
-    // pre-existing asset when the exclusive open fails.
-    if (created) await rm(destination, { force: true });
-    throw error;
   }
 }
 

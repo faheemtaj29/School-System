@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.3.7",
+    "publishedAt": "2026-12-05T03:56:32Z",
+    "feature": "Software Update now retries interrupted package downloads automatically.",
+    "bugFixes": [
+      "Transient GitHub asset download failures retry up to three times, partial files are removed, and progress restarts accurately.",
+      "Truncated update packages are rejected before integrity verification and installation."
+    ]
+  },
+  {
     "version": "0.3.6",
     "publishedAt": "2026-12-05T03:12:02Z",
     "feature": "Distance Learning now supports saved timed quizzes, course-linked homework and student lesson progress; interactive lesson packs cover 8 packs and 40 lessons.",
