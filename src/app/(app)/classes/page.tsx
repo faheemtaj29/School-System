@@ -64,6 +64,8 @@ export default function ClassesPage() {
   const [promoteClass, setPromoteClass] = useState<ClassItem | null>(null);
   const [promoteTarget, setPromoteTarget] = useState("");
   const [promoteMsg, setPromoteMsg] = useState("");
+  const [selectedStudents, setSelectedStudents] = useState<string[]>([]);
+  const sourceStudents = students.filter(student => idOf(student.classId) === promoteClass?._id);
   const [promoting, setPromoting] = useState(false);
 
   const load = useCallback(async () => {
@@ -126,20 +128,26 @@ export default function ClassesPage() {
     else { const d = await res.json(); alert(d.error || "Could not activate"); }
   }
 
-  async function promoteAll() {
-    if (!promoteClass || !promoteTarget) return;
+  async function promoteSelected() {
+    if (!promoteClass || !promoteTarget || !selectedStudents.length) return;
     setPromoting(true);
     setPromoteMsg("");
-    const res = await fetch("/api/students", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ kind: "promote-all", fromClassId: promoteClass._id, toClassId: promoteTarget }),
-    });
-    const data = await res.json();
-    setPromoting(false);
-    if (!res.ok) { setPromoteMsg(data.error || "Promotion failed"); return; }
-    setPromoteMsg(`Done: ${data.promoted} student(s) moved from ${data.from} → ${data.to}`);
-    load();
+    try {
+      const res = await fetch("/api/students", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ kind: "promote-all", fromClassId: promoteClass._id, toClassId: promoteTarget, studentIds: selectedStudents }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Promotion failed");
+      setPromoteMsg("Done: " + data.promoted + " student(s) moved from " + data.from + " → " + data.to);
+      setSelectedStudents([]);
+      void load();
+    } catch (cause) {
+      setPromoteMsg(cause instanceof Error ? cause.message : "Promotion failed");
+    } finally {
+      setPromoting(false);
+    }
   }
 
   useEffect(() => {
@@ -472,12 +480,25 @@ export default function ClassesPage() {
           }}>
             <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 6 }}>Promote Students</div>
             <div style={{ fontSize: 13, color: "var(--text-dim)", marginBottom: 18 }}>
-              Move all students from <b>{promoteClass.name}-{promoteClass.section}</b> ({promoteClass.academicYear}) to a new class.
+              Move selected students from <b>{promoteClass.name}-{promoteClass.section}</b> ({promoteClass.academicYear}) to a new class.
               Names, admission numbers, and roll numbers stay unchanged.
             </div>
             <div style={{ marginBottom: 4, fontSize: 12, fontWeight: 600 }}>Students in this class</div>
             <div style={{ fontSize: 13, marginBottom: 16 }}>
-              {students.filter((s) => idOf(s.classId) === promoteClass._id).length} student(s)
+              <button type="button" className="btn-ghost" disabled={promoting || !sourceStudents.length} onClick={() =>
+                setSelectedStudents(selectedStudents.length === sourceStudents.length ? [] : sourceStudents.map(student => student._id))
+              }>{selectedStudents.length === sourceStudents.length && sourceStudents.length ? "Clear selection" : "Select all"}</button>
+              <span> {selectedStudents.length} selected</span>
+              <div style={{ maxHeight: 180, overflowY: "auto", marginTop: 8 }}>
+                {sourceStudents.map(student => (
+                  <label key={student._id} style={{ display: "block" }}>
+                    <input type="checkbox" disabled={promoting} checked={selectedStudents.includes(student._id)}
+                      onChange={event => setSelectedStudents(previous => event.target.checked
+                        ? [...previous, student._id] : previous.filter(id => id !== student._id))} />
+                    {" "}{student.firstName} {student.lastName} · {student.admissionNo}
+                  </label>
+                ))}
+              </div>
             </div>
             <label style={{ display: "flex", flexDirection: "column", gap: 6, fontSize: 13, marginBottom: 16 }}>
               Target Class (promote to)
@@ -497,8 +518,8 @@ export default function ClassesPage() {
               <button type="button" className="btn-dark" onClick={() => { setPromoteClass(null); setPromoteTarget(""); setPromoteMsg(""); }}>
                 Cancel
               </button>
-              <button type="button" className="btn-primary" disabled={!promoteTarget || promoting} onClick={promoteAll}>
-                {promoting ? "Promoting…" : "Promote All Students"}
+              <button type="button" className="btn-primary" disabled={!promoteTarget || !selectedStudents.length || promoting} onClick={promoteSelected}>
+                {promoting ? "Promoting…" : "Promote Selected Students"}
               </button>
             </div>
           </div>
@@ -601,7 +622,7 @@ export default function ClassesPage() {
                       <button
                         type="button"
                         className="link-btn"
-                        onClick={() => { setPromoteClass(c); setPromoteTarget(""); setPromoteMsg(""); }}
+                        onClick={() => { setPromoteClass(c); setPromoteTarget(""); setPromoteMsg(""); setSelectedStudents([]); }}
                       >
                         Promote
                       </button>

@@ -928,10 +928,15 @@ export function QbVoucher({
                   onAdd={(typed) => setAdding({ kind: "payee", typed })}
                   addLabel={isPayment ? "Add supplier / payee" : "Add customer / payer"}
                 />
-                {isReceipt ? (
-                  <small style={{ display: "block", marginTop: 4, color: "var(--text-dim)" }}>
-                    Receiving student fees? Use <a href="/fees" target="_blank" rel="noreferrer">Fees → Family payment</a>: one receipt for all of a parent&apos;s children, posted here automatically in the cash or bank book.
-                  </small>
+                {isReceipt && !editId ? (
+                  <div style={{ marginTop: 8 }}>
+                    <a className="btn-ghost" href={"/fees?collect=" + (usesBank ? "bank" : "cash")} target="_blank" rel="noopener">
+                      Receive student fee ({usesBank ? "Bank" : "Cash"})
+                    </a>
+                    <small style={{ display: "block", marginTop: 4, color: "var(--text-dim)" }}>
+                      Opens Family Payment to apply the receipt to student challans using the configured fee collection account.
+                    </small>
+                  </div>
                 ) : null}
               </div>
             ) : null}

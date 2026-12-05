@@ -371,6 +371,7 @@ export const studentService = {
 
   /** Move every student in fromClassId to toClassId. Roll numbers unchanged. */
   async promoteAll(input: PromoteAllInput, actor?: HistoryActor) {
+    if (input.fromClassId === input.toClassId) throw new ServiceError("VALIDATION", "Choose a different target class", 400);
     await dbConnect();
     const [fromClass, toClass] = await Promise.all([
       ClassModel.findById(input.fromClassId).lean(),
@@ -379,9 +380,14 @@ export const studentService = {
     if (!fromClass) throw new ServiceError("NOT_FOUND", "Source class not found", 404);
     if (!toClass) throw new ServiceError("NOT_FOUND", "Target class not found", 404);
 
-    const students = await Student.find({ classId: input.fromClassId })
+    const selected = input.studentIds ? [...new Set(input.studentIds.map(id => id.toLowerCase()))] : undefined;
+    const students = await Student.find({ classId: input.fromClassId, ...(selected ? { _id: { $in: selected } } : {}) })
       .select("_id admissionNo firstName lastName rollNumber branchCode status")
       .lean();
+    if (selected && students.length !== selected.length) {
+      throw new ServiceError("CONFLICT", "Some selected students are no longer in this class. Refresh the list and select again.", 409);
+    }
+    if (!students.length) throw new ServiceError("VALIDATION", "No students to promote", 400);
     const result = await Student.bulkWrite(
       students.map((student) => ({
         updateOne: {

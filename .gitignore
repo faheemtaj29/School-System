@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /.next-preview/
+/.next-release-*/
 /.next-rc036/
 /.next-local-prod/
 /.next-production/

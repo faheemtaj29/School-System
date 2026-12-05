@@ -1,5 +1,20 @@
 [
   {
+    "version": "0.3.9",
+    "publishedAt": "2026-12-05T07:57:19Z",
+    "feature": "Inventory adds six detailed reports with branch filters, date filters for posted movements, print and CSV. Admins can generate editable payroll drafts monthly, review fee and payroll run history, and promote one or more selected students.",
+    "bugFixes": [
+      "Inventory Reports previously showed summary counts only. Stock on Hand, Low Stock and Reorder, Stock Valuation, Purchases/Sales/Returns, Transfers/Adjustments and Slow-Moving Stock now have detailed tables. Product rows open the existing Stock Ledger; voucher rows open the source voucher.",
+      "Monthly fee generation now records automatic and manual runs, including created challans, already billed students and failed classes. View month opens the matching challans in the existing fee editor. Family Payment now confirms the children, shows dues and the advance total before saving, and lists actual allocations by child and challan on the receipt screen.",
+      "HR Payroll now supports an optional generation day and a monthly run history. New generated payslips start as editable drafts, and an existing employee/month payslip is skipped.",
+      "Classes now supports student-by-student selection or Select all before promotion. The server verifies that each selected student is still in the source class and records their placement history.",
+      "Interactive Lessons now reads saved syllabus topics as text, so the Topic dropdown shows their names and removes duplicate choices.",
+      "Student Leave approval moves from HR to Attendance and continues to use the existing requests and approval permissions.",
+      "The Careers & Vacancies admin header now follows the theme selected in Settings instead of using fixed green colors.",
+      "Accounting Party Ledger now has a student search. Receivables Aging opens the same Student Fee Ledger from student names. Cash and Bank Receipt forms open Family Payment with the corresponding method selected so fee receipts stay linked to student challans."
+    ]
+  },
+  {
     "version": "0.3.8",
     "publishedAt": "2026-12-05T06:04:00Z",
     "feature": "Student admission supports both class-wise automatic roll numbers and manual roll-number entry, with an auto-number preview when a class is selected.",

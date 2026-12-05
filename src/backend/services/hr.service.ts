@@ -12,6 +12,9 @@ import { letterhead } from "@/backend/lib/letterhead";
 import { Teacher } from "@/backend/models/Teacher";
 import { Staff } from "@/backend/models/Staff";
 import { Voucher } from "@/backend/models/Accounting";
+import { Settings } from "@/backend/models/Settings";
+import { AuditEvent } from "@/backend/models/Platform";
+import { recordAudit } from "@/backend/lib/audit";
 
 type LeaveInput = z.infer<typeof leaveSchema>;
 type PayslipInput = z.infer<typeof payslipSchema>;
@@ -288,7 +291,49 @@ export const hrService = {
    * from their salary structure, with approved unpaid leave taken off pro rata.
    * Staff who already have a payslip for the month are left alone.
    */
-  async generateMonth(month: string, branchCode?: string | null) {
+  async payrollAutomation() {
+    await dbConnect();
+    const [settings, runs] = await Promise.all([
+      Settings.findOne().select("autoMonthlyPayroll payrollGenerateDay lastAutoPayrollMonth").lean(),
+      AuditEvent.find({ entity: "hr:payroll-run" }).select("after createdAt").sort({ createdAt: -1 }).limit(24).lean(),
+    ]);
+    return {
+      enabled: Boolean(settings?.autoMonthlyPayroll),
+      day: settings?.payrollGenerateDay ?? 28,
+      lastMonth: settings?.lastAutoPayrollMonth ?? null,
+      runs: runs.map(run => ({ id: String(run._id), at: run.createdAt, ...run.after })),
+    };
+  },
+
+  async savePayrollAutomation(enabled: boolean, day: number) {
+    await dbConnect();
+    await Settings.updateOne({}, { $set: { autoMonthlyPayroll: enabled, payrollGenerateDay: day } }, { upsert: true });
+    return this.payrollAutomation();
+  },
+
+  async runAutoPayrollIfDue(now = new Date()) {
+    await dbConnect();
+    const settings = await Settings.findOne().select("autoMonthlyPayroll payrollGenerateDay lastAutoPayrollMonth").lean();
+    if (!settings?.autoMonthlyPayroll || now.getDate() < (settings.payrollGenerateDay ?? 28)) return;
+    const month = String(now.getFullYear()) + "-" + String(now.getMonth() + 1).padStart(2, "0");
+    const claim = await Settings.findOneAndUpdate({
+      _id: settings._id,
+      autoMonthlyPayroll: true,
+      lastAutoPayrollMonth: { $ne: month },
+      $or: [{ payrollClaimAt: { $exists: false } }, { payrollClaimAt: { $lt: new Date(now.getTime() - 55 * 60_000) } }],
+    }, { $set: { payrollClaimAt: now } });
+    if (!claim) return;
+    try {
+      const result = await this.generateMonth(month, null, { automatic: true });
+      if (!result.failed.length) {
+        await Settings.updateOne({ _id: settings._id, payrollClaimAt: now }, { $set: { lastAutoPayrollMonth: month } });
+      }
+    } finally {
+      await Settings.updateOne({ _id: settings._id, payrollClaimAt: now }, { $unset: { payrollClaimAt: 1 } });
+    }
+  },
+
+  async generateMonth(month: string, branchCode?: string | null, options?: { automatic?: boolean; actor?: SessionUser }) {
     await dbConnect();
     const [y, m] = month.split("-").map(Number);
     const start = new Date(y, m - 1, 1);
@@ -315,13 +360,14 @@ export const hrService = {
     }
 
     const created: string[] = [];
+    let skipped = 0;
     const failed: { name: string; error: string }[] = [];
     const staff = [
       ...teachers.map((t: Record<string, unknown>) => ({ ...t, employeeModel: "Teacher" as const })),
       ...campusStaff.map((t: Record<string, unknown>) => ({ ...t, employeeModel: "Staff" as const })),
     ] as ((typeof teachers)[number] & { employeeModel: "Teacher" | "Staff" })[];
     for (const t of staff) {
-      if (done.has(String(t._id))) continue;
+      if (done.has(String(t._id))) { skipped++; continue; }
       const heads: { head: string; kind: string; amount: number }[] = t.salaryHeads || [];
       const parsed = payslipSchema.safeParse({
         teacherId: String(t._id),
@@ -334,7 +380,7 @@ export const hrService = {
         workingDays: daysInMonth,
         unpaidDays: unpaidByTeacher.get(String(t._id)) || 0,
         paymentMethod: t.paymentMethod || (t.bankAccount ? "bank" : "cash"),
-        status: "pending",
+        status: "draft",
         branchCode: t.branchCode,
       });
       const name = `${t.firstName} ${t.lastName}`;
@@ -346,10 +392,19 @@ export const hrService = {
         await this.createPayslip(parsed.data);
         created.push(name);
       } catch (e) {
-        failed.push({ name, error: (e as Error).message });
+        if (e instanceof ServiceError && e.code === "CONFLICT" && await Payslip.exists({ teacherId: t._id, month })) skipped++;
+        else failed.push({ name, error: (e as Error).message });
       }
     }
-    return { month, created: created.length, skipped: done.size, failed, names: created };
+    await recordAudit({
+      module: "hr",
+      action: "generated",
+      entity: "payroll-run",
+      summary: "Generated draft payroll for " + month,
+      actor: options?.actor,
+      details: { month, automatic: Boolean(options?.automatic), created: created.length, skipped, failed: failed.length },
+    });
+    return { month, created: created.length, skipped, failed, names: created };
   },
 
   /** Everything the printed salary slip needs: employee, itemised pay, year-to-date and letterhead. */

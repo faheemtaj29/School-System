@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { StudentLeaveReview } from "@/components/students/StudentLeaveReview";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, Field, Hero, NameCell, PaginationControls, Panel, inputClass } from "@/components/ui";
 import { CheckCalendarIcon } from "@/components/Icons";
@@ -32,6 +33,7 @@ const options: { value: Status; short: string; cls: string }[] = [
 ];
 
 export default function AttendancePage() {
+  const [canReviewLeave, setCanReviewLeave] = useState(false);
   const [classes, setClasses] = useState<ClassItem[]>([]);
   const [students, setStudents] = useState<StudentItem[]>([]);
   const [history, setHistory] = useState<AttendanceItem[]>([]);
@@ -54,6 +56,15 @@ export default function AttendancePage() {
   const [classHistoryPage, setClassHistoryPage] = useState(1);
   const [alertsOn, setAlertsOn] = useState(true);
   const [dayReview, setDayReview] = useState<{ date: string; classes: DayClass[]; error?: string }>();
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/auth/me", { signal: controller.signal })
+      .then(safeJson)
+      .then(data => { if (!controller.signal.aborted) setCanReviewLeave(data.user?.role === "admin"); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   useEffect(() => {
     // Settings → Notifications → "WhatsApp attendance alerts"
@@ -302,6 +313,8 @@ export default function AttendancePage() {
         </div>
       ) : null}
 
+      {canReviewLeave ? <a className="btn-ghost" href="#student-leave">Student Leave Requests</a> : null}
+
       <form onSubmit={onSubmit}>
         <Panel title="Daily Roll Call" meta={records.length ? `${presentCount}/${records.length} PRESENT${unmarkedCount ? ` · ${unmarkedCount} UNMARKED` : ""}` : undefined}>
           {classId && records.length ? (
@@ -433,6 +446,8 @@ export default function AttendancePage() {
           </div>
         </Panel>
       </form>
+
+      {canReviewLeave ? <StudentLeaveReview /> : null}
 
       <Panel title="Daily register review">
         {dayReview?.date !== date ? <p>Loading registers…</p> : dayReview.error ? (

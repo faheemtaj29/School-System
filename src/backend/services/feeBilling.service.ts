@@ -10,6 +10,7 @@ import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
 import { Fee, type IFeePayment } from "@/backend/models/Fee";
 import { LedgerEntry } from "@/backend/models/Ledger";
+import { AuditEvent } from "@/backend/models/Platform";
 import { Settings } from "@/backend/models/Settings";
 import { Student } from "@/backend/models/Student";
 import { allocateCode } from "@/backend/services/numbering.service";
@@ -181,8 +182,27 @@ export const feeBillingService = {
     return this.structure();
   },
 
+  async monthlyRunHistory() {
+    await dbConnect();
+    const events = await AuditEvent.find({ entity: "fees:monthly-run" })
+      .sort({ createdAt: -1, _id: -1 })
+      .limit(30)
+      .select("after actorName createdAt")
+      .lean();
+    return events.map(event => ({
+      id: String(event._id),
+      runAt: event.createdAt,
+      actorName: event.actorName,
+      month: event.after?.month,
+      source: event.after?.source,
+      created: event.after?.created,
+      skipped: event.after?.skipped,
+      failedClasses: event.after?.failedClasses,
+    }));
+  },
+
   /** Raise this month's challan for every active student of each class that has a fee structure. */
-  async generateMonth(month: string, classIds?: string[]) {
+  async generateMonth(month: string, classIds?: string[], options?: { automatic?: boolean; actor?: SessionUser }) {
     await dbConnect();
     const settings = await Settings.findOne().select("feeDueDay").lean();
     const [y, m] = month.split("-").map(Number);
@@ -236,6 +256,21 @@ export const feeBillingService = {
         });
       }
     }
+    await recordAudit({
+      module: "fees",
+      entity: "monthly-run",
+      entityId: issueBatch,
+      action: "generate",
+      summary: "Monthly fee generation for " + month,
+      actor: options?.actor,
+      details: {
+        month,
+        source: options?.automatic ? "automatic" : "manual",
+        created,
+        skipped,
+        failedClasses: results.filter(result => result.note).map(result => result.classLabel),
+      },
+    });
     return { month, monthLabel: monthLabel(month), dueDate, classes: results, created, skipped, billedAmount: round(billed), issueBatch };
   },
 
@@ -256,7 +291,7 @@ export const feeBillingService = {
     );
     if (!claimed) return null;
     try {
-      const result = await this.generateMonth(month);
+      const result = await this.generateMonth(month, undefined, { automatic: true });
       if (result.classes.some((item) => "note" in item)) {
         // Some classes failed even though the whole-school run returned a partial result.
         // Release the claim so the next request can retry; already-created challans are skipped.

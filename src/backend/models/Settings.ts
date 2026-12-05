@@ -75,6 +75,10 @@ export interface ISettings {
   autoMonthlyFees?: boolean;
   feeGenerateDay?: number;
   lastAutoFeeMonth?: string;
+  autoMonthlyPayroll?: boolean;
+  payrollGenerateDay?: number;
+  lastAutoPayrollMonth?: string;
+  payrollClaimAt?: Date;
   address?: string;
   phone?: string;
   email?: string;
@@ -184,6 +188,10 @@ const SettingsSchema = new Schema<ISettings>(
     autoMonthlyFees: { type: Boolean, default: false },
     feeGenerateDay: { type: Number, default: 1, min: 1, max: 28 },
     lastAutoFeeMonth: { type: String, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
+    autoMonthlyPayroll: { type: Boolean, default: false },
+    payrollGenerateDay: { type: Number, default: 28, min: 1, max: 28 },
+    lastAutoPayrollMonth: { type: String },
+    payrollClaimAt: Date,
     address: String,
     phone: String,
     email: String,

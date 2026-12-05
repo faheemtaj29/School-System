@@ -417,6 +417,33 @@ export const inventoryService = {
     return { total, low, out, stockValue: value[0]?.v ?? 0 };
   },
 
+  async reportVouchers(from: string, to: string, branch?: string | null) {
+    const parseDay = (text: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return NaN;
+      const date = new Date(text + "T00:00:00.000Z");
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === text ? date.getTime() : NaN;
+    };
+    const start = parseDay(from);
+    const end = parseDay(to);
+    const day = 86_400_000;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start || end - start >= 366 * day) {
+      throw new ServiceError("VALIDATION", "Choose a valid report period of up to 366 days.", 400);
+    }
+    await dbConnect();
+    const code = branch?.trim().toUpperCase();
+    const vouchers = await StockVoucher.find({
+      status: "posted",
+      date: { $gte: new Date(start), $lt: new Date(end + day) },
+      ...(code ? { $or: [{ branchCode: code }, { toBranchCode: code }] } : {}),
+    })
+      .select("number voucherType date branchCode toBranchCode partyName grandTotal items.itemId items.quantity")
+      .sort({ date: -1, _id: -1 })
+      .limit(5001)
+      .lean();
+    if (vouchers.length > 5000) throw new ServiceError("VALIDATION", "More than 5,000 vouchers match. Choose a shorter period.", 400);
+    return vouchers;
+  },
+
   async vouchers(filters: {
     type?: string | null;
     status?: string | null;

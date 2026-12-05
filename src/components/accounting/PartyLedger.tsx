@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState, Panel, inputClass } from "@/components/ui";
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
 import { Picker } from "./QbVoucher";
 
 type Branch = { code: string; name: string };
+type StudentOption = { _id: string; firstName: string; lastName: string; admissionNo: string };
 type AccountRow = { code: string; name: string; group: string; bankName: string; accountNumber: string };
 type Ledger = {
   account: { code: string; name: string };
@@ -28,6 +30,26 @@ function balanceText(n: number) {
 export function PartyLedger({ branches, defaultBranch }: { branches: Branch[]; defaultBranch: string }) {
   const now = new Date();
   const [branch, setBranch] = useState(defaultBranch);
+  const [studentOptions, setStudentOptions] = useState<StudentOption[] | null>(null);
+  const [studentId, setStudentId] = useState("");
+  const [studentLoading, setStudentLoading] = useState(false);
+  const [studentError, setStudentError] = useState("");
+
+  async function openStudentPicker() {
+    setStudentLoading(true);
+    setStudentError("");
+    try {
+      const response = await fetch("/api/students");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load students.");
+      setStudentOptions(data.students || []);
+    } catch (cause) {
+      setStudentError(cause instanceof Error ? cause.message : "Could not load students.");
+    } finally {
+      setStudentLoading(false);
+    }
+  }
+
   const [from, setFrom] = useState(toDateInput(new Date(now.getFullYear(), now.getMonth(), 1)));
   const [to, setTo] = useState(toDateInput(now));
   const [code, setCode] = useState("");
@@ -91,6 +113,32 @@ export function PartyLedger({ branches, defaultBranch }: { branches: Branch[]; d
 
   return (
     <Panel title="Party Ledger" meta={accountName ? accountName.toUpperCase() : "SEARCH AN ACCOUNT"}>
+      <div className="period-bar no-print">
+        {studentOptions === null ? (
+          <button type="button" className="btn-ghost" disabled={studentLoading} onClick={() => void openStudentPicker()}>
+            {studentLoading ? "Loading students…" : "Find student fee ledger"}
+          </button>
+        ) : (
+          <>
+            <label>
+              <span>Student fee ledger</span>
+              <Picker
+                value={studentId}
+                placeholder="Search name or admission number…"
+                options={studentOptions.map(student => ({
+                  value: student._id,
+                  code: student.admissionNo,
+                  label: [student.firstName, student.lastName].filter(Boolean).join(" "),
+                }))}
+                onChange={setStudentId}
+              />
+            </label>
+            {studentId ? <Link className="btn-dark" href={"/print/student-ledger?student=" + encodeURIComponent(studentId)} target="_blank" rel="noopener">Open student ledger</Link> : null}
+            {!studentOptions.length ? <p>No students available.</p> : null}
+          </>
+        )}
+        {studentError ? <p className="alert err" role="alert">{studentError}</p> : null}
+      </div>
       <div className="pl-filters no-print">
         <label>
           <span>Campus / project</span>

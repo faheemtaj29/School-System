@@ -2197,7 +2197,7 @@ export const accountingService = {
     };
     type Buckets = { current: number; d30: number; d60: number; d90: number; over90: number; total: number };
     const empty = (): Buckets => ({ current: 0, d30: 0, d60: 0, d90: 0, over90: 0, total: 0 });
-    const rows: (Buckets & { code: string; name: string; group: string; oldest: string | null })[] = [];
+    const rows: (Buckets & { code: string; name: string; group: string; oldest: string | null; studentId?: string })[] = [];
 
     const accounts = await Account.find({
       isPosting: true,
@@ -2276,7 +2276,7 @@ export const accountingService = {
         .populate("studentId", "firstName lastName admissionNo")
         .sort({ dueDate: 1 })
         .lean();
-      const students = new Map<string, Buckets & { code: string; name: string; oldest: string | null }>();
+      const students = new Map<string, Buckets & { code: string; name: string; oldest: string | null; studentId?: string }>();
       for (const f of fees) {
         const due = (f.amount || 0) - (f.paidAmount || 0);
         if (due <= 0.004) continue;
@@ -2286,6 +2286,7 @@ export const accountingService = {
           students.set(key, {
             ...empty(),
             code: s?.admissionNo || "",
+            studentId: s ? key : undefined,
             name: s ? `${s.firstName ?? ""} ${s.lastName ?? ""}`.trim() : "Removed student",
             oldest: f.dueDate ? new Date(f.dueDate).toISOString() : null,
           });

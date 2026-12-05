@@ -22,6 +22,7 @@ import {
 } from "@/components/ui";
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
 import { QbStockVoucher, type StockType } from "@/components/inventory/QbStockVoucher";
+import { InventoryReports } from "@/components/inventory/InventoryReports";
 import { StockLedger } from "@/components/inventory/StockLedger";
 import { DocFoot, DocumentSigns, SchoolHead } from "@/components/print/PrintShell";
 
@@ -423,7 +424,7 @@ export default function InventoryPage() {
 
   const load = useCallback(async () => {
     const query = new URLSearchParams();
-    if (branch) query.set("branch", branch);
+    if (branch && navNode !== "inventory-reports") query.set("branch", branch);
     if (effectiveVoucherTypeFilter) query.set("type", effectiveVoucherTypeFilter);
     if (statusFilter) query.set("status", statusFilter);
     const [data, settings] = await Promise.all([
@@ -438,7 +439,7 @@ export default function InventoryPage() {
     const fallback = settings.settings?.defaultBranchCode || list[0]?.code || "MAIN";
     setVoucherForm((form) => (form.branchCode ? form : { ...form, branchCode: fallback }));
     setItemForm((form) => (form.branchCode ? form : { ...form, branchCode: fallback }));
-  }, [branch, effectiveVoucherTypeFilter, statusFilter]);
+  }, [branch, effectiveVoucherTypeFilter, navNode, statusFilter]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -1179,9 +1180,11 @@ export default function InventoryPage() {
 
       {activeTab === "vouchers" && navNode === "stock-ledger" ? (
         <StockLedger
+          key={searchParams.get("item") || "ledger"}
           items={items}
           branches={branches}
-          branch={branch}
+          initialItem={searchParams.get("item") || ""}
+          branch={searchParams.get("branch") || branch}
           onOpenVoucher={(id) => window.open(`/print/stock-voucher?id=${id}`, "_blank")}
         />
       ) : null}
@@ -1230,15 +1233,7 @@ export default function InventoryPage() {
       ) : null}
 
       {activeTab === "vouchers" && navNode === "inventory-reports" ? (
-        <Panel title="Inventory Reports" meta="SUMMARY">
-          <div className="pay-stat-row" style={{ marginTop: 4 }}>
-            <div className="pay-stat"><div className="tag">Products</div><div className="num">{stats.total}</div></div>
-            <div className="pay-stat"><div className="tag">Low Stock</div><div className="num" style={{ color: "#96650f" }}>{stats.low}</div></div>
-            <div className="pay-stat"><div className="tag">Out of Stock</div><div className="num" style={{ color: "var(--red)" }}>{stats.out}</div></div>
-            <div className="pay-stat"><div className="tag">Stock Value</div><div className="num">{cur} {formatNumber(stats.stockValue)}</div></div>
-            <div className="pay-stat"><div className="tag">Vouchers</div><div className="num">{vouchers.length}</div></div>
-          </div>
-        </Panel>
+        <InventoryReports items={items} branches={branches} currency={cur} />
       ) : null}
 
       {selected ? (

@@ -41,14 +41,16 @@ export function StockLedger({
   items,
   branches,
   branch: defaultBranch,
+  initialItem = "",
   onOpenVoucher,
 }: {
   items: ItemOption[];
   branches: Branch[];
   branch: string;
+  initialItem?: string;
   onOpenVoucher?: (id: string) => void;
 }) {
-  const [itemId, setItemId] = useState("");
+  const [itemId, setItemId] = useState(initialItem);
   const [branch, setBranch] = useState(defaultBranch);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

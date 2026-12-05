@@ -11,6 +11,17 @@ type Line = { head: string; amount: number };
 
 type StructureClass = { _id: string; classLabel: string; students: number; lines: Line[]; monthly: number };
 
+type MonthlyRun = {
+  id: string;
+  runAt: string;
+  actorName?: string;
+  month: string;
+  source: "automatic" | "manual";
+  created: number;
+  skipped: number;
+  failedClasses: string[];
+};
+
 type Structure = {
   settings: {
     autoMonthlyFees: boolean;
@@ -43,7 +54,32 @@ function ordinal(n: number) {
 const hint = { fontSize: 11.5, color: "var(--text-dim)", marginTop: 4 } as const;
 
 /** Monthly fee structure per class + automatic monthly billing. */
-export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) {
+export function FeeStructurePanel({ onGenerated, onViewMonth }: {
+  onGenerated: () => void;
+  onViewMonth: (month: string) => void;
+}) {
+  const [runs, setRuns] = useState<MonthlyRun[] | null>(null);
+  const [historyError, setHistoryError] = useState("");
+  const loadHistory = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const response = await fetch("/api/fees/generate-month", { signal });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load monthly history.");
+      if (!signal?.aborted) {
+        setRuns(data.runs);
+        setHistoryError("");
+      }
+    } catch (error) {
+      if (!signal?.aborted) setHistoryError(error instanceof Error ? error.message : "Could not load monthly history.");
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadHistory(controller.signal);
+    return () => controller.abort();
+  }, [loadHistory]);
+
   // Challans raised by "Generate now": print them all / send them on WhatsApp in one go.
   const [batch, setBatch] = useState<{ batch: string; count: number } | null>(null);
   const [data, setData] = useState<Structure | null>(null);
@@ -163,6 +199,7 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
       const d = await res.json();
       if (!res.ok) throw new Error(d.error || "Could not generate");
       setBatch(d.created ? { batch: d.issueBatch, count: d.created } : null);
+      void loadHistory();
       setMsg(
         `${monthName(month)}: ${d.created} challan(s) raised, ${d.skipped} already billed · ${data?.settings.currency} ${formatNumber(d.billedAmount)} receivable · due ${d.dueDate}.`
       );
@@ -237,6 +274,29 @@ export function FeeStructurePanel({ onGenerated }: { onGenerated: () => void }) 
             Generate {monthName(month)} challans
           </button>
         </div>
+      </Panel>
+
+      <Panel title="Monthly generation history">
+        {historyError ? <p role="alert">{historyError}</p> : null}
+        {!runs && !historyError ? <p role="status">Loading history…</p> : null}
+        {runs?.length === 0 ? <EmptyState message="New monthly generation runs will appear here." /> : null}
+        {runs?.length ? (
+          <div className="table-scroll">
+            <table className="ec-table">
+              <thead><tr><th>Month</th><th>Run</th><th>Created</th><th>Already billed</th><th>Failed classes</th><th>Challans</th></tr></thead>
+              <tbody>{runs.map(run => (
+                <tr key={run.id}>
+                  <td>{monthName(run.month)}</td>
+                  <td>{run.source === "automatic" ? "Automatic" : run.actorName || "Manual"} · {new Date(run.runAt).toLocaleString()}</td>
+                  <td>{run.created}</td>
+                  <td>{run.skipped}</td>
+                  <td>{run.failedClasses.length ? run.failedClasses.join(", ") : "None"}</td>
+                  <td><button type="button" className="link-btn" onClick={() => onViewMonth(run.month)}>View month</button></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        ) : null}
       </Panel>
 
       <Panel title="Fee structure (per month)" meta={`${rows.filter((r) => r.monthly > 0).length}/${rows.length} CLASSES SET`}>

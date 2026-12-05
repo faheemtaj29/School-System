@@ -65,6 +65,7 @@ export const promoteAllSchema = z.object({
   kind: z.literal("promote-all"),
   fromClassId: z.string().min(1),
   toClassId: z.string().min(1),
+  studentIds: z.array(z.string().regex(/^[a-f0-9]{24}$/i)).min(1).optional(),
 });
 
 export type StudentInput = z.infer<typeof studentSchema>;

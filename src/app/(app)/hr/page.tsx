@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { PayrollAutomation } from "@/components/hr/PayrollAutomation";
 import { SalaryTaxSettings } from "@/components/hr/SalaryTaxSettings";
 import { DEDUCTION_HEADS, EARNING_HEADS, SalaryLines, cleanLines, lineTotal, type PayLine } from "@/components/hr/SalaryLines";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
@@ -12,17 +13,6 @@ type Leave = {
   _id: string;
   teacherId: (Employee & { photoUpdatedAt?: string }) | string;
   employeeModel?: "Teacher" | "Staff";
-  leaveType: string;
-  fromDate: string;
-  toDate: string;
-  days: number;
-  reason?: string;
-  status: string;
-};
-
-type StudentLeave = {
-  _id: string;
-  studentId: { firstName: string; lastName: string; admissionNo: string; classId?: { name: string; section?: string } } | string;
   leaveType: string;
   fromDate: string;
   toDate: string;
@@ -78,7 +68,7 @@ function structureOf(t: Employee | undefined) {
 
 export default function HrPage() {
   const { currency: cur } = useSchoolProfile();
-  const [tab, setTab] = useState<"payroll" | "leave" | "student-leave" | "tax">("payroll");
+  const [tab, setTab] = useState<"payroll" | "leave" | "tax">("payroll");
   const [teachers, setTeachers] = useState<TeacherItem[]>([]);
   const [campusStaff, setCampusStaff] = useState<Employee[]>([]);
   const employees: Employee[] = useMemo(
@@ -86,7 +76,6 @@ export default function HrPage() {
     [teachers, campusStaff]
   );
   const [leaves, setLeaves] = useState<Leave[]>([]);
-  const [studentLeaves, setStudentLeaves] = useState<StudentLeave[]>([]);
   const [payslips, setPayslips] = useState<Payslip[]>([]);
   const [paySearch, setPaySearch] = useState("");
   const [payMonth, setPayMonth] = useState("");
@@ -108,7 +97,6 @@ export default function HrPage() {
   }), { gross: 0, tax: 0, deductions: 0, net: 0 }), [filteredPayslips]);
   const payslipPagination = usePaginatedList(filteredPayslips);
   const leavePagination = usePaginatedList(leaves);
-  const studentLeavePagination = usePaginatedList(studentLeaves);
   const [payroll, setPayroll] = useState({ paid: 0, pending: 0, draft: 0, total: 0 });
   const [portal, setPortal] = useState<"admin" | "teacher" | "staff" | null>(null);
   const [leaveOpen, setLeaveOpen] = useState(false);
@@ -154,24 +142,20 @@ export default function HrPage() {
     setPayslips(hr.payslips || []);
     setPayroll(hr.payroll || { paid: 0, pending: 0, draft: 0, total: 0 });
     if (currentPortal === "admin") {
-      const [teacherResponse, staffResponse, studentLeaveResponse] = await Promise.all([
+      const [teacherResponse, staffResponse] = await Promise.all([
         fetch("/api/teachers"),
         fetch("/api/staff"),
-        fetch("/api/student-leaves"),
       ]);
-      const [teacherData, staffData, studentLeaveData] = await Promise.all([teacherResponse.json(), staffResponse.json(), studentLeaveResponse.json()]);
+      const [teacherData, staffData] = await Promise.all([teacherResponse.json(), staffResponse.json()]);
       setTeachers(teacherResponse.ok ? teacherData.teachers || [] : []);
       setCampusStaff(
         staffResponse.ok
           ? (staffData.staff || []).filter((s: { status?: string }) => s.status !== "inactive").map((s: Omit<Employee, "model">) => ({ ...s, model: "Staff" as const }))
           : []
       );
-      if (!studentLeaveResponse.ok) setErr(studentLeaveData.error || "Unable to load student leave requests.");
-      else setStudentLeaves(studentLeaveData.leaves || []);
     } else {
       setTeachers([]);
       setCampusStaff([]);
-      setStudentLeaves([]);
     }
   }, []);
 
@@ -194,24 +178,6 @@ export default function HrPage() {
     }
     setLeaveOpen(false);
     load();
-  }
-
-  async function setStudentLeaveStatus(id: string, status: "approved" | "rejected") {
-    const res = await fetch(`/api/student-leaves/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      setErr(data.error || "Could not update the leave request.");
-      return;
-    }
-    setErr("");
-    const response = await fetch("/api/student-leaves");
-    const result = await response.json();
-    if (response.ok) setStudentLeaves(result.leaves || []);
-    else setErr(result.error || "Could not reload student leave requests.");
   }
 
   async function createPayslip(e: FormEvent) {
@@ -348,7 +314,6 @@ export default function HrPage() {
       <div className="tabs">
         <button type="button" className={`tab${tab === "payroll" ? " active" : ""}`} onClick={() => setTab("payroll")}>Payroll</button>
         <button type="button" className={`tab${tab === "leave" ? " active" : ""}`} onClick={() => setTab("leave")}>Leave Requests</button>
-        {portal === "admin" ? <button type="button" className={`tab${tab === "student-leave" ? " active" : ""}`} onClick={() => setTab("student-leave")}>Student Leave</button> : null}
         <button type="button" className={`tab${tab === "tax" ? " active" : ""}`} onClick={() => setTab("tax")}>Salary Tax</button>
       </div>
 
@@ -377,6 +342,14 @@ export default function HrPage() {
         </div>
       ) : null}
       {genMsg ? <div className="alert ok no-print">{genMsg}</div> : null}
+      {tab === "payroll" && portal === "admin" ? <PayrollAutomation refreshKey={genMsg} onViewMonth={month => {
+        setPayMonth(month);
+        setPaySearch("");
+        setPayStatus("");
+        setMissingJournalOnly(false);
+        payslipPagination.setPage(1);
+        void load();
+      }} /> : null}
 
       {tab === "payroll" ? (
         <Panel title="Payslips" meta={`${filteredPayslips.length} OF ${payslips.length} RECORDS`}>
@@ -497,43 +470,6 @@ export default function HrPage() {
                 </table>
               </div>
               <PaginationControls page={leavePagination.page} pageSize={leavePagination.pageSize} total={leaves.length} pageCount={leavePagination.pageCount} onPageChange={leavePagination.setPage} onPageSizeChange={leavePagination.setPageSize} />
-            </>
-          )}
-        </Panel>
-      ) : tab === "student-leave" && portal === "admin" ? (
-        <Panel title="Student Leave Requests" meta={`${studentLeaves.length} RECORDS`}>
-          {!studentLeaves.length ? <EmptyState message="No student leave requests." /> : (
-            <>
-              <div className="table-scroll">
-                <table className="reg">
-                  <thead><tr><th>Student</th><th>Class</th><th>Type</th><th>From → To</th><th className="right">Days</th><th>Reason</th><th className="right">Status / Actions</th></tr></thead>
-                  <tbody>{studentLeavePagination.pageItems.map((leave) => {
-                    const student = typeof leave.studentId === "object" ? leave.studentId : null;
-                    return (
-                      <tr key={leave._id}>
-                        <td>{student ? `${student.firstName} ${student.lastName} · ${student.admissionNo}` : "—"}</td>
-                        <td>{student?.classId ? `${student.classId.name}${student.classId.section ? `-${student.classId.section}` : ""}` : "—"}</td>
-                        <td style={{ textTransform: "capitalize" }}>{leave.leaveType}</td>
-                        <td>{prettyDate(leave.fromDate)} → {prettyDate(leave.toDate)}</td>
-                        <td className="num">{leave.days}</td>
-                        <td>{leave.reason || "—"}</td>
-                        <td>
-                          <div className="row-actions">
-                            <StatusBadge status={leave.status === "approved" ? "active" : leave.status === "rejected" ? "overdue" : "pending"} />
-                            {leave.status === "pending" ? (
-                              <>
-                                <button type="button" className="link-btn" onClick={() => setStudentLeaveStatus(leave._id, "approved")}>Approve</button>
-                                <button type="button" className="link-btn danger" onClick={() => setStudentLeaveStatus(leave._id, "rejected")}>Reject</button>
-                              </>
-                            ) : null}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}</tbody>
-                </table>
-              </div>
-              <PaginationControls page={studentLeavePagination.page} pageSize={studentLeavePagination.pageSize} total={studentLeaves.length} pageCount={studentLeavePagination.pageCount} onPageChange={studentLeavePagination.setPage} onPageSizeChange={studentLeavePagination.setPageSize} />
             </>
           )}
         </Panel>

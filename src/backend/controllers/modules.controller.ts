@@ -420,6 +420,11 @@ export const inventoryController = {
     try {
       const params = new URL(req.url).searchParams;
       const branchCode = params.get("branch");
+      if (params.get("view") === "reports") {
+        return jsonOk({ vouchers: await inventoryService.reportVouchers(
+          params.get("from") || "", params.get("to") || "", branchCode
+        ) });
+      }
       if (params.get("view") === "voucher") {
         return jsonOk(await inventoryService.voucherForPrint(params.get("id") || ""));
       }
@@ -623,6 +628,23 @@ export const hrController = {
       return fromServiceError(e);
     }
   },
+  async payrollAutomation() {
+    const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try { return jsonOk(await hrService.payrollAutomation()); }
+    catch (cause) { return fromServiceError(cause); }
+  },
+  async savePayrollAutomation(req: Request) {
+    const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      const { enabled, day } = await req.json();
+      if (typeof enabled !== "boolean" || !Number.isInteger(day) || day < 1 || day > 28) {
+        return jsonError("Choose a payroll day from 1 to 28.");
+      }
+      return jsonOk(await hrService.savePayrollAutomation(enabled, day));
+    } catch (cause) { return fromServiceError(cause); }
+  },
   /** POST { month: "YYYY-MM", branchCode? } — this month's payslips for all active staff. */
   async generatePayroll(req: Request) {
     const { session, error } = await requireAuth(["admin"]);
@@ -631,8 +653,7 @@ export const hrController = {
       const body = await req.json().catch(() => ({}));
       const month = String(body?.month || "");
       if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return jsonError("Month must use YYYY-MM format.");
-      const result = await hrService.generateMonth(month, body?.branchCode || null);
-      await recordAudit({ module: "hr", action: "payroll-generated", entity: "payroll", summary: `Generated payroll for ${month}`, after: { month, result: JSON.stringify(result) }, actor: session });
+      const result = await hrService.generateMonth(month, body?.branchCode || null, { actor: session! });
       return jsonOk(result);
     } catch (e) {
       return fromServiceError(e);

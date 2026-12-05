@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useEffect, useMemo, useState } from "react";
 import { EmptyState, Panel } from "@/components/ui";
 import { formatNumber, prettyDate } from "@/lib/types";
@@ -335,7 +336,7 @@ export function EquityStatement({ period }: { period: Period }) {
 /* ---------------- Aging (payables / receivables) ---------------- */
 
 type AgingBuckets = { current: number; d30: number; d60: number; d90: number; over90: number; total: number };
-type AgingRow = AgingBuckets & { code: string; name: string; group: string; oldest: string | null };
+type AgingRow = AgingBuckets & { code: string; name: string; group: string; oldest: string | null; studentId?: string };
 
 const AGING_COLS: [keyof AgingBuckets, string][] = [
   ["current", "Current"],
@@ -395,7 +396,10 @@ export function AgingReport({ period }: { period: Period }) {
                   ) : null}
                   {rows.map((r) => (
                     <tr key={`${group}-${r.code}-${r.name}`}>
-                      <td>{r.code ? <span className="num">{r.code} · </span> : null}{r.name}</td>
+                      <td>
+                        {r.code ? <span className="num">{r.code} · </span> : null}
+                        {r.studentId ? <Link href={"/print/student-ledger?student=" + encodeURIComponent(r.studentId)}>{r.name}</Link> : r.name}
+                      </td>
                       {AGING_COLS.map(([k]) => (
                         <td key={k} className={`num${k === "over90" && r[k] > 0 ? " aging-late" : ""}`}>{amt(r[k])}</td>
                       ))}

@@ -51,7 +51,17 @@ export async function register() {
         if (r?.updated) console.log(`[fees] automatic late fees: ${r.updated} voucher(s), ${r.charged} charged`);
       }).catch((e: Error) => console.error("[fees] automatic late-fee run failed:", e.message));
     };
+    const checkPayroll = async () => {
+      try {
+        const { hrService } = await import("@/backend/services/hr.service");
+        await hrService.runAutoPayrollIfDue();
+      } catch (e) {
+        console.error("[hr] automatic payroll check failed:", e);
+      }
+    };
     setTimeout(check, 15_000);
+    setTimeout(checkPayroll, 45_000);
+    setInterval(checkPayroll, 60 * 60 * 1000).unref?.();
     setTimeout(lateFees, 30_000);
     setInterval(check, 60 * 60 * 1000).unref?.();
     setInterval(lateFees, 6 * 60 * 60 * 1000).unref?.();

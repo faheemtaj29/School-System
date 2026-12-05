@@ -56,13 +56,23 @@ export const feeBillingController = {
     }
   },
 
-  async generateMonth(req: Request) {
+  async monthlyRunHistory() {
     const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      return jsonOk({ runs: await feeBillingService.monthlyRunHistory() });
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  async generateMonth(req: Request) {
+    const { session, error } = await requireAuth(["admin"]);
     if (error) return error;
     try {
       const parsed = monthSchema.safeParse(await req.json());
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-      return jsonOk(await feeBillingService.generateMonth(parsed.data.month, parsed.data.classIds));
+      return jsonOk(await feeBillingService.generateMonth(parsed.data.month, parsed.data.classIds, { actor: session! }));
     } catch (e) {
       return fromServiceError(e);
     }

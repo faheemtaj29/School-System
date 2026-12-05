@@ -61,17 +61,26 @@ export default function FeesPage() {
   // Received/Pending filters
   const [filterClass, setFilterClass] = useState("");
   const [feeSearch, setFeeSearch] = useState("");
-  // Opened from a student's profile: /fees?q=<admission no.>
+  const [familyMethod, setFamilyMethod] = useState<"cash" | "bank">("cash");
+  const [familyOpen, setFamilyOpen] = useState(false);
+  const [receiptEntry, setReceiptEntry] = useState(false);
+  // Opened from a student's profile or an Accounting receipt form.
   useEffect(() => {
-    const q = new URLSearchParams(window.location.search).get("q");
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get("q");
+    const method = params.get("collect");
     // eslint-disable-next-line react-hooks/set-state-in-effect -- read once from the URL
     if (q) setFeeSearch(q);
+    if (method === "cash" || method === "bank") {
+      setFamilyMethod(method);
+      setReceiptEntry(true);
+      setFamilyOpen(true);
+    }
   }, []);
 
   // Single voucher edit
   const [editOpen, setEditOpen] = useState(false);
   const [editFee, setEditFee] = useState<FeeItem | null>(null);
-  const [familyOpen, setFamilyOpen] = useState(false);
 
   // Counter collection (opens the 2-copy receipt)
   const [collecting, setCollecting] = useState<CollectTarget | null>(null);
@@ -341,7 +350,7 @@ export default function FeesPage() {
           <option value="">All Months</option>
           {months.map((m) => <option key={m} value={m}>{monthName(m)}</option>)}
         </select>
-        {canEdit ? <button type="button" className="btn-dark" onClick={() => setFamilyOpen(true)}>Family payment</button> : null}
+        {canEdit ? <button type="button" className="btn-dark" onClick={() => { setFamilyMethod("cash"); setReceiptEntry(false); setFamilyOpen(true); }}>Family payment</button> : null}
         {canEdit && tab !== "received" ? (
           <>
             <button type="button" className="btn-dark" onClick={printChallans}>Print challans</button>
@@ -367,7 +376,8 @@ export default function FeesPage() {
         onAction={canEdit ? () => { setEditFee(null); setEditOpen(true); } : undefined}
       />
 
-      {familyOpen ? <FamilyPaymentModal students={students} currency={cur} onClose={() => setFamilyOpen(false)} onDone={load} /> : null}
+      {familyOpen && canEdit ? <FamilyPaymentModal students={students} currency={cur} initialMethod={familyMethod}
+        lockMethod={receiptEntry} onClose={() => setFamilyOpen(false)} onDone={load} /> : null}
 
       {/* ── Stats bar ──────────────────────────────────────────────────── */}
         <div className="pay-stat-row">
@@ -537,7 +547,12 @@ export default function FeesPage() {
         </Panel>
       ) : null}
 
-      {tab === "structure" && role === "admin" ? <FeeStructurePanel onGenerated={load} /> : null}
+      {tab === "structure" && role === "admin" ? <FeeStructurePanel onGenerated={load} onViewMonth={month => {
+        setFilterClass("");
+        setFilterMonth(month);
+        setTab("all");
+        void load();
+      }} /> : null}
 
       {tab === "collections" && canViewReports ? <FeeCollections classes={classes} /> : null}
 
