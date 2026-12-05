@@ -4,6 +4,7 @@ import {
   requireAuth,
 } from "@/backend/lib/http";
 import { numberingService, type NumberKind } from "@/backend/services/numbering.service";
+import { studentService } from "@/backend/services/student.service";
 
 const KINDS: NumberKind[] = [
   "student",
@@ -20,7 +21,12 @@ export async function GET(req: Request) {
   if (error) return error;
   try {
     const params = new URL(req.url).searchParams;
-    const kind = params.get("kind") as NumberKind | null;
+    const kindValue = params.get("kind");
+    if (kindValue === "roll") {
+      const classId = params.get("classId") || "";
+      return jsonOk({ kind: "roll", next: classId ? await studentService.peekNextRollNumber(classId) : "" });
+    }
+    const kind = kindValue as NumberKind | null;
     const branch = params.get("branch");
     if (kind && KINDS.includes(kind)) {
       return jsonOk({

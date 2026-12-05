@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.3.8",
+    "publishedAt": "2026-12-05T06:04:00Z",
+    "feature": "Student admission supports both class-wise automatic roll numbers and manual roll-number entry, with an auto-number preview when a class is selected.",
+    "bugFixes": [
+      "New students created from the admission workflow now receive the next available roll number instead of being saved without one.",
+      "Automatic roll allocation uses an atomic per-class sequence and skips numbers already present in the class register."
+    ]
+  },
+  {
     "version": "0.3.7",
     "publishedAt": "2026-12-05T03:56:32Z",
     "feature": "Software Update now retries interrupted package downloads automatically.",

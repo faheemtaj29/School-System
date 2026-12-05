@@ -201,6 +201,11 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     const { student: { _id: studentId } } = await save("/api/students", student);
     fields(await stored("students", studentId), { ...student, branchCode: "AUDIT",
       dateOfBirth: "2014-02-03T00:00:00.000Z", admissionDate: "2026-01-12T00:00:00.000Z" });
+    const duplicateRoll = await request("/api/students", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...student, firstName: "Duplicate", email: "duplicate.roll@audit.example" }),
+    });
+    assert.equal(duplicateRoll.status, 409, "A manual roll number already used in the class must be rejected.");
 
     // Keep the role-journey fixtures in their own class so the following attendance
     // checks still cover exactly the records they are designed to exercise.
@@ -209,9 +214,16 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
       capacity: 12, stage: "middle", stream: "General", level: 6, subjects: [subjectId],
     });
     const learningStudent = { firstName: "Learning", lastName: "Student", email: "learning.student@audit.example",
-      classId: learningClassId, rollNumber: "L-1", parentName: "Learning Parent", parentPhone: "000000006",
+      classId: learningClassId, rollNumberMode: "auto", parentName: "Learning Parent", parentPhone: "000000006",
       parentEmail: "learning.parent@audit.example", status: "active" };
+    const rollPreview = await responseJson(`/api/numbers?kind=roll&classId=${learningClassId}`, { headers: { cookie } }, 200, "next class roll preview");
+    assert.equal(rollPreview.next, "1", "Empty class should preview roll number 1.");
     const { student: { _id: learningStudentId } } = await save("/api/students", learningStudent);
+    assert.equal((await stored("students", learningStudentId)).rollNumber, "1", "Automatic roll number should be saved for new students.");
+    const secondLearningStudent = { ...learningStudent, firstName: "Second Learning", email: "learning.student2@audit.example",
+      parentEmail: "learning.parent2@audit.example" };
+    const { student: { _id: secondLearningStudentId } } = await save("/api/students", secondLearningStudent);
+    assert.equal((await stored("students", secondLearningStudentId)).rollNumber, "2", "Automatic roll sequence should advance within its class.");
 
     const teacherPassword = "AuditTeacher!1234";
     const studentPassword = "AuditStudent!1234";

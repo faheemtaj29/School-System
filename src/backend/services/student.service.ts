@@ -7,6 +7,7 @@ import { Types } from "mongoose";
 import { Student } from "@/backend/models/Student";
 import { ClassModel } from "@/backend/models/Class";
 import { Settings } from "@/backend/models/Settings";
+import { AccountingCounter } from "@/backend/models/Accounting";
 import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError } from "@/backend/types";
 import type { IssueTcInput, PromoteAllInput, PromoteInput, StudentInput, StudentUpdateInput } from "@/backend/validators/student.validator";
@@ -62,8 +63,10 @@ function resolveDiscount(data: StudentInput) {
 
 function toPayload(data: StudentInput) {
   const discount = resolveDiscount(data);
+  const studentData = { ...data };
+  delete studentData.rollNumberMode;
   return {
-    ...data,
+    ...studentData,
     ...discount,
     email: data.email || undefined,
     parentEmail: data.parentEmail || undefined,
@@ -72,6 +75,40 @@ function toPayload(data: StudentInput) {
     dateOfBirth: parseOptionalDate(data.dateOfBirth),
     admissionDate: parseOptionalDate(data.admissionDate) ?? new Date(),
   };
+}
+
+function numericRollNumber(value: unknown) {
+  if (typeof value !== "string" || !/^\d+$/.test(value.trim())) return 0;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : 0;
+}
+
+async function rollNumberSequence(classId: string, allocate: boolean) {
+  if (!Types.ObjectId.isValid(classId)) throw new ServiceError("VALIDATION", "Choose a valid class before generating a roll number", 400);
+  await dbConnect();
+  if (!await ClassModel.exists({ _id: classId })) throw new ServiceError("VALIDATION", "Choose an existing class before generating a roll number", 400);
+
+  const students = await Student.find({ classId }).select("rollNumber").lean();
+  const highestExisting = students.reduce((highest, student) => Math.max(highest, numericRollNumber(student.rollNumber)), 0);
+  const counterId = `STUDENT_ROLL:${classId}`;
+  const existingCounter = await AccountingCounter.findById(counterId).lean();
+  const current = Math.max(highestExisting, existingCounter?.seq || 0);
+  if (!allocate) return String(current + 1);
+
+  // Seed from existing class rolls, then use Mongo's atomic increment so two
+  // simultaneous admissions cannot receive the same automatically generated number.
+  await AccountingCounter.updateOne({ _id: counterId }, { $max: { seq: highestExisting } }, { upsert: true, setDefaultsOnInsert: true });
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const counter = await AccountingCounter.findByIdAndUpdate(
+      counterId,
+      { $inc: { seq: 1 } },
+      { upsert: true, new: true, setDefaultsOnInsert: true },
+    );
+    if (!counter) throw new ServiceError("CONFLICT", "Could not allocate a roll number. Retry the admission.", 409);
+    const candidate = String(counter.seq);
+    if (!await Student.exists({ classId, rollNumber: candidate })) return candidate;
+  }
+  throw new ServiceError("CONFLICT", "Could not find a free roll number for this class. Review the class register.", 409);
 }
 
 const populate = [
@@ -118,6 +155,10 @@ export const studentService = {
     return item;
   },
 
+  async peekNextRollNumber(classId: string) {
+    return rollNumberSequence(classId, false);
+  },
+
   async create(data: StudentInput, actor?: HistoryActor) {
     await dbConnect();
     const modes = await numberingService.idModes();
@@ -132,7 +173,13 @@ export const studentService = {
     if (exists) {
       throw new ServiceError("VALIDATION", `Admission No. ${admissionNo} already exists`, 409);
     }
-    const payload = { ...toPayload(data), admissionNo };
+    const rollNumberMode = data.rollNumberMode || (data.rollNumber?.trim() ? "manual" : "auto");
+    const rollNumber = rollNumberMode === "auto" ? await rollNumberSequence(data.classId, true) : data.rollNumber?.trim();
+    if (!rollNumber) throw new ServiceError("VALIDATION", "Roll Number is required when roll numbering is set to Manual", 400);
+    if (await Student.exists({ classId: data.classId, rollNumber })) {
+      throw new ServiceError("VALIDATION", `Roll Number ${rollNumber} already exists in this class`, 409);
+    }
+    const payload = { ...toPayload(data), admissionNo, rollNumber };
     const setup = await placementSnapshot(payload);
     const item = await Student.create({
       ...payload,
@@ -149,6 +196,10 @@ export const studentService = {
     if (!existing) throw new ServiceError("NOT_FOUND", "Student not found", 404);
     if (data.status !== undefined && data.status !== existing.status) {
       throw new ServiceError("CONFLICT", "Enrollment status cannot be changed in Edit. Refresh and use Strike off, Readmit, or the promotion workflow.", 409);
+    }
+    const requestedRollNumber = data.rollNumber?.trim();
+    if (requestedRollNumber && await Student.exists({ _id: { $ne: id }, classId: data.classId, rollNumber: requestedRollNumber })) {
+      throw new ServiceError("VALIDATION", `Roll Number ${requestedRollNumber} already exists in this class`, 409);
     }
     const payload: Record<string, unknown> = {
       ...toPayload({ ...data, status: existing.status }),

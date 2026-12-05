@@ -21,6 +21,7 @@ export const studentSchema = z.object({
   address: z.string().optional(),
   classId: z.string().min(1, "Class is required"),
   rollNumber: z.string().optional(),
+  rollNumberMode: z.enum(["auto", "manual"]).optional(),
   parentName: z.string().optional(),
   parentPhone: z.string().optional(),
   parentEmail: z.string().email().optional().or(z.literal("")),

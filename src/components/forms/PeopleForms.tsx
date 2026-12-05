@@ -46,6 +46,7 @@ const empty = {
   previousSchool: "",
   classId: "",
   rollNumber: "",
+  rollNumberMode: "auto",
   parentName: "",
   parentPhone: "",
   parentEmail: "",
@@ -117,6 +118,7 @@ export function StudentForm({ open, onClose, onSaved, initial, classes }: Props)
         previousSchool: initial.previousSchool ?? "",
         classId: idOf(initial.classId),
         rollNumber: initial.rollNumber ?? "",
+        rollNumberMode: "manual",
         parentName: initial.parentName ?? "",
         parentPhone: initial.parentPhone ?? "",
         parentEmail: initial.parentEmail ?? "",
@@ -150,12 +152,28 @@ export function StudentForm({ open, onClose, onSaved, initial, classes }: Props)
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
+  async function loadRollPreview(classId: string) {
+    if (!classId) {
+      set("rollNumber", "");
+      return;
+    }
+    try {
+      const response = await fetch(`/api/numbers?kind=roll&classId=${encodeURIComponent(classId)}`);
+      const data = await response.json();
+      set("rollNumber", response.ok ? data.next || "" : "");
+    } catch {
+      set("rollNumber", "");
+    }
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
     const payload = {
       ...form,
       admissionNo: form.idMode === "auto" && !initial ? "" : form.admissionNo,
+      rollNumber: !initial && form.rollNumberMode === "auto" ? "" : form.rollNumber,
+      rollNumberMode: initial ? undefined : form.rollNumberMode,
       discountPercent: Number(form.discountPercent || 0),
       linkedTeacherId: form.linkedTeacherId || null,
     };
@@ -321,10 +339,21 @@ export function StudentForm({ open, onClose, onSaved, initial, classes }: Props)
           </div>
         </Field>
         <Field label="Roll Number">
-          <input className={inputClass} value={form.rollNumber} onChange={(e) => set("rollNumber", e.target.value)} placeholder="e.g. 081" />
+          {!initial ? <div className="chips">
+            <button type="button" className={`filter-chip${form.rollNumberMode === "auto" ? " active" : ""}`} onClick={() => {
+              set("rollNumberMode", "auto");
+              void loadRollPreview(form.classId);
+            }}>Auto</button>
+            <button type="button" className={`filter-chip${form.rollNumberMode === "manual" ? " active" : ""}`} onClick={() => set("rollNumberMode", "manual")}>Manual</button>
+          </div> : null}
+          <input className={inputClass} value={form.rollNumber} onChange={(e) => set("rollNumber", e.target.value)} placeholder={form.rollNumberMode === "auto" ? "Select a class to preview" : "e.g. 081"} readOnly={!initial && form.rollNumberMode === "auto"} required={!initial && form.rollNumberMode === "manual"} />
+          {!initial && form.rollNumberMode === "auto" ? <small>Next number for the selected class. The server confirms it when you save.</small> : null}
         </Field>
         <Field label="Class" required>
-          <select className={inputClass} value={form.classId} onChange={(e) => set("classId", e.target.value)} required>
+          <select className={inputClass} value={form.classId} onChange={(e) => {
+            set("classId", e.target.value);
+            if (!initial && form.rollNumberMode === "auto") void loadRollPreview(e.target.value);
+          }} required>
             <option value="">Select class</option>
             {classes.map((c) => (
               <option key={c._id} value={c._id}>
