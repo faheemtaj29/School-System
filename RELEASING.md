@@ -54,6 +54,8 @@ This checks the actual running Windows services, database connection, migration 
 
 ## 4. Publish the signed release
 
+Commit the reviewed source and version notes before running the publisher. It requires a clean working tree, records HEAD before building, and rejects source changes during the build. It pushes a version tag pointing to that exact commit, verifies the remote tag, and creates the draft with `--verify-tag`. Existing tags pointing elsewhere are rejected without force-pushing. If the publisher creates new version notes interactively, review and commit those notes, then rerun it.
+
 ```powershell
 $env:Path += ';C:\Program Files\GitHub CLI'
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\Publish-Release.ps1

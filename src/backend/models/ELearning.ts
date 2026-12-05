@@ -231,6 +231,10 @@ export interface IQuiz {
   courseId: Types.ObjectId;
   title: string;
   passPercent: number;
+  /** 0 means unlimited attempts. */
+  attemptLimit: number;
+  /** 0 means untimed. */
+  durationMin: number;
   questions: IQuizQuestion[];
   active: boolean;
   createdAt: Date;
@@ -242,6 +246,8 @@ const QuizSchema = new Schema<IQuiz>(
     courseId: { type: Schema.Types.ObjectId, ref: "Course", required: true },
     title: { type: String, required: true, trim: true },
     passPercent: { type: Number, default: 50, min: 1, max: 100 },
+    attemptLimit: { type: Number, default: 0, min: 0, max: 100 },
+    durationMin: { type: Number, default: 0, min: 0, max: 600 },
     questions: [
       {
         prompt: { type: String, required: true },
@@ -263,6 +269,8 @@ export interface IQuizAttempt {
   score: number;
   percent: number;
   passed: boolean;
+  status: "in-progress" | "submitted";
+  startedAt: Date;
   submittedAt: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -276,12 +284,18 @@ const QuizAttemptSchema = new Schema<IQuizAttempt>(
     score: { type: Number, default: 0 },
     percent: { type: Number, default: 0 },
     passed: { type: Boolean, default: false },
+    status: { type: String, enum: ["in-progress", "submitted"], default: "submitted" },
+    startedAt: { type: Date, default: Date.now },
     submittedAt: { type: Date, default: Date.now },
   },
   { timestamps: true }
 );
 
-QuizAttemptSchema.index({ quizId: 1, studentId: 1 });
+QuizAttemptSchema.index({ quizId: 1, studentId: 1, submittedAt: -1 }, { name: "quiz_attempt_history" });
+QuizAttemptSchema.index(
+  { quizId: 1, studentId: 1 },
+  { unique: true, partialFilterExpression: { status: "in-progress" }, name: "one_open_quiz_attempt_per_student" }
+);
 
 export const QuizAttempt =
   models.QuizAttempt || model<IQuizAttempt>("QuizAttempt", QuizAttemptSchema);

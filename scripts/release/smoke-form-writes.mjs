@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import mongoose from "mongoose";
+import path from "node:path";
+import { unlink } from "node:fs/promises";
 
-export async function verifyFormWrites(request, cookie, uri) {
+export async function verifyFormWrites(request, cookie, uri, appRoot) {
   const connection = await mongoose.createConnection(uri).asPromise();
+  const uploadedFiles = [];
   try {
     async function save(route, payload, method = "POST") {
       const response = await request(route, {
@@ -38,6 +41,38 @@ export async function verifyFormWrites(request, cookie, uri) {
       for (const [key, value] of Object.entries(expected)) {
         assert.deepEqual(normalize(record[key]), normalize(value), `MongoDB field ${key}`);
       }
+    }
+
+    async function responseJson(route, init, expectedStatus, label) {
+      const response = await request(route, init);
+      const data = await response.json();
+      assert.equal(response.status, expectedStatus, `${label}: ${data.error ?? JSON.stringify(data)}`);
+      return data;
+    }
+
+    async function login(email, password, role) {
+      const response = await request("/api/auth/login", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      const result = await response.json();
+      assert.equal(response.status, 200, `${role} portal login: ${result.error ?? JSON.stringify(result)}`);
+      assert.equal(result.user.role, role, `${role} login resolved to the wrong role`);
+      const cookie = response.headers.getSetCookie()[0]?.split(";")[0];
+      assert.ok(cookie, `${role} login did not set a session cookie`);
+      return cookie;
+    }
+
+    async function upload(cookie, kind, name, mime, bytes, homeworkId) {
+      const form = new FormData();
+      form.append("kind", kind);
+      if (homeworkId) form.append("homeworkId", homeworkId);
+      form.append("file", new Blob([bytes], { type: mime }), name);
+      const result = await responseJson("/api/uploads/lecture", {
+        method: "POST", headers: { cookie }, body: form,
+      }, 201, `${kind} file upload`);
+      uploadedFiles.push(result.url);
+      return result;
     }
 
     const subject = { name: "Audit Mathematics", code: "AUD-MATH", credits: 3, description: "Example subject",
@@ -166,6 +201,149 @@ export async function verifyFormWrites(request, cookie, uri) {
     const { student: { _id: studentId } } = await save("/api/students", student);
     fields(await stored("students", studentId), { ...student, branchCode: "AUDIT",
       dateOfBirth: "2014-02-03T00:00:00.000Z", admissionDate: "2026-01-12T00:00:00.000Z" });
+
+    // Keep the role-journey fixtures in their own class so the following attendance
+    // checks still cover exactly the records they are designed to exercise.
+    const { class: { _id: learningClassId } } = await save("/api/classes", {
+      name: "Audit Learning Class", section: "A", academicYear: "2026", room: "L-1",
+      capacity: 12, stage: "middle", stream: "General", level: 6, subjects: [subjectId],
+    });
+    const learningStudent = { firstName: "Learning", lastName: "Student", email: "learning.student@audit.example",
+      classId: learningClassId, rollNumber: "L-1", parentName: "Learning Parent", parentPhone: "000000006",
+      parentEmail: "learning.parent@audit.example", status: "active" };
+    const { student: { _id: learningStudentId } } = await save("/api/students", learningStudent);
+
+    const teacherPassword = "AuditTeacher!1234";
+    const studentPassword = "AuditStudent!1234";
+    const parentPassword = "AuditParent!1234";
+    for (const access of [
+      { kind: "teacher", recordId: teacherId, password: teacherPassword },
+      { kind: "student", recordId: learningStudentId, email: learningStudent.email, password: studentPassword },
+      { kind: "parent", recordId: learningStudentId, email: learningStudent.parentEmail, password: parentPassword },
+    ]) {
+      await responseJson("/api/access", {
+        method: "POST", headers: { cookie, "Content-Type": "application/json" }, body: JSON.stringify(access),
+      }, 201, `grant ${access.kind} portal access`);
+    }
+    const teacherCookie = await login(teacher.email, teacherPassword, "teacher");
+    const studentCookie = await login(learningStudent.email, studentPassword, "student");
+    const parentCookie = await login(learningStudent.parentEmail, parentPassword, "parent");
+
+    const courseEnroll = await responseJson("/api/elearning?kind=enrollment", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: course._id, studentId: learningStudentId, status: "active", progress: 0, feePaid: 0 }),
+    }, 201, "admin enrolls student in the distance course");
+    const enrollment = courseEnroll.enrollment;
+    const teacherCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: teacherCookie } }, 200, "teacher course view");
+    assert.ok(teacherCourses.courses.some((item) => item._id === course._id), "Assigned teacher cannot see their course.");
+
+    const pdfBytes = Buffer.from("%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n");
+    const pdf = await upload(teacherCookie, "material", "audit-study-guide.pdf", "application/pdf", pdfBytes);
+    const videoBytes = Buffer.from([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x69, 0x73, 0x6f, 0x6d, 0, 0, 0, 0]);
+    const video = await upload(teacherCookie, "lecture", "audit-lesson.mp4", "video/mp4", videoBytes);
+    const { lecture: learningLecture } = await responseJson("/api/elearning?kind=lecture", {
+      method: "POST", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: course._id, title: "Audit recorded lesson", type: "recorded",
+        recordingUrl: video.url, durationMin: 5, status: "completed", order: 2 }),
+    }, 201, "teacher creates recorded lecture");
+    const { material: learningMaterial } = await responseJson("/api/elearning?kind=material", {
+      method: "POST", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: course._id, lectureId: learningLecture._id, title: "Audit study guide",
+        source: "file", url: pdf.url, fileName: pdf.name, fileType: "pdf", size: pdf.size }),
+    }, 201, "teacher links uploaded PDF to course");
+
+    const quizQuestion = { prompt: "Choose four", options: ["Three", "Four"], correctIndex: 1 };
+    const { quiz } = await responseJson("/api/elearning?kind=quiz", {
+      method: "POST", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: course._id, title: "Audit mock test", passPercent: 50,
+        attemptLimit: 2, durationMin: 10, questions: [quizQuestion], active: true }),
+    }, 201, "teacher creates mock test");
+    const studentCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: studentCookie } }, 200, "student course dashboard");
+    assert.ok(studentCourses.courses.some((item) => item._id === course._id), "Enrolled student cannot see the assigned course.");
+    const studentLectures = await responseJson(`/api/elearning?kind=lecture&courseId=${course._id}`, { headers: { cookie: studentCookie } }, 200, "student lecture list");
+    assert.ok(studentLectures.lectures.some((item) => item._id === learningLecture._id), "Student cannot see the recorded lecture.");
+    const studentMaterials = await responseJson(`/api/elearning?kind=material&courseId=${course._id}`, { headers: { cookie: studentCookie } }, 200, "student course materials");
+    assert.ok(studentMaterials.materials.some((item) => item._id === learningMaterial._id), "Student cannot see the uploaded PDF.");
+    for (const file of [pdf, video]) {
+      const download = await request(file.url, { headers: { cookie: studentCookie } });
+      assert.equal(download.status, 200, `Enrolled student could not download ${file.name}.`);
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), file === pdf ? pdfBytes : videoBytes,
+        `Downloaded bytes for ${file.name} changed.`);
+    }
+    const studentQuizList = await responseJson(`/api/elearning?kind=quiz&courseId=${course._id}`, { headers: { cookie: studentCookie } }, 200, "student mock test list");
+    const publicQuiz = studentQuizList.quizzes.find((item) => item._id === quiz._id);
+    assert.ok(publicQuiz, "Enrolled student cannot see the mock test.");
+    assert.equal(publicQuiz.questions?.[0]?.correctIndex, undefined, "Student response exposed the answer key before submission.");
+    const { attempt: startedAttempt } = await responseJson("/api/elearning?kind=quiz-attempt", {
+      method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "start", quizId: quiz._id }),
+    }, 201, "student starts mock test");
+    const { attempt: submittedAttempt } = await responseJson("/api/elearning?kind=quiz-attempt", {
+      method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "submit", attemptId: startedAttempt._id, answers: [1] }),
+    }, 201, "student submits mock test");
+    assert.equal(submittedAttempt.score, 1);
+    assert.equal(submittedAttempt.passed, true);
+    const progress = await responseJson(`/api/elearning/${enrollment._id}?kind=enrollment`, {
+      method: "PUT", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "markLecture", lectureId: learningLecture._id, completed: true }),
+    }, 200, "student marks recorded lesson complete");
+    assert.ok(progress.enrollment.completedLectureIds.some((id) => String(id) === learningLecture._id), "Lesson progress was not saved.");
+    const teacherAttempts = await responseJson(`/api/elearning?kind=quiz-attempt&quizId=${quiz._id}`, { headers: { cookie: teacherCookie } }, 200, "teacher mock test results");
+    assert.ok(teacherAttempts.attempts.some((attempt) => attempt._id === submittedAttempt._id), "Teacher cannot review the student's test.");
+
+    const dueDate = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const { item: homework } = await responseJson("/api/homework", {
+      method: "POST", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "homework", title: "Audit lesson reflection", details: "Write one sentence.",
+        classId: learningClassId, subjectId, courseId: course._id, lectureId: learningLecture._id, dueDate }),
+    }, 201, "teacher assigns course homework");
+    const assignmentUpload = await upload(studentCookie, "submission", "audit-homework.pdf", "application/pdf", pdfBytes, homework._id);
+    const { submission } = await responseJson(`/api/homework/${homework._id}/submissions`, {
+      method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: randomUUID(), responseText: "I completed the lesson.",
+        attachments: [{ url: assignmentUpload.url, name: assignmentUpload.name, size: assignmentUpload.size }] }),
+    }, 201, "student submits text and a PDF");
+    const teacherSubmissions = await responseJson(`/api/homework/${homework._id}/submissions`, { headers: { cookie: teacherCookie } }, 200, "teacher assignment review list");
+    assert.ok(teacherSubmissions.submissions.some((item) => item._id === submission._id), "Teacher cannot see the student submission.");
+    const grading = await responseJson(`/api/homework/submissions/${submission._id}`, {
+      method: "PUT", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ grade: "A", feedback: "Good work." }),
+    }, 200, "teacher grades course homework");
+    assert.equal(grading.submission.status, "graded");
+    const studentHomework = await responseJson(`/api/homework?courseId=${course._id}`, { headers: { cookie: studentCookie } }, 200, "student feedback view");
+    assert.equal(studentHomework.items.find((item) => item._id === homework._id)?.mySubmission?.grade, "A");
+    const parentCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: parentCookie } }, 200, "linked parent's course view");
+    assert.ok(parentCourses.courses.some((item) => item._id === course._id), "Linked parent cannot see the child's course.");
+    const parentHomework = await responseJson(`/api/homework?courseId=${course._id}`, { headers: { cookie: parentCookie } }, 200, "linked parent's feedback view");
+    assert.equal(parentHomework.items.find((item) => item._id === homework._id)?.mySubmission?.grade, "A");
+    const studentFile = await request(assignmentUpload.url, { headers: { cookie: studentCookie } });
+    assert.equal(studentFile.status, 200, "Student could not read their own submitted PDF.");
+    const parentFile = await request(assignmentUpload.url, { headers: { cookie: parentCookie } });
+    assert.equal(parentFile.status, 200, "Linked parent could not read their child's submitted PDF.");
+
+    const unrelated = await save("/api/students", { firstName: "Unrelated", lastName: "Learner",
+      email: "unrelated@audit.example", classId: learningClassId, rollNumber: "99", status: "active" });
+    const unrelatedPassword = "UnrelatedStudent!1234";
+    await responseJson("/api/access", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ kind: "student", recordId: unrelated.student._id, password: unrelatedPassword }),
+    }, 201, "grant unrelated student portal access");
+    const unrelatedCookie = await login("unrelated@audit.example", unrelatedPassword, "student");
+    const unrelatedCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: unrelatedCookie } }, 200, "unrelated student course scope");
+    assert.equal(unrelatedCourses.courses.length, 0, "An unrelated learner can see another student's course.");
+    const deniedFile = await request(pdf.url, { headers: { cookie: unrelatedCookie } });
+    assert.equal(deniedFile.status, 404, "An unrelated learner can read a course PDF outside their enrollment.");
+    const deniedSubmission = await request(assignmentUpload.url, { headers: { cookie: unrelatedCookie } });
+    assert.equal(deniedSubmission.status, 404, "An unrelated learner can read another student's homework upload.");
+    const removeMaterial = await request(`/api/elearning/${learningMaterial._id}?kind=material`, {
+      method: "DELETE", headers: { cookie: teacherCookie },
+    });
+    assert.equal(removeMaterial.status, 200, "Assigned teacher could not remove their material.");
+    const removedFile = await request(pdf.url, { headers: { cookie } });
+    assert.equal(removedFile.status, 404, "Removing study material did not remove its private file.");
+    console.log("PASS Admin→Teacher→Student→Parent learning journey: course, lecture/video, PDF, mock test, progress, homework submission/grading, parent visibility and unauthorized file denial.");
+
     const updated = { ...student, email: "", parentEmail: "", gender: "", dateOfBirth: "", branchCode: "",
       discountType: "none", linkedTeacherId: null, rollNumber: "19" };
     await save(`/api/students/${studentId}`, updated, "PUT");
@@ -413,6 +591,12 @@ export async function verifyFormWrites(request, cookie, uri) {
 
     console.log("PASS MongoDB field and readback checks for timetable, interactive lessons, distance courses/lectures, subjects, classes, teachers, staff, students, attendance, notices, fees, inventory, settings, exam terms, date sheets, marks and payroll.");
   } finally {
+    if (appRoot) for (const url of uploadedFiles) {
+      const parts = new URL(url, "http://localhost").pathname.split("/").filter(Boolean).slice(3);
+      if (parts.length && ["materials", "lectures", "submissions"].includes(parts[0])) {
+        await unlink(path.join(appRoot, "storage", "uploads", ...parts)).catch(() => undefined);
+      }
+    }
     await connection.close();
   }
 }

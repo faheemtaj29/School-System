@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
-import type { TimetableView, ConflictWarning } from "@/backend/services/timetable.service";
+import { useEffect, useState } from "react";
+import type { TimetableView, ConflictWarning, LegacyTimetableAudit } from "@/backend/services/timetable.service";
 import type { Weekday } from "@/backend/models/Timetable";
 
 type ClassRow = { _id: string; name: string; section: string; hasTimetable: boolean };
@@ -24,6 +24,9 @@ export default function TimetablePage() {
   const [editSlot, setEditSlot] = useState<{ day: Weekday; period: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
+  const [audit, setAudit] = useState<LegacyTimetableAudit | null>(null);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditError, setAuditError] = useState("");
 
   // Slot editor state
   const [slotSubject, setSlotSubject] = useState("");
@@ -151,6 +154,21 @@ export default function TimetablePage() {
     setPublishing(false);
   }
 
+  async function auditLegacy() {
+    setAuditLoading(true);
+    setAuditError("");
+    try {
+      const response = await fetch("/api/timetable?action=legacyAudit", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "The old timetable audit could not be loaded.");
+      setAudit(data as LegacyTimetableAudit);
+    } catch (error) {
+      setAuditError(error instanceof Error ? error.message : "The old timetable audit could not be loaded.");
+    } finally {
+      setAuditLoading(false);
+    }
+  }
+
   const activeDays = tt ? tt.days : ["Mon", "Tue", "Wed", "Thu", "Fri"] as Weekday[];
   const periods = tt ? Array.from({ length: tt.periodsPerDay }, (_, i) => i + 1) : [];
 
@@ -159,11 +177,15 @@ export default function TimetablePage() {
       <div className="page-head">
         <h1 className="page-title">Timetable</h1>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-          <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="form-select" style={{ width: "auto" }} disabled={!academicYears.length}>
+          <a href="/campus" className="btn-ghost">Campus Operations</a>
+          <button type="button" onClick={auditLegacy} disabled={auditLoading} className="btn-dark">
+            {auditLoading ? "Checking…" : "Audit old schedule"}
+          </button>
+          <select value={academicYear} onChange={(e) => setAcademicYear(e.target.value)} className="tt-toolbar-select" style={{ width: "auto" }} disabled={!academicYears.length}>
             {!academicYears.length && <option value="">No academic years</option>}
             {academicYears.map((year) => <option key={year} value={year}>{year}</option>)}
           </select>
-          <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="form-select" style={{ minWidth: 180 }} disabled={!academicYear || classesLoading || !classes.length}>
+          <select value={selectedClass} onChange={(e) => setSelectedClass(e.target.value)} className="tt-toolbar-select" style={{ minWidth: 180 }} disabled={!academicYear || classesLoading || !classes.length}>
             <option value="">Select Class</option>
             {classes.map((c) => (
               <option key={c._id} value={c._id}>{c.name} {c.section}{c.hasTimetable ? " ✓" : ""}</option>
@@ -185,6 +207,39 @@ export default function TimetablePage() {
             <span key={i} className="tt-conflict-pill">{c.teacherName} — {c.day} P{c.period} also in {c.conflictClass}</span>
           ))}
         </div>
+      )}
+
+      {auditError && <p role="alert" className="alert err" style={{ marginTop: 16 }}>{auditError}</p>}
+      {audit && (
+        <section aria-label="Read-only legacy timetable audit" style={{ margin: "16px 0", padding: 16, border: "1px solid var(--border, #d7e1dc)", borderRadius: 12, background: "var(--surface, #fff)" }}>
+          <h2 style={{ margin: "0 0 8px", fontSize: 18 }}>Old timetable data audit (read-only)</h2>
+          <p className="mk-muted" style={{ margin: "0 0 12px" }}>
+            {audit.scanned === 0
+              ? "No old Campus Ops timetable records were found. This report does not change either schedule."
+              : `${audit.scanned} old records checked. No records were changed or deleted.`}
+          </p>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: 12 }}>
+            <span className="badge">Ready to import: {audit.readyToImport}</span>
+            <span className="badge badge-success">Already present: {audit.alreadyPresent}</span>
+            <span className="badge">Exact duplicates: {audit.exactDuplicates}</span>
+            <span className="badge badge-danger">Conflicts: {audit.conflicts}</span>
+            <span className="badge">Unresolved: {audit.unresolved}</span>
+            <span className="badge">Duplicate planner slots: {audit.canonicalDuplicateSlots}</span>
+          </div>
+          {audit.examples.length > 0 && (
+            <div className="table-scroll">
+              <table className="reg">
+                <thead><tr><th>Class</th><th>Year</th><th>Day</th><th>Period</th><th>Finding</th></tr></thead>
+                <tbody>{audit.examples.map((item, index) => (
+                  <tr key={`${item.className}-${item.day}-${item.period}-${index}`}>
+                    <td>{item.className}</td><td>{item.academicYear || "—"}</td><td>{item.day || "—"}</td><td>{item.period ?? "—"}</td><td>{item.issue}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+              {audit.scanned > audit.examples.length && <p className="mk-muted">Showing the first {audit.examples.length} findings.</p>}
+            </div>
+          )}
+        </section>
       )}
 
       {classesError && <p role="alert" className="mk-muted" style={{ marginTop: 24 }}>{classesError}</p>}
@@ -254,13 +309,13 @@ export default function TimetablePage() {
               {!slotIsBreak && (
                 <>
                   <label className="form-label">Subject
-                    <select className="form-select" value={slotSubject} onChange={(e) => setSlotSubject(e.target.value)}>
+                    <select className="tt-toolbar-select" value={slotSubject} onChange={(e) => setSlotSubject(e.target.value)}>
                       <option value="">— none —</option>
                       {meta?.subjects.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
                     </select>
                   </label>
                   <label className="form-label">Teacher
-                    <select className="form-select" value={slotTeacher} onChange={(e) => setSlotTeacher(e.target.value)}>
+                    <select className="tt-toolbar-select" value={slotTeacher} onChange={(e) => setSlotTeacher(e.target.value)}>
                       <option value="">— none —</option>
                       {meta?.teachers.map((t) => <option key={t._id} value={t._id}>{t.name}</option>)}
                     </select>

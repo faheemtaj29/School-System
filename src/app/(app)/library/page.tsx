@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import type { BookView, LoanView, LibraryStats } from "@/backend/services/library.service";
 
 type Tab = "books" | "loans" | "overdue";
+type Borrower = { _id: string; code: string; name: string; label: string };
+type BorrowerDirectory = { students: Borrower[]; teachers: Borrower[]; staff: Borrower[] };
 
 const STATUS_LABEL: Record<string, string> = { issued: "Issued", overdue: "Overdue", returned: "Returned", lost: "Lost" };
 const STATUS_CLASS: Record<string, string> = { issued: "badge info", overdue: "badge absent", returned: "badge present", lost: "" };
@@ -14,8 +16,11 @@ export default function LibraryPage() {
   const [books, setBooks] = useState<BookView[]>([]);
   const [loans, setLoans] = useState<LoanView[]>([]);
   const [stats, setStats] = useState<LibraryStats | null>(null);
+  const [borrowers, setBorrowers] = useState<BorrowerDirectory>({ students: [], teachers: [], staff: [] });
+  const [borrowerDirectoryState, setBorrowerDirectoryState] = useState<"loading" | "ready" | "error">("loading");
   const [q, setQ] = useState("");
   const [loading, setLoading] = useState(false);
+  const [actionError, setActionError] = useState("");
 
   // Book editor modal
   const [bookModal, setBookModal] = useState<Partial<BookView> | null>(null);
@@ -23,12 +28,18 @@ export default function LibraryPage() {
 
   // Issue modal
   const [issueModal, setIssueModal] = useState<{ bookId: string; bookTitle: string } | null>(null);
-  const [issueForm, setIssueForm] = useState({ borrowerName: "", borrowerType: "student", dueAt: "", notes: "" });
+  const [issueForm, setIssueForm] = useState({ borrowerId: "", borrowerName: "", borrowerType: "student", dueAt: "", notes: "" });
   const [issueSaving, setIssueSaving] = useState(false);
 
   // Return modal
   const [returnModal, setReturnModal] = useState<LoanView | null>(null);
   const [returnFine, setReturnFine] = useState(0);
+  const [returnSaving, setReturnSaving] = useState(false);
+
+  async function responseError(res: Response, fallback: string) {
+    const data = await res.json().catch(() => null) as { error?: string } | null;
+    return data?.error || fallback;
+  }
 
   function defaultDueDate() {
     const d = new Date();
@@ -56,69 +67,126 @@ export default function LibraryPage() {
     setLoading(false);
   }
 
-  useEffect(() => { loadStats(); }, []);
+  async function loadBorrowers() {
+    try {
+      const res = await fetch("/api/campus?view=directory");
+      if (!res.ok) throw new Error("Could not load borrower directory");
+      setBorrowers(await res.json());
+      setBorrowerDirectoryState("ready");
+    } catch {
+      setBorrowerDirectoryState("error");
+    }
+  }
 
   useEffect(() => {
+    loadStats();
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadBorrowers();
+  }, []);
+
+  const borrowerGroup = issueForm.borrowerType === "teacher"
+    ? { label: "teacher", href: "/teachers", people: borrowers.teachers }
+    : issueForm.borrowerType === "staff"
+      ? { label: "staff member", href: "/staff", people: borrowers.staff }
+      : { label: "student", href: "/students", people: borrowers.students };
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     if (tab === "books") loadBooks();
     if (tab === "loans") loadLoans("issued");
     if (tab === "overdue") loadLoans("overdue");
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // loadBooks/loadLoans close over state that should not retrigger on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   async function saveBook() {
     if (!bookModal) return;
+    setActionError("");
     setBookSaving(true);
-    const isNew = !bookModal._id;
-    const res = await fetch(isNew ? "/api/library/books" : `/api/library/books/${bookModal._id}`, {
-      method: isNew ? "POST" : "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(bookModal),
-    });
-    if (res.ok) { await loadBooks(); loadStats(); setBookModal(null); }
-    setBookSaving(false);
+    try {
+      const isNew = !bookModal._id;
+      const res = await fetch(isNew ? "/api/library/books" : `/api/library/books/${bookModal._id}`, {
+        method: isNew ? "POST" : "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(bookModal),
+      });
+      if (!res.ok) { setActionError(await responseError(res, "Could not save the book.")); return; }
+      await loadBooks(); loadStats(); setBookModal(null);
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setBookSaving(false);
+    }
   }
 
   async function deleteBook(id: string) {
     if (!confirm("Delete this book?")) return;
-    await fetch(`/api/library/books/${id}`, { method: "DELETE" });
-    setBooks((prev) => prev.filter((b) => b._id !== id));
-    loadStats();
+    setActionError("");
+    try {
+      const res = await fetch(`/api/library/books/${id}`, { method: "DELETE" });
+      if (!res.ok) { setActionError(await responseError(res, "Could not delete the book.")); return; }
+      setBooks((prev) => prev.filter((b) => b._id !== id));
+      loadStats();
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+    }
   }
 
   async function issueBook() {
     if (!issueModal) return;
+    setActionError("");
     setIssueSaving(true);
-    const res = await fetch("/api/library/loans", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ bookId: issueModal.bookId, ...issueForm }),
-    });
-    if (res.ok) { setIssueModal(null); loadBooks(); loadStats(); if (tab === "loans") loadLoans("issued"); }
-    setIssueSaving(false);
+    try {
+      const res = await fetch("/api/library/loans", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ bookId: issueModal.bookId, ...issueForm }),
+      });
+      if (!res.ok) { setActionError(await responseError(res, "Could not issue the book.")); return; }
+      setIssueModal(null); loadBooks(); loadStats(); if (tab === "loans") loadLoans("issued");
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setIssueSaving(false);
+    }
   }
 
   async function returnLoan(loanId: string, fine: number) {
-    await fetch(`/api/library/loans/${loanId}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "return", fine }),
-    });
-    setReturnModal(null);
-    loadStats();
-    if (tab === "loans") loadLoans("issued");
-    if (tab === "overdue") loadLoans("overdue");
+    setActionError("");
+    setReturnSaving(true);
+    try {
+      const res = await fetch(`/api/library/loans/${loanId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "return", fine }),
+      });
+      if (!res.ok) { setActionError(await responseError(res, "Could not return this book.")); return; }
+      setReturnModal(null);
+      loadStats();
+      if (tab === "loans") loadLoans("issued");
+      if (tab === "overdue") loadLoans("overdue");
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+    } finally {
+      setReturnSaving(false);
+    }
   }
 
   async function markLost(loanId: string) {
     if (!confirm("Mark as lost? This will close the loan.")) return;
-    await fetch(`/api/library/loans/${loanId}`, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ action: "lost" }),
-    });
-    loadStats();
-    if (tab === "loans") loadLoans("issued");
-    if (tab === "overdue") loadLoans("overdue");
+    setActionError("");
+    try {
+      const res = await fetch(`/api/library/loans/${loanId}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "lost" }),
+      });
+      if (!res.ok) { setActionError(await responseError(res, "Could not mark this book as lost.")); return; }
+      loadStats();
+      if (tab === "loans") loadLoans("issued");
+      if (tab === "overdue") loadLoans("overdue");
+    } catch {
+      setActionError("Could not reach the server. Check your connection and try again.");
+    }
   }
 
   return (
@@ -135,6 +203,10 @@ export default function LibraryPage() {
           <button className="btn btn-outline" onClick={async () => { const r = await fetch("/api/library/loans?action=syncOverdue"); if (r.ok) loadLoans("overdue"); }}>Sync Overdue</button>
         )}
       </div>
+
+      {actionError && !issueModal && !returnModal && !bookModal && (
+        <p role="alert" style={{ color: "var(--red, #d6483d)", margin: "12px 0" }}>{actionError}</p>
+      )}
 
       {/* Stats row */}
       {stats && (
@@ -176,8 +248,8 @@ export default function LibraryPage() {
                   <td><span className={BOOK_STATUS_CLASS[b.status]}>{b.status}</span></td>
                   <td>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <button className="btn btn-sm btn-outline" disabled={b.available < 1} onClick={() => { setIssueModal({ bookId: b._id, bookTitle: b.title }); setIssueForm({ borrowerName: "", borrowerType: "student", dueAt: defaultDueDate(), notes: "" }); }}>Issue</button>
-                      <button className="btn btn-sm btn-outline" onClick={() => setBookModal(b)}>Edit</button>
+                      <button className="btn btn-sm btn-outline" disabled={b.available < 1} onClick={() => { setActionError(""); setIssueModal({ bookId: b._id, bookTitle: b.title }); setIssueForm({ borrowerId: "", borrowerName: "", borrowerType: "student", dueAt: defaultDueDate(), notes: "" }); }}>Issue</button>
+                      <button className="btn btn-sm btn-outline" onClick={() => { setActionError(""); setBookModal(b); }}>Edit</button>
                       <button className="btn btn-sm btn-danger-outline" onClick={() => deleteBook(b._id)}>Del</button>
                     </div>
                   </td>
@@ -207,7 +279,7 @@ export default function LibraryPage() {
                   <td><span className={STATUS_CLASS[l.status]}>{STATUS_LABEL[l.status]}</span></td>
                   <td>
                     <div style={{ display: "flex", gap: 4 }}>
-                      <button className="btn btn-sm btn-primary" onClick={() => { setReturnModal(l); setReturnFine(l.overdueDays ? l.overdueDays * 5 : 0); }}>Return</button>
+                      <button className="btn btn-sm btn-primary" onClick={() => { setActionError(""); setReturnModal(l); setReturnFine(l.overdueDays ? l.overdueDays * 5 : 0); }}>Return</button>
                       <button className="btn btn-sm btn-danger-outline" onClick={() => markLost(l._id)}>Lost</button>
                     </div>
                   </td>
@@ -224,6 +296,7 @@ export default function LibraryPage() {
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head"><b>{bookModal._id ? "Edit Book" : "Add Book"}</b><button className="modal-close" onClick={() => setBookModal(null)}>✕</button></div>
             <div className="modal-body" style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              {actionError && <p role="alert" style={{ color: "var(--red, #d6483d)", gridColumn: "1/-1", margin: 0 }}>{actionError}</p>}
               <label className="form-label" style={{ gridColumn: "1/-1" }}>Title *
                 <input className="form-input" value={bookModal.title || ""} onChange={(e) => setBookModal({ ...bookModal, title: e.target.value })} />
               </label>
@@ -247,7 +320,7 @@ export default function LibraryPage() {
               </label>
             </div>
             <div className="modal-foot">
-              <button className="btn btn-primary" onClick={saveBook} disabled={bookSaving}>{bookSaving ? "Saving…" : "Save"}</button>
+              <button className="btn btn-primary" onClick={saveBook} disabled={bookSaving || !bookModal.title?.trim()}>{bookSaving ? "Saving…" : "Save"}</button>
             </div>
           </div>
         </div>
@@ -259,16 +332,37 @@ export default function LibraryPage() {
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head"><b>Issue: {issueModal.bookTitle}</b><button className="modal-close" onClick={() => setIssueModal(null)}>✕</button></div>
             <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-              <label className="form-label">Borrower Name *
-                <input className="form-input" value={issueForm.borrowerName} onChange={(e) => setIssueForm({ ...issueForm, borrowerName: e.target.value })} placeholder="Full name" />
-              </label>
+              {actionError && <p role="alert" style={{ color: "var(--red, #d6483d)", margin: 0 }}>{actionError}</p>}
               <label className="form-label">Borrower Type
-                <select className="form-select" value={issueForm.borrowerType} onChange={(e) => setIssueForm({ ...issueForm, borrowerType: e.target.value })}>
+                <select className="form-select" value={issueForm.borrowerType} onChange={(e) => setIssueForm({ ...issueForm, borrowerType: e.target.value, borrowerId: "", borrowerName: "" })}>
                   <option value="student">Student</option>
                   <option value="teacher">Teacher</option>
                   <option value="staff">Staff</option>
                 </select>
               </label>
+              <label className="form-label">Borrower *
+                <select className="form-select" value={issueForm.borrowerId} disabled={borrowerDirectoryState !== "ready"} onChange={(e) => {
+                  const person = borrowerGroup.people.find((candidate) => candidate._id === e.target.value);
+                  setIssueForm({ ...issueForm, borrowerId: e.target.value, borrowerName: person?.name || "" });
+                }}>
+                  <option value="">Select {borrowerGroup.label}</option>
+                  {borrowerGroup.people.map((person) => <option key={person._id} value={person._id}>{person.label}</option>)}
+                </select>
+              </label>
+              {borrowerDirectoryState === "loading" && <p role="status" style={{ margin: 0 }}>Loading active borrowers…</p>}
+              {borrowerDirectoryState === "error" && (
+                <p role="alert" style={{ color: "var(--red, #d6483d)", margin: 0 }}>
+                  Could not load the borrower list. <button type="button" className="btn btn-sm btn-outline" onClick={() => { setBorrowerDirectoryState("loading"); void loadBorrowers(); }}>Retry</button>
+                </p>
+              )}
+              {borrowerDirectoryState === "ready" && borrowerGroup.people.length === 0 && (
+                <p role="status" style={{ color: "var(--text-secondary, #667085)", margin: 0 }}>
+                  No active {borrowerGroup.label} records are available. Add one under{" "}
+                  <a href={borrowerGroup.href} style={{ fontWeight: 700, textDecoration: "underline" }}>
+                    {borrowerGroup.label === "student" ? "Students" : borrowerGroup.label === "teacher" ? "Teachers" : "Campus Staff"}
+                  </a>{" "}before issuing this book.
+                </p>
+              )}
               <label className="form-label">Due Date *
                 <input type="date" className="form-input" value={issueForm.dueAt} onChange={(e) => setIssueForm({ ...issueForm, dueAt: e.target.value })} />
               </label>
@@ -277,7 +371,7 @@ export default function LibraryPage() {
               </label>
             </div>
             <div className="modal-foot">
-              <button className="btn btn-primary" onClick={issueBook} disabled={issueSaving || !issueForm.borrowerName || !issueForm.dueAt}>
+              <button className="btn btn-primary" onClick={issueBook} disabled={issueSaving || borrowerDirectoryState !== "ready" || !issueForm.borrowerId || !issueForm.dueAt}>
                 {issueSaving ? "Issuing…" : "Issue Book"}
               </button>
             </div>
@@ -291,6 +385,7 @@ export default function LibraryPage() {
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head"><b>Return: {returnModal.bookTitle}</b><button className="modal-close" onClick={() => setReturnModal(null)}>✕</button></div>
             <div className="modal-body" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+              {actionError && <p role="alert" style={{ color: "var(--red, #d6483d)", margin: 0 }}>{actionError}</p>}
               <p><b>Borrower:</b> {returnModal.borrowerName}</p>
               <p><b>Due:</b> {new Date(returnModal.dueAt).toLocaleDateString()}</p>
               {returnModal.overdueDays && returnModal.overdueDays > 0 ? (
@@ -301,7 +396,9 @@ export default function LibraryPage() {
               </label>
             </div>
             <div className="modal-foot">
-              <button className="btn btn-primary" onClick={() => returnLoan(returnModal._id, returnFine)}>Confirm Return</button>
+              <button className="btn btn-primary" onClick={() => returnLoan(returnModal._id, returnFine)} disabled={returnSaving || returnFine < 0}>
+                {returnSaving ? "Returning…" : "Confirm Return"}
+              </button>
             </div>
           </div>
         </div>

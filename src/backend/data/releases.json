@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.3.6",
+    "publishedAt": "2026-12-05T03:12:02Z",
+    "feature": "Distance Learning now supports saved timed quizzes, course-linked homework and student lesson progress; interactive lesson packs cover 8 packs and 40 lessons.",
+    "bugFixes": [
+      "Private learning files use role and enrollment checks, and broken material uploads and parent/student submission downloads are fixed.",
+      "Release packaging retains compiled upload routes, and interrupted or truncated update downloads are rejected and cleaned up.",
+      "Timetable, library, campus and learning workflows receive the reviewed fixes in this candidate."
+    ]
+  },
+  {
     "version": "0.3.5",
     "publishedAt": "2026-12-04T14:55:03Z",
     "feature": "Software Update now discovers the latest stable release through GitHub's public release page when the releases API is temporarily throttled.",

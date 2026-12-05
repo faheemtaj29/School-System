@@ -564,6 +564,19 @@ svg.ico {
   color: var(--text);
 }
 
+.tt-toolbar-select {
+  min-height: 40px;
+  padding: 8px 32px 8px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+.tt-toolbar-select:focus-visible { outline: 2px solid var(--jade); outline-offset: 2px; }
+.tt-toolbar-select:disabled { opacity: 0.65; cursor: not-allowed; }
+
 /* ---- KPI cards ---- */
 .kpi-row {
   display: grid;

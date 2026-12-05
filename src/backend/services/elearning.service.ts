@@ -9,7 +9,7 @@ import { Fee } from "@/backend/models/Fee";
 import { parseOptionalDate } from "@/backend/lib/http";
 import { ServiceError, type SessionUser } from "@/backend/types";
 import { accountingService } from "@/backend/services/accounting.service";
-import { resolveStudent, resolveTeacher } from "@/backend/lib/portal";
+import { resolveChildren, resolveStudent, resolveTeacher } from "@/backend/lib/portal";
 import { letterhead } from "@/backend/lib/letterhead";
 import type { z } from "zod";
 import { Types, isValidObjectId } from "mongoose";
@@ -35,7 +35,12 @@ type MaterialInput = z.infer<typeof materialSchema>;
 
 /** Deletes an uploaded material file; links and files elsewhere are left alone. */
 async function removeMaterialFile(url: string) {
-  if (!/^\/uploads\/materials\/[\w.-]+$/.test(url)) return;
+  const privateFile = /^\/api\/uploads\/files\/materials\/([\w-][\w.-]*)$/.exec(url);
+  if (privateFile) {
+    await unlink(path.join(process.cwd(), "storage", "uploads", "materials", privateFile[1])).catch(() => undefined);
+    return;
+  }
+  if (!/^\/uploads\/materials\/[\w-][\w.-]*$/.test(url)) return;
   await unlink(path.join(process.cwd(), "public", url)).catch(() => undefined);
 }
 type EnrollmentInput = z.infer<typeof enrollmentSchema>;
@@ -105,7 +110,7 @@ async function syncEnrollmentFinance(
 }
 
 export const elearningService = {
-  async stats(scope?: { teacherId?: string; studentId?: string }) {
+  async stats(scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     if (scope?.teacherId) {
       const courseIds = (
@@ -126,17 +131,19 @@ export const elearningService = {
       ]);
       return { courses, lectures, enrollments, diplomas, liveNow };
     }
-    if (scope?.studentId) {
+    const studentIds = scope?.studentIds?.length ? scope.studentIds : scope?.studentId ? [scope.studentId] : [];
+    if (scope && ("studentIds" in scope || "studentId" in scope)) {
+      if (!studentIds.length) return { courses: 0, lectures: 0, enrollments: 0, diplomas: 0, liveNow: 0 };
       const enrollments = await Enrollment.find({
-        studentId: scope.studentId,
-        status: { $ne: "dropped" },
+        studentId: { $in: studentIds },
+        status: { $in: ["active", "completed"] },
       })
         .select("courseId")
         .lean();
       const courseIds = enrollments.map((e) => e.courseId);
       const [lectures, diplomas, liveNow] = await Promise.all([
         Lecture.countDocuments({ courseId: { $in: courseIds } }),
-        Diploma.countDocuments({ studentId: scope.studentId, status: "issued" }),
+        Diploma.countDocuments({ studentId: { $in: studentIds }, status: "issued" }),
         Lecture.countDocuments({ courseId: { $in: courseIds }, type: "live", status: "live" }),
       ]);
       return {
@@ -162,15 +169,20 @@ export const elearningService = {
       const teacher = await resolveTeacher(session);
       return { role: "teacher" as const, teacherId: teacher ? String(teacher._id) : null };
     }
-    if (session.role === "student" || session.role === "parent") {
+    if (session.role === "student") {
       const student = await resolveStudent(session);
-      return { role: "student" as const, studentId: student ? String(student._id) : null };
+      const studentId = student ? String(student._id) : null;
+      return { role: "student" as const, studentId, studentIds: studentId ? [studentId] : [] };
+    }
+    if (session.role === "parent") {
+      const students = await resolveChildren(session);
+      return { role: "student" as const, studentId: null, studentIds: students.map((student) => String(student._id)) };
     }
     return { role: "admin" as const };
   },
 
   // —— Courses ——
-  async listCourses(scope?: { teacherId?: string; studentId?: string }) {
+  async listCourses(scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     if (scope?.teacherId) {
       return Course.find({ teacherId: scope.teacherId })
@@ -178,9 +190,11 @@ export const elearningService = {
         .sort({ createdAt: -1 })
         .lean();
     }
-    if (scope?.studentId) {
+    const studentIds = scope?.studentIds?.length ? scope.studentIds : scope?.studentId ? [scope.studentId] : [];
+    if (scope && ("studentIds" in scope || "studentId" in scope)) {
+      if (!studentIds.length) return [];
       const enrolled = await Enrollment.find({
-        studentId: scope.studentId,
+        studentId: { $in: studentIds },
         status: { $ne: "dropped" },
       })
         .select("courseId")
@@ -273,7 +287,7 @@ export const elearningService = {
 
   // —— Course catalogue (students browse and join) ——
   /** Courses open for joining, with seats left and, for a student, whether they have joined. */
-  async catalogue(studentId?: string | null) {
+  async catalogue(studentId?: string | string[] | null) {
     await dbConnect();
     const courses = await Course.find({ status: { $in: ["open", "ongoing"] } })
       .populate("teacherId", "firstName lastName")
@@ -287,7 +301,7 @@ export const elearningService = {
       ]),
       Lecture.aggregate<{ _id: unknown; n: number }>([{ $match: { courseId: { $in: ids } } }, { $group: { _id: "$courseId", n: { $sum: 1 } } }]),
       Material.aggregate<{ _id: unknown; n: number }>([{ $match: { courseId: { $in: ids } } }, { $group: { _id: "$courseId", n: { $sum: 1 } } }]),
-      studentId ? Enrollment.find({ studentId, courseId: { $in: ids } }).select("courseId status").lean() : Promise.resolve([]),
+      studentId ? Enrollment.find({ studentId: { $in: Array.isArray(studentId) ? studentId : [studentId] }, courseId: { $in: ids } }).select("courseId status").lean() : Promise.resolve([]),
     ]);
     const n = (list: { _id: unknown; n: number }[], id: unknown) => list.find((x) => String(x._id) === String(id))?.n || 0;
     return courses.map((c) => {
@@ -332,7 +346,7 @@ export const elearningService = {
 
   // —— Study materials ——
   /** A teacher sees materials of the courses they teach; a student those of their enrolled courses. */
-  async listMaterials(courseId?: string | null, scope?: { teacherId?: string; studentId?: string }) {
+  async listMaterials(courseId?: string | null, scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
     if (courseId) filter.courseId = courseId;
@@ -340,9 +354,11 @@ export const elearningService = {
       const mine = (await Course.find({ teacherId: scope.teacherId }).select("_id").lean()).map((c) => c._id);
       filter.courseId = courseId ? { $in: mine.filter((c) => String(c) === courseId) } : { $in: mine };
     }
-    if (scope?.studentId) {
+    const studentIds = scope?.studentIds?.length ? scope.studentIds : scope?.studentId ? [scope.studentId] : [];
+    if (scope && ("studentIds" in scope || "studentId" in scope)) {
+      if (!studentIds.length) return Material.find({ _id: { $exists: false } }).lean();
       const enrolled = (
-        await Enrollment.find({ studentId: scope.studentId, status: { $ne: "dropped" } }).select("courseId").lean()
+        await Enrollment.find({ studentId: { $in: studentIds }, status: { $in: ["active", "completed"] } }).select("courseId").lean()
       ).map((e) => e.courseId);
       filter.courseId = courseId ? { $in: enrolled.filter((c) => String(c) === courseId) } : { $in: enrolled };
     }
@@ -379,7 +395,7 @@ export const elearningService = {
   // —— Lectures ——
   async listLectures(
     courseId?: string | null,
-    scope?: { teacherId?: string; studentId?: string }
+    scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }
   ) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
@@ -390,10 +406,12 @@ export const elearningService = {
       ).map((c) => c._id);
       filter.$or = [{ teacherId: scope.teacherId }, { courseId: { $in: courseIds } }];
     }
-    if (scope?.studentId) {
+    const studentIds = scope?.studentIds?.length ? scope.studentIds : scope?.studentId ? [scope.studentId] : [];
+    if (scope && ("studentIds" in scope || "studentId" in scope)) {
+      if (!studentIds.length) return Lecture.find({ _id: { $exists: false } }).lean();
       const enrolled = await Enrollment.find({
-        studentId: scope.studentId,
-        status: { $ne: "dropped" },
+        studentId: { $in: studentIds },
+        status: { $in: ["active", "completed"] },
       })
         .select("courseId")
         .lean();
@@ -442,12 +460,13 @@ export const elearningService = {
   // —— Enrollments ——
   async listEnrollments(
     courseId?: string | null,
-    scope?: { teacherId?: string; studentId?: string }
+    scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }
   ) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
     if (courseId) filter.courseId = courseId;
-    if (scope?.studentId) filter.studentId = scope.studentId;
+    if (scope?.studentIds?.length) filter.studentId = { $in: scope.studentIds };
+    else if (scope?.studentId) filter.studentId = scope.studentId;
     if (scope?.teacherId) {
       const courseIds = (
         await Course.find({ teacherId: scope.teacherId }).select("_id").lean()
@@ -513,7 +532,7 @@ export const elearningService = {
     const enrollment = await Enrollment.findOne({
       _id: enrollmentId,
       studentId,
-      status: { $ne: "dropped" },
+      status: { $in: ["active", "completed"] },
     });
     if (!enrollment) {
       throw new ServiceError("NOT_FOUND", "Enrollment not found", 404);
@@ -680,80 +699,183 @@ export const elearningService = {
     return { ok: true };
   },
 
-  async listQuizzes(courseId?: string | null, scope?: { teacherId?: string; studentId?: string }) {
+  async listQuizzes(courseId?: string | null, scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     const filter: Record<string, unknown> = { active: true };
-    if (courseId) filter.courseId = courseId;
     if (scope?.teacherId) {
       const courseIds = (
         await Course.find({ teacherId: scope.teacherId }).select("_id").lean()
       ).map((c) => c._id);
-      filter.courseId = courseId ? courseId : { $in: courseIds };
+      if (courseId && !courseIds.some((id) => String(id) === courseId)) {
+        throw new ServiceError("FORBIDDEN", "This quiz is outside your assigned courses", 403);
+      }
+      filter.courseId = courseId || { $in: courseIds };
     }
-    if (scope?.studentId) {
+    const studentIds = scope?.studentIds?.length ? scope.studentIds : scope?.studentId ? [scope.studentId] : [];
+    if (scope && ("studentIds" in scope || "studentId" in scope)) {
+      if (!studentIds.length) return [];
       const enrolled = (
-        await Enrollment.find({ studentId: scope.studentId, status: { $in: ["active", "completed"] } })
+        await Enrollment.find({ studentId: { $in: studentIds }, status: { $in: ["active", "completed"] } })
           .select("courseId")
           .lean()
       ).map((e) => e.courseId);
-      filter.courseId = courseId ? courseId : { $in: enrolled };
+      if (courseId && !enrolled.some((id) => String(id) === courseId)) {
+        throw new ServiceError("FORBIDDEN", "This quiz is outside your enrolled courses", 403);
+      }
+      filter.courseId = courseId || { $in: enrolled };
     }
-    return Quiz.find(filter)
+    const quizzes = await Quiz.find(filter)
       .populate("courseId", "code title")
       .sort({ updatedAt: -1 })
       .lean();
+    const studentScoped = Boolean(scope && ("studentIds" in scope || "studentId" in scope));
+    if (!studentScoped) return quizzes;
+    return quizzes.map((quiz) => ({
+      ...quiz,
+      questions: quiz.questions.map((question: { prompt: string; options: string[] }) => ({
+        prompt: question.prompt,
+        options: question.options,
+      })),
+    }));
   },
 
-  async createQuiz(data: QuizInput) {
+  async createQuiz(data: QuizInput, scope?: { teacherId?: string | null }) {
     await dbConnect();
+    if (scope && "teacherId" in scope) {
+      if (!scope.teacherId || !(await Course.exists({ _id: data.courseId, teacherId: scope.teacherId }))) {
+        throw new ServiceError("FORBIDDEN", "You can only create quizzes for your assigned courses", 403);
+      }
+    }
     return Quiz.create(data);
   },
 
-  async removeQuiz(id: string) {
+  async removeQuiz(id: string, scope?: { teacherId?: string | null }) {
     await dbConnect();
+    if (scope && "teacherId" in scope) {
+      if (!scope.teacherId) throw new ServiceError("FORBIDDEN", "Teacher profile is not linked", 403);
+      const quiz = await Quiz.findById(id).select("courseId").lean();
+      if (!quiz) throw new ServiceError("NOT_FOUND", "Quiz not found", 404);
+      if (!(await Course.exists({ _id: quiz.courseId, teacherId: scope.teacherId }))) {
+        throw new ServiceError("FORBIDDEN", "You can only manage quizzes for your assigned courses", 403);
+      }
+    }
     const item = await Quiz.findByIdAndDelete(id);
     if (!item) throw new ServiceError("NOT_FOUND", "Quiz not found", 404);
     await QuizAttempt.deleteMany({ quizId: id });
     return { ok: true };
   },
 
+  async startQuiz(data: QuizAttemptInput, session: SessionUser) {
+    await dbConnect();
+    if (session.role !== "student") {
+      throw new ServiceError("FORBIDDEN", "Only the signed-in student can submit a quiz attempt", 403);
+    }
+    const quiz = await Quiz.findById(data.quizId!).lean();
+    if (!quiz) throw new ServiceError("NOT_FOUND", "Quiz not found", 404);
+    if (!quiz.active) throw new ServiceError("VALIDATION", "This quiz is no longer active", 400);
+    const student = await resolveStudent(session);
+    if (!student) throw new ServiceError("VALIDATION", "Student profile not linked", 400);
+    const enrollment = await Enrollment.exists({
+      courseId: quiz.courseId,
+      studentId: student._id,
+      status: { $in: ["active", "completed"] },
+    });
+    if (!enrollment) throw new ServiceError("FORBIDDEN", "You must be enrolled in this course to submit its quiz", 403);
+    const existing = await QuizAttempt.findOne({ quizId: quiz._id, studentId: student._id, status: "in-progress" }).sort({ startedAt: -1 });
+    if (existing) return { attempt: existing, quiz };
+    const submitted = await QuizAttempt.countDocuments({ quizId: quiz._id, studentId: student._id, status: { $ne: "in-progress" } });
+    if (quiz.attemptLimit > 0 && submitted >= quiz.attemptLimit) {
+      throw new ServiceError("VALIDATION", "You have used all attempts allowed for this quiz", 400);
+    }
+    let attempt;
+    try {
+      attempt = await QuizAttempt.create({ quizId: quiz._id, studentId: student._id, answers: [], status: "in-progress", startedAt: new Date() });
+    } catch (error) {
+      if ((error as { code?: number })?.code !== 11000) throw error;
+      const concurrent = await QuizAttempt.findOne({ quizId: quiz._id, studentId: student._id, status: "in-progress" }).sort({ startedAt: -1 });
+      if (!concurrent) throw error;
+      attempt = concurrent;
+    }
+    return { attempt, quiz };
+  },
+
   async submitQuiz(data: QuizAttemptInput, session: SessionUser) {
     await dbConnect();
-    const quiz = await Quiz.findById(data.quizId).lean();
+    if (session.role !== "student") throw new ServiceError("FORBIDDEN", "Only the signed-in student can submit a quiz attempt", 403);
+    const student = await resolveStudent(session);
+    if (!student) throw new ServiceError("VALIDATION", "Student profile not linked", 400);
+    const attempt = await QuizAttempt.findOne({ _id: data.attemptId, studentId: student._id, status: "in-progress" });
+    if (!attempt) throw new ServiceError("NOT_FOUND", "Open quiz attempt not found", 404);
+    const quiz = await Quiz.findById(attempt.quizId).lean();
     if (!quiz) throw new ServiceError("NOT_FOUND", "Quiz not found", 404);
-
-    let studentId = data.studentId;
-    if (session.role === "student" || session.role === "parent") {
-      const student = await resolveStudent(session);
-      if (!student) throw new ServiceError("VALIDATION", "Student profile not linked", 400);
-      studentId = String(student._id);
+    if (!quiz.active) throw new ServiceError("VALIDATION", "This quiz is no longer active", 400);
+    const enrollment = await Enrollment.exists({ courseId: quiz.courseId, studentId: student._id, status: { $in: ["active", "completed"] } });
+    if (!enrollment) throw new ServiceError("FORBIDDEN", "You must be enrolled in this course to submit its quiz", 403);
+    if (!data.answers || data.answers.length !== quiz.questions.length || data.answers.some((answer, index) =>
+      !Number.isInteger(answer) || answer < -1 || answer >= quiz.questions[index].options.length
+    )) throw new ServiceError("VALIDATION", "Answers do not match this quiz", 400);
+    const answers = data.answers!;
+    const expired = quiz.durationMin > 0 && Date.now() >= attempt.startedAt.getTime() + quiz.durationMin * 60_000;
+    if (!expired && answers.some((answer) => answer < 0)) {
+      throw new ServiceError("VALIDATION", "Answer every question before submitting", 400);
     }
-    if (!studentId) throw new ServiceError("VALIDATION", "studentId is required", 400);
 
     let score = 0;
     quiz.questions.forEach((q: { correctIndex: number }, i: number) => {
-      if (Number(data.answers[i]) === q.correctIndex) score += 1;
+      if (Number(answers[i]) === q.correctIndex) score += 1;
     });
     const total = quiz.questions.length || 1;
     const percent = Math.round((score / total) * 100);
     const passed = percent >= (quiz.passPercent || 50);
 
-    return QuizAttempt.create({
-      quizId: data.quizId,
-      studentId,
-      answers: data.answers,
-      score,
-      percent,
-      passed,
-      submittedAt: new Date(),
-    });
+    const submittedAt = new Date();
+    const saved = await QuizAttempt.findOneAndUpdate(
+      { _id: attempt._id, studentId: student._id, status: "in-progress" },
+      { $set: { answers, score, percent, passed, status: "submitted", submittedAt } },
+      { new: true }
+    );
+    if (!saved) throw new ServiceError("CONFLICT", "This quiz attempt has already been submitted", 409);
+    return saved;
   },
 
-  async listAttempts(quizId?: string | null, scope?: { studentId?: string }) {
+  async saveQuizProgress(data: QuizAttemptInput, session: SessionUser) {
+    await dbConnect();
+    if (session.role !== "student") throw new ServiceError("FORBIDDEN", "Only the signed-in student can save a quiz attempt", 403);
+    const student = await resolveStudent(session);
+    if (!student) throw new ServiceError("VALIDATION", "Student profile not linked", 400);
+    const attempt = await QuizAttempt.findOne({ _id: data.attemptId, studentId: student._id, status: "in-progress" });
+    if (!attempt) throw new ServiceError("NOT_FOUND", "Open quiz attempt not found", 404);
+    const quiz = await Quiz.findById(attempt.quizId).lean();
+    if (!quiz) throw new ServiceError("NOT_FOUND", "Quiz not found", 404);
+    if (quiz.durationMin > 0 && Date.now() >= attempt.startedAt.getTime() + quiz.durationMin * 60_000) {
+      throw new ServiceError("VALIDATION", "The quiz time has ended. Submit your saved answers to finish", 400);
+    }
+    if (!data.answers || data.answers.length !== quiz.questions.length || data.answers.some((answer, index) =>
+      !Number.isInteger(answer) || answer < -1 || answer >= quiz.questions[index].options.length
+    )) throw new ServiceError("VALIDATION", "Answers do not match this quiz", 400);
+    return QuizAttempt.findOneAndUpdate(
+      { _id: attempt._id, studentId: student._id, status: "in-progress" },
+      { $set: { answers: data.answers } },
+      { new: true }
+    );
+  },
+
+  async listAttempts(quizId?: string | null, scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     const filter: Record<string, unknown> = {};
-    if (quizId) filter.quizId = quizId;
-    if (scope?.studentId) filter.studentId = scope.studentId;
+    if (scope && "teacherId" in scope) {
+      if (!scope.teacherId) return [];
+      const courseIds = (await Course.find({ teacherId: scope.teacherId }).distinct("_id"));
+      const quizIds = await Quiz.find({ courseId: { $in: courseIds } }).distinct("_id");
+      if (quizId && !quizIds.some((id) => String(id) === quizId)) {
+        throw new ServiceError("FORBIDDEN", "This quiz is outside your assigned courses", 403);
+      }
+      filter.quizId = quizId || { $in: quizIds };
+    } else if (quizId) {
+      filter.quizId = quizId;
+    }
+    if (scope && "studentIds" in scope) filter.studentId = { $in: scope.studentIds || [] };
+    else if (scope?.studentId) filter.studentId = scope.studentId;
     return QuizAttempt.find(filter)
       .populate("studentId", "firstName lastName admissionNo")
       .populate("quizId", "title passPercent")

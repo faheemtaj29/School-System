@@ -5,6 +5,9 @@ import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
 import { LibraryBook, LibraryLoan } from "@/backend/models/CampusModules";
 import type { ILibraryBook, ILibraryLoan } from "@/backend/models/CampusModules";
+import { Student } from "@/backend/models/Student";
+import { Teacher } from "@/backend/models/Teacher";
+import { Staff } from "@/backend/models/Staff";
 import { ServiceError } from "@/backend/types";
 
 export type BookView = {
@@ -48,6 +51,12 @@ export type LibraryStats = {
 
 const FINE_PER_DAY = 5; // Rs 5 per overdue day
 
+function bookStatus(available: number, copies: number): ILibraryBook["status"] {
+  if (available <= 0) return "unavailable";
+  if (copies > 1 && available <= Math.max(1, Math.floor(copies * 0.25))) return "low";
+  return "available";
+}
+
 function toBookView(doc: Record<string, unknown>): BookView {
   return {
     _id: String(doc._id),
@@ -60,7 +69,7 @@ function toBookView(doc: Record<string, unknown>): BookView {
     available: doc.available as number,
     barcode: doc.barcode as string | undefined,
     location: doc.location as string | undefined,
-    status: doc.status as ILibraryBook["status"],
+    status: bookStatus(doc.available as number, doc.copies as number),
   };
 }
 
@@ -109,15 +118,22 @@ export const libraryService = {
   async createBook(data: Partial<ILibraryBook>): Promise<BookView> {
     await dbConnect();
     const copies = data.copies ?? 1;
-    const doc = await LibraryBook.create({ ...data, copies, available: copies, status: copies > 1 ? "available" : copies === 1 ? "available" : "unavailable" });
+    if (!Number.isInteger(copies) || copies < 1) throw new ServiceError("VALIDATION", "Copies must be at least 1", 400);
+    const doc = await LibraryBook.create({ ...data, copies, available: copies, status: bookStatus(copies, copies) });
     return toBookView(doc.toObject());
   },
 
   async updateBook(id: string, data: Partial<ILibraryBook>): Promise<BookView> {
     await dbConnect();
-    const doc = await LibraryBook.findByIdAndUpdate(id, { $set: data }, { new: true }).lean();
-    if (!doc) throw new ServiceError("NOT_FOUND", "Book not found", 404);
-    return toBookView(doc);
+    const book = await LibraryBook.findById(id);
+    if (!book) throw new ServiceError("NOT_FOUND", "Book not found", 404);
+    const copies = data.copies ?? book.copies;
+    if (!Number.isInteger(copies) || copies < 1) throw new ServiceError("VALIDATION", "Copies must be at least 1", 400);
+    const onLoan = book.copies - book.available;
+    if (copies < onLoan) throw new ServiceError("VALIDATION", `${onLoan} copies are on loan — copies cannot be fewer than that`, 400);
+    Object.assign(book, data, { copies, available: copies - onLoan, status: bookStatus(copies - onLoan, copies) });
+    await book.save();
+    return toBookView(book.toObject());
   },
 
   async deleteBook(id: string): Promise<void> {
@@ -146,50 +162,98 @@ export const libraryService = {
     return docs.map(toLoanView);
   },
 
-  async issue(bookId: string, input: { borrowerType: ILibraryLoan["borrowerType"]; borrowerId?: string; borrowerName: string; dueAt: string; notes?: string }): Promise<LoanView> {
+  async issue(bookId: string, input: { borrowerType: ILibraryLoan["borrowerType"]; borrowerId: string; borrowerName?: string; dueAt: string; notes?: string }): Promise<LoanView> {
     await dbConnect();
-    const book = await LibraryBook.findById(bookId);
-    if (!book) throw new ServiceError("NOT_FOUND", "Book not found", 404);
-    if (book.available < 1) throw new ServiceError("CONFLICT", "No copies available", 409);
-    const loan = await LibraryLoan.create({
-      bookId: new Types.ObjectId(bookId),
-      borrowerType: input.borrowerType,
-      borrowerId: input.borrowerId ? new Types.ObjectId(input.borrowerId) : undefined,
-      borrowerName: input.borrowerName,
-      issuedAt: new Date(),
-      dueAt: new Date(input.dueAt),
-      fine: 0,
-      status: "issued",
-      notes: input.notes,
-    });
-    book.available = Math.max(0, book.available - 1);
-    book.status = book.available === 0 ? "unavailable" : book.available === 1 ? "low" : "available";
-    await book.save();
+    if (!Types.ObjectId.isValid(input.borrowerId)) {
+      throw new ServiceError("VALIDATION", "Select a valid active borrower", 400);
+    }
+    const borrowerId = new Types.ObjectId(input.borrowerId);
+    const borrower = input.borrowerType === "student"
+      ? await Student.findOne({ _id: borrowerId, status: "active" }).select("firstName lastName").lean()
+      : input.borrowerType === "teacher"
+        ? await Teacher.findOne({ _id: borrowerId, status: "active" }).select("firstName lastName").lean()
+        : input.borrowerType === "staff"
+          ? await Staff.findOne({ _id: borrowerId, status: "active" }).select("firstName lastName").lean()
+          : null;
+    if (!borrower) throw new ServiceError("VALIDATION", "Selected borrower is missing, inactive, or does not match the selected type", 400);
+    const borrowerName = `${borrower.firstName} ${borrower.lastName}`.trim();
+    if (!borrowerName) throw new ServiceError("VALIDATION", "Selected borrower has no name", 400);
+    const dueAt = new Date(input.dueAt);
+    if (!input.dueAt || Number.isNaN(dueAt.getTime())) {
+      throw new ServiceError("VALIDATION", "A valid due date is required", 400);
+    }
+    if (!Types.ObjectId.isValid(bookId)) throw new ServiceError("VALIDATION", "Select a valid book", 400);
+    const bookObjectId = new Types.ObjectId(bookId);
+    const exists = await LibraryBook.exists({ _id: bookObjectId });
+    if (!exists) throw new ServiceError("NOT_FOUND", "Book not found", 404);
+    const reservedBook = await LibraryBook.findOneAndUpdate(
+      { _id: bookObjectId, available: { $gte: 1 } },
+      { $inc: { available: -1 } },
+      { returnDocument: "after" }
+    ).lean();
+    if (!reservedBook) throw new ServiceError("CONFLICT", "No copies available", 409);
+    await LibraryBook.updateOne(
+      { _id: bookObjectId, available: reservedBook.available, copies: reservedBook.copies },
+      { $set: { status: bookStatus(reservedBook.available, reservedBook.copies) } }
+    );
+    let loan;
+    try {
+      loan = await LibraryLoan.create({
+        bookId: bookObjectId,
+        borrowerType: input.borrowerType,
+        borrowerId,
+        borrowerName,
+        issuedAt: new Date(),
+        dueAt,
+        fine: 0,
+        status: "issued",
+        notes: input.notes,
+      });
+    } catch (error) {
+      const restored = await LibraryBook.findOneAndUpdate(
+        { _id: bookObjectId, available: { $lt: reservedBook.copies } },
+        { $inc: { available: 1 } },
+        { returnDocument: "after" }
+      ).lean();
+      if (restored) {
+        await LibraryBook.updateOne(
+          { _id: bookObjectId, available: restored.available, copies: restored.copies },
+          { $set: { status: bookStatus(restored.available, restored.copies) } }
+        );
+      }
+      throw error;
+    }
     const populated = await LibraryLoan.findById(loan._id).populate("bookId", "title").lean();
     return toLoanView(populated!);
   },
 
   async returnBook(loanId: string, fine?: number): Promise<LoanView> {
     await dbConnect();
-    const loan = await LibraryLoan.findById(loanId);
-    if (!loan) throw new ServiceError("NOT_FOUND", "Loan not found", 404);
-    if (loan.status === "returned") throw new ServiceError("CONFLICT", "Already returned", 409);
-
-    const overdueDays = loan.dueAt < new Date() ? Math.floor((Date.now() - loan.dueAt.getTime()) / 86400000) : 0;
+    if (fine !== undefined && (!Number.isFinite(fine) || fine < 0)) {
+      throw new ServiceError("VALIDATION", "Fine must be zero or a positive amount", 400);
+    }
+    const currentLoan = await LibraryLoan.findById(loanId).select("bookId dueAt").lean();
+    if (!currentLoan) throw new ServiceError("NOT_FOUND", "Loan not found", 404);
+    const book = await LibraryBook.findById(currentLoan.bookId).select("copies available").lean();
+    if (!book) throw new ServiceError("NOT_FOUND", "The loan's book record no longer exists", 404);
+    const overdueDays = currentLoan.dueAt < new Date() ? Math.floor((Date.now() - currentLoan.dueAt.getTime()) / 86400000) : 0;
     const calculatedFine = fine ?? overdueDays * FINE_PER_DAY;
-
-    loan.returnedAt = new Date();
-    loan.fine = calculatedFine;
-    loan.status = "returned";
-    await loan.save();
-
-    await LibraryBook.findByIdAndUpdate(loan.bookId, {
-      $inc: { available: 1 },
-    });
-    const book = await LibraryBook.findById(loan.bookId);
-    if (book) {
-      book.status = book.available === 0 ? "unavailable" : book.available <= Math.ceil(book.copies * 0.25) ? "low" : "available";
-      await book.save();
+    const loan = await LibraryLoan.findOneAndUpdate(
+      { _id: loanId, status: { $in: ["issued", "overdue"] } },
+      { $set: { returnedAt: new Date(), fine: calculatedFine, status: "returned" } },
+      { returnDocument: "after" }
+    );
+    if (!loan) throw new ServiceError("CONFLICT", "This loan has already been returned or closed", 409);
+    const returnedBook = await LibraryBook.findOneAndUpdate(
+      { _id: currentLoan.bookId, available: { $lt: book.copies } },
+      { $inc: { available: 1 } },
+      { returnDocument: "after" }
+    ).lean();
+    if (returnedBook) {
+      await LibraryBook.updateOne(
+        { _id: currentLoan.bookId, available: returnedBook.available, copies: returnedBook.copies },
+        { $set: { status: bookStatus(returnedBook.available, returnedBook.copies) } }
+      );
     }
 
     const populated = await LibraryLoan.findById(loanId).populate("bookId", "title").lean();
@@ -198,11 +262,18 @@ export const libraryService = {
 
   async markLost(loanId: string, fine?: number): Promise<LoanView> {
     await dbConnect();
-    const loan = await LibraryLoan.findById(loanId);
-    if (!loan) throw new ServiceError("NOT_FOUND", "Loan not found", 404);
-    loan.status = "lost";
-    if (fine !== undefined) loan.fine = fine;
-    await loan.save();
+    if (fine !== undefined && (!Number.isFinite(fine) || fine < 0)) {
+      throw new ServiceError("VALIDATION", "Fine must be zero or a positive amount", 400);
+    }
+    const loan = await LibraryLoan.findOneAndUpdate(
+      { _id: loanId, status: { $in: ["issued", "overdue"] } },
+      { $set: { status: "lost", ...(fine !== undefined ? { fine } : {}) } },
+      { returnDocument: "after" }
+    );
+    if (!loan) {
+      if (!(await LibraryLoan.exists({ _id: loanId }))) throw new ServiceError("NOT_FOUND", "Loan not found", 404);
+      throw new ServiceError("CONFLICT", "This loan has already been returned or closed", 409);
+    }
     const populated = await LibraryLoan.findById(loanId).populate("bookId", "title").lean();
     return toLoanView(populated!);
   },

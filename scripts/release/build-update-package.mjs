@@ -8,9 +8,9 @@ import { cpSync, createReadStream, createWriteStream, existsSync, mkdirSync, rea
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import JSZip from "jszip";
+import { includePublicEntry, includeStandaloneEntry } from "./package-filters.mjs";
 
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i === -1 ? fallback : process.argv[i + 1]; };
-const root = process.cwd();
 const version = arg("version");
 const out = path.resolve(arg("out", "dist/release"));
 const buildDir = path.resolve(arg("build", ".next-production"));
@@ -27,8 +27,9 @@ mkdirSync(stage, { recursive: true });
 // 1. Standalone server without secrets or school uploads.
 const standalone = path.join(buildDir, "standalone");
 if (!existsSync(path.join(standalone, "server.js"))) fail("standalone build missing. Build with SCHOOL_WINDOWS_PACKAGE=1 npm run local:build.");
-const skip = (name) => /^\.env/.test(path.basename(name)) || path.basename(name) === "uploads";
-cpSync(standalone, stage, { recursive: true, filter: (src) => !skip(src) });
+// Exclude school-owned upload data, while keeping compiled routes such as
+// .next-production/server/app/api/uploads/... .
+cpSync(standalone, stage, { recursive: true, filter: (src) => includeStandaloneEntry(src, standalone) });
 
 // 2. Static assets from the SAME build (BUILD_ID must match).
 const sourceId = readFileSync(path.join(buildDir, "BUILD_ID"), "utf8").trim();
@@ -37,7 +38,10 @@ const payloadId = readFileSync(path.join(payloadBuild, "BUILD_ID"), "utf8").trim
 if (!sourceId || sourceId !== payloadId) fail("static assets and standalone payload come from different builds.");
 if (existsSync(path.join(payloadBuild, "static"))) fail("staged payload already has a static folder.");
 cpSync(path.join(buildDir, "static"), path.join(payloadBuild, "static"), { recursive: true });
-cpSync("public", path.join(stage, "public"), { recursive: true, filter: (src) => !skip(src) });
+cpSync("public", path.join(stage, "public"), {
+  recursive: true,
+  filter: (src) => includePublicEntry(src, "public"),
+});
 
 // 3. Updater / backup / rollback runtime (tracked in git under release/runtime).
 cpSync("release/runtime/scripts", path.join(stage, "scripts"), { recursive: true });

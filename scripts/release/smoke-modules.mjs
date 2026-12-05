@@ -150,7 +150,7 @@ try {
   const library = await request("/api/library/books?q=Audit%20Book", { headers });
   assert.equal(library.status, 200);
   assert.match(await library.text(), /Audit Book/);
-  await verifyFormWrites(request, cookie, uri);
+  await verifyFormWrites(request, cookie, uri, path.resolve(appDirectory));
   const health = await request("/api/public/school-health", { headers: { "x-school-health": healthKey } });
   assert.equal(health.status, 200);
   assert.equal((await health.json()).migrationsPending, 0);

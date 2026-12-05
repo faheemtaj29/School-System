@@ -1,6 +1,4 @@
 "use client";
-import { askText } from "@/lib/dialog";
-
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
 import { downloadCsv } from "@/lib/downloadCsv";
@@ -90,6 +88,29 @@ type Diploma = {
   status: string;
 };
 
+type QuizItem = {
+  _id: string;
+  title: string;
+  passPercent: number;
+  attemptLimit?: number;
+  durationMin?: number;
+  questions: { prompt: string; options: string[]; correctIndex?: number }[];
+  courseId: { _id: string; code: string; title: string } | string;
+};
+
+type QuizAttemptView = {
+  _id: string;
+  quizId: { _id: string; title: string } | string;
+  studentId: { _id: string; firstName: string; lastName: string; admissionNo?: string } | string;
+  answers: number[];
+  score: number;
+  percent: number;
+  passed: boolean;
+  submittedAt: string;
+  status?: "in-progress" | "submitted";
+  startedAt?: string;
+};
+
 type Tab = "catalogue" | "courses" | "lectures" | "materials" | "enrollments" | "diplomas" | "quizzes";
 
 const courseBlank = {
@@ -167,19 +188,24 @@ export default function DistanceLearningPage() {
   const [enrollmentCourse, setEnrollmentCourse] = useState("");
   const [enrollmentStatus, setEnrollmentStatus] = useState("all");
   const [diplomas, setDiplomas] = useState<Diploma[]>([]);
-  const [quizzes, setQuizzes] = useState<
-    {
-      _id: string;
-      title: string;
-      passPercent: number;
-      questions: { prompt: string; options: string[]; correctIndex: number }[];
-      courseId: { _id: string; code: string; title: string } | string;
-    }[]
-  >([]);
+  const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
+  const [quizAttempts, setQuizAttempts] = useState<QuizAttemptView[]>([]);
+  const [takingQuiz, setTakingQuiz] = useState<QuizItem | null>(null);
+  const [quizAttemptId, setQuizAttemptId] = useState("");
+  const [quizSecondsLeft, setQuizSecondsLeft] = useState<number | null>(null);
+  const quizSaveQueue = useRef<Promise<void>>(Promise.resolve());
+  const hasQuizTimer = quizSecondsLeft !== null;
+  const [quizAnswers, setQuizAnswers] = useState<number[]>([]);
+  const [questionIndex, setQuestionIndex] = useState(0);
+  const [quizSubmitting, setQuizSubmitting] = useState(false);
+  const [quizActionError, setQuizActionError] = useState("");
+  const [quizResult, setQuizResult] = useState<{ percent: number; passed: boolean } | null>(null);
   const [quizForm, setQuizForm] = useState({
     courseId: "",
     title: "",
     passPercent: 50,
+    attemptLimit: 0,
+    durationMin: 0,
     prompt: "",
     options: "A, B, C, D",
     correctIndex: 0,
@@ -197,6 +223,7 @@ export default function DistanceLearningPage() {
   const [role, setRole] = useState("admin");
   const [uploading, setUploading] = useState(false);
   const [watching, setWatching] = useState<Lecture | null>(null);
+  const [lessonCourse, setLessonCourse] = useState("");
   const canManage = role === "admin" || role === "teacher";
   const isStudent = role === "student" || role === "parent";
 
@@ -223,6 +250,12 @@ export default function DistanceLearningPage() {
       setEnrollments(e.enrollments || []);
       setDiplomas(d.diplomas || []);
       setQuizzes(q.quizzes || []);
+      if (["student", "parent", "teacher", "admin"].includes(myRole)) {
+        const attemptsResponse = await fetch("/api/elearning?kind=quiz-attempt");
+        if (!attemptsResponse.ok) throw new Error("Saved quiz results could not be loaded. Refresh and try again.");
+        const attemptsData = await attemptsResponse.json();
+        setQuizAttempts(attemptsData.attempts || []);
+      } else setQuizAttempts([]);
       if (myRole === "admin" || myRole === "teacher") {
         const [teacherResponse, studentResponse] = await Promise.all([fetch("/api/teachers"), fetch("/api/students")]);
         if (!teacherResponse.ok || !studentResponse.ok) throw new Error("Class lists could not be loaded. Refresh and try again.");
@@ -240,6 +273,107 @@ export default function DistanceLearningPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  async function startQuiz(quiz: QuizItem) {
+    setQuizActionError("");
+    setQuizResult(null);
+    setQuestionIndex(0);
+    setQuizSubmitting(true);
+    try {
+      const response = await fetch("/api/elearning?kind=quiz-attempt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", quizId: quiz._id }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not start this quiz.");
+      const durationMs = Number(data.attempt.durationMin || 0) * 60_000;
+      setQuizAttemptId(data.attempt._id);
+      setQuizAnswers(Array.from({ length: quiz.questions.length }, (_, index) => data.attempt.answers?.[index] ?? -1));
+      setQuizSecondsLeft(durationMs ? Number(data.attempt.secondsLeft ?? Math.floor(durationMs / 1000)) : null);
+      setTakingQuiz(quiz);
+      setQuizAttempts((current) => [...current.filter((attempt) => attempt._id !== data.attempt._id), { ...data.attempt, quizId: quiz._id, status: "in-progress" }]);
+    } catch (cause) {
+      setQuizActionError(cause instanceof Error ? cause.message : "Could not start this quiz.");
+    } finally {
+      setQuizSubmitting(false);
+    }
+  }
+
+  const submitQuizAttempt = useCallback(async () => {
+    if (!takingQuiz) return;
+    if (!quizAttemptId) return;
+    if (quizAnswers.length !== takingQuiz.questions.length || (quizSecondsLeft !== 0 && quizAnswers.some((answer) => answer < 0))) {
+      setQuizActionError("Answer every question before submitting.");
+      return;
+    }
+    setQuizSubmitting(true);
+    setQuizActionError("");
+    try {
+      await quizSaveQueue.current;
+      const response = await fetch("/api/elearning?kind=quiz-attempt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "submit", attemptId: quizAttemptId, answers: quizAnswers }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Quiz submission failed.");
+      setQuizResult({ percent: data.attempt.percent, passed: data.attempt.passed });
+      setQuizAttempts((current) => current.map((attempt) => attempt._id === quizAttemptId ? { ...attempt, ...data.attempt, quizId: takingQuiz._id, status: "submitted" } : attempt));
+      const attemptsResponse = await fetch("/api/elearning?kind=quiz-attempt");
+      if (attemptsResponse.ok) {
+        const attemptsData = await attemptsResponse.json();
+        setQuizAttempts(attemptsData.attempts || []);
+      }
+    } catch (cause) {
+      setQuizActionError(cause instanceof Error ? cause.message : "Quiz submission failed. Check your connection and try again.");
+    } finally {
+      setQuizSubmitting(false);
+    }
+  }, [takingQuiz, quizAttemptId, quizAnswers, quizSecondsLeft]);
+
+  useEffect(() => {
+    if (!takingQuiz || !hasQuizTimer || quizResult) return;
+    const timer = window.setInterval(() => setQuizSecondsLeft((seconds) => seconds === null ? null : Math.max(0, seconds - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [takingQuiz, hasQuizTimer, quizResult]);
+
+  useEffect(() => {
+    if (!takingQuiz || !quizAttemptId || quizResult) return;
+    const syncRemainingTime = () => {
+      if (document.visibilityState !== "visible") return;
+      void fetch("/api/elearning?kind=quiz-attempt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "start", quizId: takingQuiz._id }),
+      }).then((response) => response.json()).then((data) => {
+        if (data.attempt?._id === quizAttemptId && typeof data.attempt.secondsLeft === "number") setQuizSecondsLeft(data.attempt.secondsLeft);
+      }).catch(() => undefined);
+    };
+    document.addEventListener("visibilitychange", syncRemainingTime);
+    return () => document.removeEventListener("visibilitychange", syncRemainingTime);
+  }, [takingQuiz, quizAttemptId, quizResult]);
+
+  useEffect(() => {
+    if (quizSecondsLeft === 0 && takingQuiz && quizAttemptId && !quizResult && !quizSubmitting) {
+      const submitTimer = window.setTimeout(() => void submitQuizAttempt(), 0);
+      return () => window.clearTimeout(submitTimer);
+    }
+  }, [quizSecondsLeft, takingQuiz, quizAttemptId, quizResult, quizSubmitting, submitQuizAttempt]);
+
+  function selectQuizAnswer(question: number, answer: number) {
+    const updated = quizAnswers.map((current, index) => index === question ? answer : current);
+    setQuizAnswers(updated);
+    if (!quizAttemptId) return;
+    quizSaveQueue.current = quizSaveQueue.current.then(async () => {
+      const response = await fetch("/api/elearning?kind=quiz-attempt", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "save", attemptId: quizAttemptId, answers: updated }),
+      });
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.error || "Your answer could not be saved.");
+      }
+    }).catch((cause) => setQuizActionError(cause instanceof Error ? cause.message : "Your answer could not be saved."));
+  }
 
   function openCreate() {
     setErr("");
@@ -274,6 +408,8 @@ export default function DistanceLearningPage() {
         courseId: courses[0]?._id || "",
         title: "",
         passPercent: 50,
+        attemptLimit: 0,
+        durationMin: 0,
         prompt: "",
         options: "A, B, C, D",
         correctIndex: 0,
@@ -334,6 +470,8 @@ export default function DistanceLearningPage() {
         courseId: quizForm.courseId,
         title: quizForm.title,
         passPercent: quizForm.passPercent,
+        attemptLimit: quizForm.attemptLimit,
+        durationMin: quizForm.durationMin,
         questions: [
           {
             prompt: quizForm.prompt,
@@ -448,6 +586,19 @@ export default function DistanceLearningPage() {
       return;
     }
     await load();
+  }
+
+  const orderedLectures = [...lectures].sort((a, b) => a.order - b.order || a._id.localeCompare(b._id));
+  const visibleLectures = orderedLectures.filter((lecture) => !lessonCourse || idOf(lecture.courseId) === lessonCourse);
+  const playbackLessons = watching ? orderedLectures.filter((lecture) => idOf(lecture.courseId) === idOf(watching.courseId) && Boolean(lecture.recordingUrl)) : [];
+  const playbackIndex = playbackLessons.findIndex((lecture) => lecture._id === watching?._id);
+
+  function openCourseLessons(courseId = "", enrollmentId?: string) {
+    setLessonCourse(courseId);
+    setTab("lectures");
+    const completed = enrollments.find((enrollment) => enrollmentId ? enrollment._id === enrollmentId : idOf(enrollment.courseId) === courseId)?.completedLectureIds || [];
+    const recordings = orderedLectures.filter((lecture) => idOf(lecture.courseId) === courseId && Boolean(lecture.recordingUrl));
+    setWatching(recordings.find((lecture) => !completed.includes(lecture._id)) || recordings[0] || null);
   }
 
   const actionLabel =
@@ -606,6 +757,7 @@ export default function DistanceLearningPage() {
                         <div style={{ fontWeight: 600 }}>{c.title}</div>
                         <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
                           {c.durationWeeks} weeks
+                          {role === "student" ? <> · <a href={`/homework?courseId=${encodeURIComponent(c._id)}`}>Assignments</a></> : null}
                           {c.outline?.length ? ` · ${c.outline.length}-module outline` : ""}
                           {c.liveLink ? (
                             <>
@@ -671,11 +823,14 @@ export default function DistanceLearningPage() {
             progress: e.progress || 0,
             status: e.status,
           }))}
-          onOpen={() => setTab("lectures")}
+          onOpen={(enrollmentId) => {
+            const enrollment = enrollments.find((entry) => entry._id === enrollmentId);
+            openCourseLessons(enrollment ? idOf(enrollment.courseId) : "", enrollmentId);
+          }}
         />
       ) : null}
 
-      {tab === "catalogue" ? <CourseCatalogue isStudent={isStudent} currency={cur} onJoined={load} /> : null}
+      {tab === "catalogue" ? <CourseCatalogue isStudent={isStudent} canJoin={role === "student"} currency={cur} onJoined={load} /> : null}
 
       {tab === "materials" ? (
         <MaterialsPanel
@@ -686,7 +841,14 @@ export default function DistanceLearningPage() {
       ) : null}
 
       {tab === "lectures" ? (
-        <Panel title="Live Classes & Recorded Lectures" meta={`${lectures.length} SESSIONS`}>
+        <Panel title="Live Classes & Recorded Lectures" meta={`${visibleLectures.length} SESSIONS`}>
+          <div className="mat-bar">
+            <label htmlFor="lecture-course-filter">Course</label>
+            <select id="lecture-course-filter" className="inp" value={lessonCourse} onChange={(event) => openCourseLessons(event.target.value)}>
+              <option value="">All courses</option>
+              {courses.map((course) => <option key={course._id} value={course._id}>{course.code} · {course.title}</option>)}
+            </select>
+          </div>
           {isStudent && watching?.recordingUrl ? (
             <div className="lecture-player">
               <div>
@@ -696,10 +858,11 @@ export default function DistanceLearningPage() {
               {watching.recordingUrl.startsWith("/uploads/") ||
               /\.(mp4|webm|mov|mp3|m4a|wav)(\?.*)?$/i.test(watching.recordingUrl) ? (
                 <video
+                  key={watching._id}
                   src={watching.recordingUrl}
                   controls
                   preload="metadata"
-                  onEnded={() => markLecture(watching, true)}
+                  onEnded={() => { if (role === "student") void markLecture(watching, true); }}
                 />
               ) : embedUrl(watching.recordingUrl) ? (
                 <iframe
@@ -719,13 +882,17 @@ export default function DistanceLearningPage() {
                   Open recording
                 </a>
               )}
+              <div className="row-actions">
+                <button type="button" className="btn-outline" disabled={playbackIndex <= 0} onClick={() => setWatching(playbackLessons[playbackIndex - 1])}>Previous lesson</button>
+                <button type="button" className="btn-outline" disabled={playbackIndex < 0 || playbackIndex >= playbackLessons.length - 1} onClick={() => setWatching(playbackLessons[playbackIndex + 1])}>Next lesson</button>
               <button type="button" className="link-btn" onClick={() => setWatching(null)}>
                 Close player
               </button>
+              </div>
             </div>
           ) : null}
           {err && isStudent ? <div className="alert err">{err}</div> : null}
-          {!lectures.length ? (
+          {!visibleLectures.length ? (
             <EmptyState
               message={
                 canManage
@@ -748,7 +915,7 @@ export default function DistanceLearningPage() {
                   </tr>
                 </thead>
                 <tbody>
-                  {lectures.map((lec) => (
+                  {visibleLectures.map((lec) => (
                     <tr key={lec._id}>
                       <td className="num">{lec.order}</td>
                       <td>
@@ -826,7 +993,7 @@ export default function DistanceLearningPage() {
                               >
                                 Watch
                               </button>
-                              {enrollmentForLecture(lec)?.completedLectureIds?.some(
+                              {role === "student" && enrollmentForLecture(lec)?.completedLectureIds?.some(
                                 (id) => String(id) === lec._id
                               ) ? (
                                 <button
@@ -836,7 +1003,7 @@ export default function DistanceLearningPage() {
                                 >
                                   ✓ Completed
                                 </button>
-                              ) : (
+                              ) : role === "student" ? (
                                 <button
                                   type="button"
                                   className="link-btn"
@@ -844,7 +1011,7 @@ export default function DistanceLearningPage() {
                                 >
                                   Mark complete
                                 </button>
-                              )}
+                              ) : null}
                             </>
                           ) : lec.type === "live" &&
                             lec.status !== "completed" &&
@@ -1063,7 +1230,9 @@ export default function DistanceLearningPage() {
       ) : null}
 
       {tab === "quizzes" ? (
+        <>
         <Panel title="Course quizzes" meta={`${quizzes.length} QUIZZES`}>
+          {quizActionError && !takingQuiz ? <div role="alert" className="alert err">{quizActionError}</div> : null}
           {!quizzes.length ? (
             <EmptyState message="No quizzes yet. Create a short MCQ quiz linked to a distance course." />
           ) : (
@@ -1074,7 +1243,7 @@ export default function DistanceLearningPage() {
                     <th>Quiz</th>
                     <th>Course</th>
                     <th>Questions</th>
-                    <th>Pass %</th>
+                    <th>Pass / Attempts / Time</th>
                     {canManage ? <th className="right">Actions</th> : null}
                   </tr>
                 </thead>
@@ -1084,37 +1253,17 @@ export default function DistanceLearningPage() {
                       <td>{quiz.title}</td>
                       <td>{courseLabel(quiz.courseId as RefCourse)}</td>
                       <td className="num">{quiz.questions?.length || 0}</td>
-                      <td className="num">{quiz.passPercent}%</td>
+                      <td className="num">{quiz.passPercent}% / {quiz.attemptLimit ? quiz.attemptLimit : "∞"} / {quiz.durationMin ? `${quiz.durationMin} min` : "Untimed"}</td>
                       <td>
                         <div className="row-actions">
-                          {isStudent ? (
+                          {role === "student" ? (
                             <button
                               type="button"
                               className="link-btn"
-                              onClick={async () => {
-                                const answers: number[] = [];
-                                for (const q of quiz.questions || []) {
-                                  const pick = await askText(
-                                    `${q.prompt}\n${q.options.map((o, i) => `${i}: ${o}`).join("\n")}`,
-                                    { title: "Quiz question", defaultValue: "0", placeholder: "Option number" }
-                                  );
-                                  if (pick === null) return;
-                                  answers.push(Number(pick || 0));
-                                }
-                                const res = await fetch("/api/elearning?kind=quiz-attempt", {
-                                  method: "POST",
-                                  headers: { "Content-Type": "application/json" },
-                                  body: JSON.stringify({ quizId: quiz._id, answers }),
-                                });
-                                const data = await res.json();
-                                alert(
-                                  res.ok
-                                    ? `Score ${data.attempt?.percent}% — ${data.attempt?.passed ? "PASS" : "FAIL"}`
-                                    : data.error || "Submit failed"
-                                );
-                              }}
+                              disabled={quizSubmitting || (!!quiz.attemptLimit && quizAttempts.filter((attempt) => idOf(attempt.quizId) === quiz._id && attempt.status === "submitted").length >= quiz.attemptLimit && !quizAttempts.some((attempt) => idOf(attempt.quizId) === quiz._id && attempt.status === "in-progress"))}
+                              onClick={() => void startQuiz(quiz)}
                             >
-                              Attempt
+                              {quizAttempts.some((attempt) => idOf(attempt.quizId) === quiz._id && attempt.status === "in-progress") ? "Resume quiz" : "Start quiz"}
                             </button>
                           ) : null}
                           {canManage ? (
@@ -1135,6 +1284,54 @@ export default function DistanceLearningPage() {
             </div>
           )}
         </Panel>
+        {isStudent ? (
+          <Panel title={role === "parent" ? "Linked children’s quiz results" : "My saved quiz results"} meta={`${quizAttempts.filter((attempt) => attempt.status !== "in-progress").length} ATTEMPTS`}>
+            {!quizAttempts.some((attempt) => attempt.status !== "in-progress") ? <EmptyState message="Submitted quiz scores will appear here and remain available after you sign in again." /> : (
+              <div className="table-scroll">
+                <table className="reg">
+                  <thead><tr>{role === "parent" ? <th>Student</th> : null}<th>Quiz</th><th>Submitted</th><th>Score</th><th>Result</th></tr></thead>
+                  <tbody>
+                    {quizAttempts.filter((attempt) => attempt.status !== "in-progress").map((attempt) => {
+                      const student = typeof attempt.studentId === "object" ? attempt.studentId : null;
+                      const quiz = typeof attempt.quizId === "object" ? attempt.quizId : null;
+                      const quizTitle = quiz?.title || quizzes.find((item) => item._id === attempt.quizId)?.title || "Quiz";
+                      return (
+                        <tr key={attempt._id}>
+                          {role === "parent" ? <td>{student ? `${fullName(student)}${student.admissionNo ? ` · ${student.admissionNo}` : ""}` : "Linked student"}</td> : null}
+                          <td>{quizTitle}</td>
+                          <td>{prettyDate(attempt.submittedAt)}</td>
+                          <td className="num">{attempt.score} / {attempt.answers.length} · {attempt.percent}%</td>
+                          <td><StatusBadge status={attempt.passed ? "passed" : "needs review"} /></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Panel>
+        ) : null}
+        {canManage ? (
+          <Panel title={role === "teacher" ? "Results for my assigned courses" : "Quiz results"} meta={`${quizAttempts.filter((attempt) => attempt.status !== "in-progress").length} SUBMISSIONS`}>
+            {!quizAttempts.some((attempt) => attempt.status !== "in-progress") ? <EmptyState message="Submitted learner attempts will appear here." /> : (
+              <div className="table-scroll"><table className="reg">
+                <thead><tr><th>Student</th><th>Quiz</th><th>Submitted</th><th>Score</th><th>Result</th></tr></thead>
+                <tbody>{quizAttempts.filter((attempt) => attempt.status !== "in-progress").map((attempt) => {
+                  const student = typeof attempt.studentId === "object" ? attempt.studentId : null;
+                  const quiz = typeof attempt.quizId === "object" ? attempt.quizId : null;
+                  return <tr key={attempt._id}>
+                    <td>{student ? `${fullName(student)}${student.admissionNo ? ` · ${student.admissionNo}` : ""}` : "Student"}</td>
+                    <td>{quiz?.title || "Quiz"}</td>
+                    <td>{prettyDate(attempt.submittedAt)}</td>
+                    <td className="num">{attempt.score} / {attempt.answers.length} · {attempt.percent}%</td>
+                    <td><StatusBadge status={attempt.passed ? "passed" : "needs review"} /></td>
+                  </tr>;
+                })}</tbody>
+              </table></div>
+            )}
+          </Panel>
+        ) : null}
+        </>
       ) : null}
 
       <ModalForm
@@ -1632,6 +1829,12 @@ export default function DistanceLearningPage() {
                 onChange={(e) => setQuizForm({ ...quizForm, passPercent: Number(e.target.value) })}
               />
             </Field>
+            <Field label="Attempt limit (0 = unlimited)">
+              <input type="number" min="0" max="100" step="1" className={inputClass} value={quizForm.attemptLimit} onChange={(e) => setQuizForm({ ...quizForm, attemptLimit: Number(e.target.value) })} />
+            </Field>
+            <Field label="Time limit in minutes (0 = untimed)">
+              <input type="number" min="0" max="600" step="1" className={inputClass} value={quizForm.durationMin} onChange={(e) => setQuizForm({ ...quizForm, durationMin: Number(e.target.value) })} />
+            </Field>
             <Field label="Question" required>
               <input
                 className={inputClass}
@@ -1659,6 +1862,56 @@ export default function DistanceLearningPage() {
           </div>
         ) : null}
       </ModalForm>
+
+      {takingQuiz ? (
+        <div className="modal-backdrop" onClick={() => { if (!quizSubmitting) setTakingQuiz(null); }}>
+          <div className="modal-box" role="dialog" aria-modal="true" aria-labelledby="quiz-attempt-title" onClick={(event) => event.stopPropagation()}>
+            <div className="modal-head">
+              <b id="quiz-attempt-title">{takingQuiz.title}</b>
+              {quizSecondsLeft !== null ? <strong aria-live="polite">{Math.floor(quizSecondsLeft / 60)}:{String(quizSecondsLeft % 60).padStart(2, "0")} left</strong> : null}
+              {!quizSubmitting ? <button type="button" className="modal-close" onClick={() => setTakingQuiz(null)} aria-label="Close quiz">✕</button> : null}
+            </div>
+            {quizResult ? (
+              <div className="modal-body stack">
+                <p role="status"><strong>{quizResult.percent}% — {quizResult.passed ? "Passed" : "Keep practising"}</strong></p>
+                <p>Your attempt is saved. You can find it again in My Saved Quiz Results.</p>
+                <div className="modal-foot"><button type="button" className="btn-primary" onClick={() => setTakingQuiz(null)}>Close result</button></div>
+              </div>
+            ) : (
+              <>
+                <div className="modal-body stack">
+                  <p>Question {questionIndex + 1} of {takingQuiz.questions.length}{quizSecondsLeft === 0 ? " · Time ended; unanswered questions count as incorrect." : ""}</p>
+                  <div className="row-actions" aria-label="Question navigation">
+                    {takingQuiz.questions.map((_, index) => (
+                      <button key={index} type="button" className={index === questionIndex ? "btn-primary" : "btn-ghost"} aria-label={`Question ${index + 1}${quizAnswers[index] >= 0 ? ", answered" : ", unanswered"}`} aria-current={index === questionIndex ? "step" : undefined} onClick={() => setQuestionIndex(index)}>
+                        {index + 1}{quizAnswers[index] >= 0 ? " ✓" : ""}
+                      </button>
+                    ))}
+                  </div>
+                  <h3>{takingQuiz.questions[questionIndex]?.prompt}</h3>
+                  <div className="stack" role="group" aria-label="Answer choices">
+                    {(takingQuiz.questions[questionIndex]?.options || []).map((option, index) => (
+                      <button key={`${index}-${option}`} type="button" className={quizAnswers[questionIndex] === index ? "btn-primary" : "btn-outline"} aria-pressed={quizAnswers[questionIndex] === index} disabled={quizSecondsLeft === 0 || quizSubmitting} onClick={() => selectQuizAnswer(questionIndex, index)}>
+                        {option}
+                      </button>
+                    ))}
+                  </div>
+                  <p>{quizAnswers.filter((answer) => answer < 0).length} unanswered</p>
+                  {quizActionError ? <p role="alert" className="alert err">{quizActionError}</p> : null}
+                </div>
+                <div className="modal-foot">
+                  <button type="button" className="btn-outline" disabled={questionIndex === 0 || quizSubmitting} onClick={() => setQuestionIndex((current) => Math.max(0, current - 1))}>Previous</button>
+                  {questionIndex < takingQuiz.questions.length - 1 ? (
+                    <button type="button" className="btn-primary" onClick={() => setQuestionIndex((current) => Math.min(takingQuiz.questions.length - 1, current + 1))}>Next</button>
+                  ) : (
+                    <button type="button" className="btn-primary" disabled={quizSubmitting || (quizSecondsLeft !== 0 && quizAnswers.some((answer) => answer < 0))} onClick={() => void submitQuizAttempt()}>{quizSubmitting ? "Saving result…" : "Submit quiz"}</button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
     </>
   );
 }
@@ -1678,6 +1931,7 @@ function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; d
   const streams = useRef<MediaStream[]>([]);
   const blob = useRef<Blob | null>(null);
   const live = useRef<HTMLVideoElement>(null);
+  const [starting, setStarting] = useState(false);
 
   useEffect(() => {
     if (state !== "rec") return;
@@ -1685,9 +1939,25 @@ function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; d
     return () => clearInterval(t);
   }, [state]);
   useEffect(() => () => streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop())), []);
+  useEffect(() => {
+    if ((state === "rec" || state === "paused") && live.current && mode !== "audio") {
+      live.current.srcObject = new MediaStream(streams.current.flatMap((stream) => stream.getTracks()));
+      void live.current.play().catch(() => undefined);
+    }
+  }, [state, mode]);
+  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
 
   async function start() {
     setErr("");
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setErr("Browser recording needs HTTPS or localhost and a supported browser. You can also upload an existing recording.");
+      return;
+    }
+    if (mode === "screen" && !navigator.mediaDevices.getDisplayMedia) {
+      setErr("Screen recording is unavailable in this browser. Choose camera/audio or upload an existing recording.");
+      return;
+    }
+    setStarting(true);
     try {
       const mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
       const tracks: MediaStreamTrack[] = [...mic.getAudioTracks()];
@@ -1703,10 +1973,6 @@ function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; d
         tracks.unshift(...cam.getVideoTracks());
       }
       const stream = new MediaStream(tracks);
-      if (live.current && mode !== "audio") {
-        live.current.srcObject = stream;
-        void live.current.play().catch(() => undefined);
-      }
       const type = mode === "audio" ? (MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "") : MediaRecorder.isTypeSupported("video/webm;codecs=vp9,opus") ? "video/webm;codecs=vp9,opus" : "video/webm";
       const r = new MediaRecorder(stream, type ? { mimeType: type, videoBitsPerSecond: 1_200_000 } : undefined);
       chunks.current = [];
@@ -1726,6 +1992,8 @@ function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; d
     } catch {
       setErr("Recording was blocked. Allow the microphone (and screen or camera) in the browser and try again.");
       streams.current.forEach((s) => s.getTracks().forEach((t) => t.stop()));
+    } finally {
+      setStarting(false);
     }
   }
   function stop() {
@@ -1759,12 +2027,12 @@ function LectureRecorder({ onDone, disabled }: { onDone: (file: File) => void; d
     <div className="lec-rec">
       {state === "idle" ? (
         <div className="lec-rec-row">
-          <select className={inputClass} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} disabled={disabled}>
+          <select aria-label="Recording mode" className={inputClass} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)} disabled={disabled || starting}>
             <option value="screen">Screen + mic (slides, whiteboard)</option>
             <option value="camera">Camera + mic</option>
             <option value="audio">Audio only</option>
           </select>
-          <button type="button" className="btn-primary" onClick={start} disabled={disabled}>● Record now</button>
+          <button type="button" className="btn-primary" onClick={start} disabled={disabled || starting}>{starting ? "Opening recorder…" : "● Record now"}</button>
         </div>
       ) : null}
       {state === "rec" || state === "paused" ? (

@@ -4,6 +4,11 @@ import { realpath, stat } from "fs/promises";
 import path from "path";
 import { Readable } from "stream";
 import { requireAuth } from "@/backend/lib/http";
+import { homeworkService } from "@/backend/services/homework.service";
+import { resolveChildren, resolveStudent, resolveTeacher } from "@/backend/lib/portal";
+import { dbConnect } from "@/backend/config/database";
+import { Course, Enrollment, Lecture, Material } from "@/backend/models/ELearning";
+import type { SessionUser } from "@/backend/types";
 
 export const runtime = "nodejs";
 
@@ -43,12 +48,50 @@ function safeParts(parts: string[]) {
   return parts;
 }
 
+async function canReadCourseFile(parts: string[], session: SessionUser) {
+  if (!parts[1] || parts.length !== 2 || !["materials", "lectures"].includes(parts[0])) return false;
+  await dbConnect();
+  const url = `/api/uploads/files/${parts.join("/")}`;
+  const resource = parts[0] === "materials"
+    ? await Material.findOne({ url }).select("courseId").lean()
+    : await Lecture.findOne({ recordingUrl: url }).select("courseId teacherId").lean();
+  if (!resource) return false;
+  if (session.role === "admin") return true;
+  const course = await Course.findById(resource.courseId).select("teacherId").lean();
+  if (!course) return false;
+  if (session.role === "teacher") {
+    const teacher = await resolveTeacher(session);
+    if (!teacher) return false;
+    return String(course.teacherId) === String(teacher._id) ||
+      ("teacherId" in resource && String(resource.teacherId) === String(teacher._id));
+  }
+  const students = session.role === "student"
+    ? [await resolveStudent(session)].filter(Boolean)
+    : session.role === "parent"
+      ? await resolveChildren(session)
+      : [];
+  if (!students.length) return false;
+  return Boolean(await Enrollment.exists({
+    courseId: resource.courseId,
+    studentId: { $in: students.map((student) => student!._id) },
+    status: { $in: ["active", "completed"] },
+  }));
+}
+
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
-  const { error } = await requireAuth();
+  const { session, error } = await requireAuth();
   if (error) return error;
   const { path: raw } = await params;
   const parts = safeParts(raw || []);
   if (!parts) return NextResponse.json({ message: "Not found" }, { status: 404 });
+  if (parts[0] === "submissions") {
+    const url = `/api/uploads/files/${parts.join("/")}`;
+    if (!(await homeworkService.canReadSubmissionFile(url, session!))) return NextResponse.json({ message: "Not found" }, { status: 404 });
+  } else if (["materials", "lectures"].includes(parts[0])) {
+    if (!(await canReadCourseFile(parts, session!))) return NextResponse.json({ message: "Not found" }, { status: 404 });
+  } else {
+    return NextResponse.json({ message: "Not found" }, { status: 404 });
+  }
 
   const bases = [
     path.join(process.cwd(), "storage", "uploads"),

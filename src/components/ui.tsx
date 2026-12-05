@@ -603,6 +603,7 @@ export function ModalForm({
   children,
   onSubmit,
   submitLabel = "Save",
+  submitDisabled = false,
   wide,
 }: {
   title: string;
@@ -612,6 +613,7 @@ export function ModalForm({
   children: ReactNode;
   onSubmit?: (e: FormEvent) => void | Promise<void>;
   submitLabel?: string;
+  submitDisabled?: boolean;
   wide?: boolean;
 }) {
   const [saving, setSaving] = useState(false);
@@ -647,7 +649,7 @@ export function ModalForm({
           {children}
           <div className="form-actions">
             {onSubmit ? (
-              <button type="submit" className="btn-dark" disabled={saving}>
+              <button type="submit" className="btn-dark" disabled={saving || submitDisabled}>
                 {saving ? "Saving…" : submitLabel}
               </button>
             ) : null}

@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { checkReleaseNotes, verifyPackage, verifySource } from "./verify-package.mjs";
+import { includePublicEntry, includeStandaloneEntry } from "./package-filters.mjs";
 
 const registry = {
   files: ["server.js", "src/backend/data/releases.json"],
@@ -50,6 +51,15 @@ test("secrets and uploads must not ship", () => {
   const errors = verifyPackage({ dir, version: "1.0.1", registry }).join("\n");
   assert.match(errors, /Environment file/); assert.match(errors, /Forbidden item/);
   rmSync(dir, { recursive: true });
+});
+test("package filters omit uploaded data but retain compiled upload API routes", () => {
+  const root = path.resolve("standalone");
+  assert.equal(includeStandaloneEntry(path.join(root, "uploads", "student.pdf"), root), false);
+  assert.equal(includeStandaloneEntry(path.join(root, "public", "uploads", "student.pdf"), root), false);
+  assert.equal(includeStandaloneEntry(path.join(root, ".env.local"), root), false);
+  assert.equal(includeStandaloneEntry(path.join(root, ".next-production", "server", "app", "api", "uploads", "lecture", "route.js"), root), true);
+  assert.equal(includePublicEntry(path.join("public", "uploads", "student.pdf"), "public"), false);
+  assert.equal(includePublicEntry(path.join("public", "logo.svg"), "public"), true);
 });
 test("release notes need a feature, a bug fix and a higher version", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "notes-")); const f = path.join(dir, "r.json");

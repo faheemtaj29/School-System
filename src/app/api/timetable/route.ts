@@ -10,6 +10,11 @@ export async function GET(req: NextRequest) {
     const academicYear = searchParams.get("academicYear") || new Date().getFullYear().toString();
     const branchCode = searchParams.get("branchCode") || undefined;
     const action = searchParams.get("action");
+    if (action === "legacyAudit") {
+      const { error: adminError } = await requireAuth(["admin"]);
+      if (adminError) return adminError;
+      return jsonOk(await timetableService.auditLegacy());
+    }
     if (action === "years") {
       return jsonOk(await timetableService.academicYears());
     }

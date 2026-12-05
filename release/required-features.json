@@ -19,6 +19,8 @@
     "scripts/windows/common.ps1",
     "scripts/migrations/run.js",
     "migrations/20261202_001_release_audit.cjs",
+    "migrations/20261204_001_quiz_attempt_guards.cjs",
+    "migrations/20261204_002_homework_submissions.cjs",
     "scripts/windows/backup-runtime/rclone.exe",
     "scripts/windows/backup-runtime/rclone-license.txt",
     "scripts/windows/node_modules/mongoose/package.json"
@@ -29,13 +31,16 @@
     "api/settings/software-updates",
     "api/settings/releases",
     "api/public/school-health",
-    "api/auth/login", "api/elearning/mastery", "api/portal/weekly-summary"
+    "api/auth/login", "api/elearning/mastery", "api/portal/weekly-summary",
+    "api/homework", "api/homework/[id]/submissions", "api/homework/submissions/[submissionId]",
+    "api/uploads/lecture", "api/uploads/files/[...path]"
   ],
   "pages": [
     "login",
     "(app)/settings",
     "(app)/release-history",
-    "(app)/dashboard"
+    "(app)/dashboard",
+    "(app)/homework"
   ],
   "sourceMarkers": [
     { "file": "src/app/(app)/settings/page.tsx", "mustContain": ["SchoolBackups", "[\"backups\", \"Backups\"]", "SoftwareUpdates", "[\"updates\", \"Software Updates\"]"] },
@@ -45,7 +50,12 @@
     { "file": "release/runtime/scripts/windows/backup-runtime/maintenance.ps1", "mustContain": ["pending-update.json", "auto-update-pause.txt", "GitHub release lookup failed (exit code"] },
     { "file": "release/runtime/scripts/windows/backup-runtime/update.ps1", "mustContain": ["Install-ManagedRuntime", "Invoke-ReleaseMigrations", "migrations\\run.js"] },
     { "file": "release/runtime/scripts/windows/common.ps1", "mustContain": ["migrationsPending"] },
-    { "file": "src/app/api/public/school-health/route.ts", "mustContain": ["migrationsPending", "_migrations"] }
+    { "file": "src/app/api/public/school-health/route.ts", "mustContain": ["migrationsPending", "_migrations"] },
+    { "file": "src/backend/services/homework.service.ts", "mustContain": ["canStudentAccess", "requestId", "canReadSubmissionFile"] },
+    { "file": "src/backend/controllers/homework.controller.ts", "mustContain": ["homeworkService.submit", "homeworkService.grade", "submissionSchema"] },
+    { "file": "src/backend/models/ELearning.ts", "mustContain": ["one_open_quiz_attempt_per_student", "attemptLimit", "durationMin"] },
+    { "file": "src/backend/services/elearning.service.ts", "mustContain": ["saveQuizProgress", "listAttempts"] },
+    { "file": "src/app/(app)/distance-learning/page.tsx", "mustContain": ["Resume quiz", "unanswered", "secondsLeft"] }
   ],
   "forbidden": [".env", ".env.local", ".git", "uploads", "backups", ".next-production/cache"]
 }

@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { test } from "node:test";
-import { latestRelease } from "../../release/runtime/scripts/windows/github-release.mjs";
+import { latestRelease, saveAsset } from "../../release/runtime/scripts/windows/github-release.mjs";
+import { mkdtemp, readFile, writeFile, rm, access } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 function response({ status = 200, url, location, body } = {}) {
   return {
@@ -12,6 +15,39 @@ function response({ status = 200, url, location, body } = {}) {
     body: body == null ? null : Readable.toWeb(Readable.from([body])),
   };
 }
+
+test("interrupted and truncated packages are removed and a fresh retry succeeds", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "sabaq-download-"));
+  const file = path.join(folder, "school-update.zip");
+  try {
+    const interrupted = async () => ({
+      ok: true,
+      body: Readable.toWeb(Readable.from((async function* () {
+        yield Buffer.from("ab");
+        throw new Error("connection interrupted");
+      })())),
+    });
+    await assert.rejects(saveAsset(folder, "0.3.6", "school-update.zip", 4, 1000, undefined, interrupted), /interrupted/);
+    await assert.rejects(access(file));
+    await assert.rejects(saveAsset(folder, "0.3.6", "school-update.zip", 4, 1000, undefined,
+      async () => response({ body: "ab" })), /Incomplete GitHub package/);
+    await assert.rejects(access(file));
+    await saveAsset(folder, "0.3.6", "school-update.zip", 4, 1000, undefined,
+      async () => response({ body: "abcd" }));
+    assert.equal(await readFile(file, "utf8"), "abcd");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
+
+test("failed exclusive download preserves an existing asset", async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), "sabaq-download-"));
+  const file = path.join(folder, "school-update.zip");
+  try {
+    await writeFile(file, "existing verified asset");
+    await assert.rejects(saveAsset(folder, "0.3.6", "school-update.zip", 4, 1000, undefined,
+      async () => response({ body: "abcd" })), { code: "EEXIST" });
+    assert.equal(await readFile(file, "utf8"), "existing verified asset");
+  } finally { await rm(folder, { recursive: true, force: true }); }
+});
 
 test("latest stable release lookup falls back from GitHub API 403 to the public tag page", async () => {
   const requests = [];

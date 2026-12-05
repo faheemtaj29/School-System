@@ -16,7 +16,8 @@ const nextBin = fileURLToPath(new URL("../node_modules/next/dist/bin/next", impo
 const preview = action === "preview";
 const host = process.env.SCHOOL_SERVER_HOST || "127.0.0.1";
 let port = process.argv[3] || (preview ? "3003" : "3002");
-const childEnv = { ...process.env, SCHOOL_DEV_DIST_DIR: ".next-production" };
+// Allow a release audit build to run beside the browser preview's active output.
+const childEnv = { ...process.env, SCHOOL_DEV_DIST_DIR: process.env.SCHOOL_DEV_DIST_DIR || ".next-production" };
 
 if (preview) {
   if (port === "3002") {

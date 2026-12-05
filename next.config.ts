@@ -20,6 +20,11 @@ const nextConfig: NextConfig = {
         { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=()" },
         { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
       ],
+    }, {
+      // Recording is initiated by the teacher on this page and still needs
+      // browser consent. Keep other pages and embedded origins restricted.
+      source: "/distance-learning",
+      headers: [{ key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=()" }],
     }];
   },
   // Allow a second local preview without sharing Next's dev lock or build output.

@@ -843,7 +843,7 @@ function eKind(req: Request): EKind {
 /** Distance learning — one controller, ?kind=course|lecture|enrollment|diploma|quiz */
 export const elearningController = {
   async getDiploma(_: Request, ctx: Ctx) {
-    const { session, error } = await requireAuth();
+    const { session, error } = await requireAuth(["admin", "teacher", "student", "parent"]);
     if (error) return error;
     try {
       const { id } = await ctx.params;
@@ -863,7 +863,7 @@ export const elearningController = {
   },
 
   async list(req: Request) {
-    const { session, error } = await requireAuth();
+    const { session, error } = await requireAuth(["admin", "teacher", "student", "parent"]);
     if (error) return error;
     try {
       const kind = eKind(req);
@@ -873,8 +873,8 @@ export const elearningController = {
       const scope =
         portal.role === "teacher" && portal.teacherId
           ? { teacherId: portal.teacherId }
-          : portal.role === "student" && portal.studentId
-            ? { studentId: portal.studentId }
+          : portal.role === "student"
+            ? { studentId: portal.studentId || undefined, studentIds: portal.studentIds }
             : undefined;
       if (portal.role === "teacher" && !portal.teacherId) {
         return jsonOk({
@@ -888,7 +888,7 @@ export const elearningController = {
           portal,
         });
       }
-      if (portal.role === "student" && !portal.studentId && !(session!.role === "parent" && kind === "diploma")) {
+      if (portal.role === "student" && !portal.studentIds.length && !(session!.role === "parent" && kind === "diploma")) {
         return jsonOk({
           kind,
           stats: await elearningService.stats(scope),
@@ -902,7 +902,7 @@ export const elearningController = {
       }
       const stats = await elearningService.stats(scope);
       if (kind === "catalogue") {
-        return jsonOk({ kind, stats, portal, catalogue: await elearningService.catalogue(portal.role === "student" ? portal.studentId : null) });
+        return jsonOk({ kind, stats, portal, catalogue: await elearningService.catalogue(portal.role === "student" ? portal.studentIds : null) });
       }
       if (kind === "lecture") {
         return jsonOk({
@@ -975,8 +975,16 @@ export const elearningController = {
       const body = await req.json();
       const portal = await elearningService.scopeFor(session!);
       if (kind === "quiz-attempt") {
+        if (session!.role !== "student") return jsonError("Sign in as a student to submit a quiz", 403);
         const parsed = quizAttemptSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        if (parsed.data.action === "start") {
+          const started = await elearningService.startQuiz(parsed.data, session!);
+          const durationMin = started.quiz.durationMin || 0;
+          const deadline = new Date(started.attempt.startedAt).getTime() + durationMin * 60_000;
+          return jsonOk({ attempt: { _id: started.attempt._id, answers: started.attempt.answers, startedAt: started.attempt.startedAt, durationMin, secondsLeft: durationMin ? Math.max(0, Math.floor((deadline - Date.now()) / 1000)) : null } }, 201);
+        }
+        if (parsed.data.action === "save") return jsonOk({ attempt: await elearningService.saveQuizProgress(parsed.data, session!) });
         return jsonOk(
           { attempt: await elearningService.submitQuiz(parsed.data, session!) },
           201
@@ -1025,7 +1033,8 @@ export const elearningController = {
       if (kind === "quiz") {
         const parsed = quizSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-        return jsonOk({ quiz: await elearningService.createQuiz(parsed.data) }, 201);
+        const scope = portal.role === "teacher" ? { teacherId: portal.teacherId } : undefined;
+        return jsonOk({ quiz: await elearningService.createQuiz(parsed.data, scope) }, 201);
       }
       if (body.kind === "project-library") {
         if (session!.role !== "admin") {
@@ -1104,8 +1113,8 @@ export const elearningController = {
     try {
       const { id } = await ctx.params;
       const kind = eKind(req);
-      if (session!.role === "teacher" && kind !== "lecture" && kind !== "material") {
-        return jsonError("Teachers can only delete their own lectures and materials", 403);
+      if (session!.role === "teacher" && kind !== "lecture" && kind !== "material" && kind !== "quiz") {
+        return jsonError("Teachers can only delete their own lectures, materials, and assigned-course quizzes", 403);
       }
       if (kind === "lecture") return jsonOk(await elearningService.removeLecture(id));
       if (kind === "material") {
@@ -1115,7 +1124,11 @@ export const elearningController = {
       }
       if (kind === "enrollment") return jsonOk(await elearningService.removeEnrollment(id));
       if (kind === "diploma") return jsonOk(await elearningService.removeDiploma(id));
-      if (kind === "quiz") return jsonOk(await elearningService.removeQuiz(id));
+      if (kind === "quiz") {
+        const portal = await elearningService.scopeFor(session!);
+        const scope = portal.role === "teacher" ? { teacherId: portal.teacherId } : undefined;
+        return jsonOk(await elearningService.removeQuiz(id, scope));
+      }
       return jsonOk(await elearningService.removeCourse(id));
     } catch (e) {
       return fromServiceError(e);

@@ -164,7 +164,8 @@ type Book = {
 
 type Loan = {
   _id: string;
-  bookId?: { _id: string; title: string };
+  bookId?: string | { _id: string; title: string };
+  bookTitle?: string;
   borrowerName: string;
   borrowerType: string;
   issuedAt: string;
@@ -316,6 +317,11 @@ export default function CampusOpsPage() {
   }>({ students: [], teachers: [], staff: [] });
 
   const config = MODULES.find((m) => m.key === active) as ModuleConfig;
+  const issueBorrowerGroup = form.borrowerType === "teacher"
+    ? { label: "teacher", href: "/teachers", people: directory.teachers }
+    : form.borrowerType === "staff"
+      ? { label: "staff member", href: "/staff", people: directory.staff }
+      : { label: "student", href: "/students", people: directory.students };
 
   const loadLookups = useCallback(async () => {
     const [c, t, s, dir] = await Promise.all([
@@ -758,6 +764,9 @@ export default function CampusOpsPage() {
               <div className="campus-module-hint">{config.hint}</div>
             </div>
             <div className="chips">
+              {active === "timetable" ? (
+                <a href="/timetable" className="btn-ghost">Open academic planner</a>
+              ) : null}
               <button type="button" className="btn-dark" onClick={() => openModal(config.primary.modal)}>
                 + {config.primary.label}
               </button>
@@ -965,7 +974,7 @@ export default function CampusOpsPage() {
                   <tbody>
                     {loansPagination.pageItems.map((l) => (
                       <tr key={l._id}>
-                        <td>{l.bookId?.title || "—"}</td>
+                        <td>{l.bookTitle || (typeof l.bookId === "object" ? l.bookId.title : "—")}</td>
                         <td>
                           <div style={{ fontWeight: 600 }}>{l.borrowerName}</div>
                           <div style={{ fontSize: 11, color: "var(--text-dim)" }}>
@@ -1609,6 +1618,7 @@ export default function CampusOpsPage() {
         onSubmit={submit}
         title={editId ? "Edit record" : MODAL_TITLES[modal] || "Add Record"}
         submitLabel="Save"
+        submitDisabled={modal === "issue" && (!form.borrowerId || !books.some((book) => book._id === form.bookId && book.available > 0))}
       >
         {err ? <div className="alert err">{err}</div> : null}
 
@@ -1812,18 +1822,21 @@ export default function CampusOpsPage() {
                 required
               >
                 <option value="">Select…</option>
-                {(form.borrowerType === "teacher"
-                  ? directory.teachers
-                  : form.borrowerType === "staff"
-                    ? directory.staff
-                    : directory.students
-                ).map((p) => (
+                {issueBorrowerGroup.people.map((p) => (
                   <option key={p._id} value={p._id}>
                     {p.label}
                   </option>
                 ))}
               </select>
             </Field>
+            {issueBorrowerGroup.people.length === 0 ? (
+              <p role="status" className="alert warn" style={{ gridColumn: "1 / -1", margin: 0 }}>
+                No active {issueBorrowerGroup.label} records are available. Add one under{" "}
+                <a href={issueBorrowerGroup.href} style={{ fontWeight: 700, textDecoration: "underline" }}>
+                  {issueBorrowerGroup.label === "student" ? "Students" : issueBorrowerGroup.label === "teacher" ? "Teachers" : "Campus Staff"}
+                </a>{" "}before issuing this book.
+              </p>
+            ) : null}
             <Field label="Loan period (days)">
               <input
                 type="number"

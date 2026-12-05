@@ -414,7 +414,7 @@ export const lectureSchema = z.object({
   order: z.coerce.number().min(1).default(1),
 });
 
-/** A course material: an uploaded file (/uploads/materials/…) or an http(s) link. */
+/** A course material: a private uploaded file or an http(s) link. */
 export const materialSchema = z.object({
   courseId: z.string().min(1, "Choose a course"),
   lectureId: z.string().optional().nullable(),
@@ -424,7 +424,7 @@ export const materialSchema = z.object({
   url: z
     .string()
     .trim()
-    .refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || /^\/uploads\/materials\/[\w.-]+$/.test(u), "Enter a web link starting with https://"),
+    .refine((u) => /^https?:\/\/[^\s]+$/i.test(u) || /^\/api\/uploads\/files\/materials\/[\w-][\w.-]*$/.test(u) || /^\/uploads\/materials\/[\w-][\w.-]*$/.test(u), "Enter a web link starting with https://"),
   fileName: z.string().max(260).optional(),
   fileType: z.string().max(30).default("other"),
   size: z.coerce.number().min(0).optional(),
@@ -454,22 +454,35 @@ export const quizSchema = z.object({
   courseId: z.string().min(1),
   title: z.string().min(1),
   passPercent: z.coerce.number().min(1).max(100).default(50),
+  attemptLimit: z.coerce.number().int().min(0).max(100).default(0),
+  durationMin: z.coerce.number().int().min(0).max(600).default(0),
   questions: z
     .array(
       z.object({
-        prompt: z.string().min(1),
-        options: z.array(z.string()).min(2),
-        correctIndex: z.coerce.number().min(0),
+        prompt: z.string().trim().min(1),
+        options: z.array(z.string().trim().min(1)).min(2),
+        correctIndex: z.coerce.number().int().min(0),
       })
     )
-    .min(1),
+    .min(1)
+    .superRefine((questions, ctx) => {
+      questions.forEach((question, index) => {
+        if (question.correctIndex >= question.options.length) {
+          ctx.addIssue({ code: "custom", path: [index, "correctIndex"], message: "Correct option must point to an available choice" });
+        }
+      });
+    }),
   active: z.boolean().default(true),
 });
 
 export const quizAttemptSchema = z.object({
-  quizId: z.string().min(1),
-  studentId: z.string().optional(),
-  answers: z.array(z.coerce.number()).min(1),
+  action: z.enum(["start", "save", "submit"]),
+  quizId: z.string().optional(),
+  attemptId: z.string().optional(),
+  answers: z.array(z.coerce.number().int().min(-1)).optional(),
+}).superRefine((value, ctx) => {
+  if (value.action === "start" && !value.quizId) ctx.addIssue({ code: "custom", path: ["quizId"], message: "Choose a quiz" });
+  if (value.action !== "start" && (!value.attemptId || !value.answers?.length)) ctx.addIssue({ code: "custom", path: ["answers"], message: "Quiz attempt and answers are required" });
 });
 
 /** Public website (CMS) */

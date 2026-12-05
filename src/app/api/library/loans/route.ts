@@ -1,6 +1,7 @@
 import { NextRequest } from "next/server";
 import { libraryService } from "@/backend/services/library.service";
 import { jsonOk, jsonError, fromServiceError, requireAuth } from "@/backend/lib/http";
+import { Types } from "mongoose";
 
 export async function GET(req: NextRequest) {
   const { error } = await requireAuth();
@@ -22,8 +23,12 @@ export async function POST(req: NextRequest) {
   if (error) return error;
   try {
     const body = await req.json();
-    const { bookId, borrowerType, borrowerId, borrowerName, dueAt, notes } = body;
-    if (!bookId || !borrowerName || !dueAt) return jsonError("bookId, borrowerName and dueAt required", 400);
-    return jsonOk(await libraryService.issue(bookId, { borrowerType: borrowerType || "student", borrowerId, borrowerName, dueAt, notes }), 201);
+    const { bookId, borrowerType, borrowerId, dueAt, notes } = body;
+    if (typeof bookId !== "string" || !Types.ObjectId.isValid(bookId)) return jsonError("A valid book is required", 400);
+    if (typeof borrowerId !== "string" || !borrowerId) return jsonError("Select a borrower", 400);
+    const type = borrowerType || "student";
+    if (type !== "student" && type !== "teacher" && type !== "staff") return jsonError("Invalid borrower type", 400);
+    if (typeof dueAt !== "string" || !dueAt) return jsonError("Due date required", 400);
+    return jsonOk(await libraryService.issue(bookId, { borrowerType: type, borrowerId, dueAt, notes }), 201);
   } catch (e) { return fromServiceError(e); }
 }

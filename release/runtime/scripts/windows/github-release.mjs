@@ -1,4 +1,5 @@
 import { createWriteStream, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -102,10 +103,10 @@ function progressReporter(file, total) {
   return write;
 }
 
-async function saveAsset(folder, release, name, maximum, timeout, progressFile) {
+async function saveAsset(folder, release, name, maximum, timeout, progressFile, fetcher = fetch) {
   if (!version.test(release)) throw new Error("Invalid GitHub release version.");
   const url = new URL(`https://github.com/${repository}/releases/download/v${release}/${name}`);
-  const response = await download(url, AbortSignal.timeout(timeout));
+  const response = await download(url, AbortSignal.timeout(timeout), false, fetcher);
   const report = progressReporter(progressFile, maximum);
   let received = 0;
   const counter = new Transform({
@@ -115,8 +116,22 @@ async function saveAsset(folder, release, name, maximum, timeout, progressFile) 
       callback(null, chunk);
     },
   });
-  await pipeline(Readable.fromWeb(response.body), limit(maximum), counter, createWriteStream(path.join(folder, name), { flags: "wx" }));
-  report?.(maximum);
+  const destination = path.join(folder, name);
+  const output = createWriteStream(destination, { flags: "wx" });
+  let created = false;
+  output.once("open", () => { created = true; });
+  try {
+    await pipeline(Readable.fromWeb(response.body), limit(maximum), counter, output);
+    if (name === "school-update.zip" && received !== maximum) {
+      throw new Error(`Incomplete GitHub package: received ${received} of ${maximum} bytes.`);
+    }
+    report?.(received);
+  } catch (error) {
+    // Remove only a partial file created by this attempt. Never remove a
+    // pre-existing asset when the exclusive open fails.
+    if (created) await rm(destination, { force: true });
+    throw error;
+  }
 }
 
 const [action, folder, release, bytes, progressFile] = process.argv.slice(2);
@@ -145,4 +160,4 @@ if (action) try {
   process.exitCode = 1;
 }
 
-export { latestRelease };
+export { latestRelease, saveAsset };

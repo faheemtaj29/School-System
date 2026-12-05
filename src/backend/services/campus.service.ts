@@ -10,8 +10,6 @@ import {
   CafeSale,
   HostelAllocation,
   HostelRoom,
-  LibraryBook,
-  LibraryLoan,
   ManagedDocument,
   MedicalVisit,
   TimetableSlot,
@@ -27,6 +25,7 @@ import { Staff } from "@/backend/models/Staff";
 import { Fee } from "@/backend/models/Fee";
 import { feeService } from "@/backend/services/fee.service";
 import { numberingService } from "@/backend/services/numbering.service";
+import { libraryService } from "@/backend/services/library.service";
 
 const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"] as const;
 
@@ -92,12 +91,6 @@ async function resolvePerson(opts: {
   throw new ServiceError("VALIDATION", "Select a person from the master list", 400);
 }
 
-function bookStatus(available: number, copies: number) {
-  if (available <= 0) return "unavailable" as const;
-  if (available <= Math.max(1, Math.floor(copies * 0.25))) return "low" as const;
-  return "available" as const;
-}
-
 function roomStatus(occupied: number, beds: number, forced?: string) {
   if (forced === "maintenance") return "maintenance" as const;
   if (occupied >= beds) return "full" as const;
@@ -126,8 +119,7 @@ export const campusService = {
     await dbConnect();
     const [
       slots,
-      books,
-      loans,
+      library,
       vehicles,
       rooms,
       visits,
@@ -137,8 +129,7 @@ export const campusService = {
       aiJobs,
     ] = await Promise.all([
       TimetableSlot.countDocuments(),
-      LibraryBook.countDocuments(),
-      LibraryLoan.countDocuments({ status: { $in: ["issued", "overdue"] } }),
+      libraryService.stats(),
       TransportVehicle.countDocuments({ status: "active" }),
       HostelRoom.countDocuments(),
       MedicalVisit.countDocuments(),
@@ -150,8 +141,8 @@ export const campusService = {
     return {
       stats: {
         slots,
-        books,
-        openLoans: loans,
+        books: library.totalBooks,
+        openLoans: library.activeLoans,
         vehicles,
         rooms,
         visits,
@@ -307,18 +298,7 @@ export const campusService = {
   },
 
   async updateBook(id: string, data: { isbn?: string; title?: string; author?: string; publisher?: string; category?: string; copies?: number; barcode?: string; location?: string }) {
-    await dbConnect();
-    const book = await LibraryBook.findById(id);
-    if (!book) throw new ServiceError("NOT_FOUND", "Book not found", 404);
-    const copies = data.copies ?? book.copies;
-    const onLoan = book.copies - book.available;
-    if (copies < onLoan) throw new ServiceError("VALIDATION", `${onLoan} copies are on loan — copies cannot be fewer than that`, 400);
-    const available = copies - onLoan;
-    return LibraryBook.findByIdAndUpdate(
-      id,
-      { ...data, copies, available, status: bookStatus(copies, available) },
-      { new: true }
-    );
+    return libraryService.updateBook(id, data);
   },
 
   async updateRoom(id: string, data: { hostelName?: string; building?: string; floor?: string; roomNo?: string; beds?: number; gender?: string; monthlyFee?: number; notes?: string }) {
@@ -352,14 +332,9 @@ export const campusService = {
   /* ── Library ───────────────────────────────────────────── */
 
   async listLibrary() {
-    await dbConnect();
     const [books, loans] = await Promise.all([
-      LibraryBook.find().sort({ title: 1 }).lean(),
-      LibraryLoan.find()
-        .populate("bookId", "title isbn")
-        .sort({ issuedAt: -1 })
-        .limit(100)
-        .lean(),
+      libraryService.listBooks(),
+      libraryService.listLoans(),
     ]);
     return { books, loans };
   },
@@ -374,14 +349,7 @@ export const campusService = {
     barcode?: string;
     location?: string;
   }) {
-    await dbConnect();
-    const copies = data.copies ?? 1;
-    return LibraryBook.create({
-      ...data,
-      copies,
-      available: copies,
-      status: bookStatus(copies, copies),
-    });
+    return libraryService.createBook(data);
   },
 
   async issueBook(data: {
@@ -392,62 +360,30 @@ export const campusService = {
     days?: number;
     notes?: string;
   }) {
-    await dbConnect();
-    const book = await LibraryBook.findById(data.bookId);
-    if (!book) throw new ServiceError("NOT_FOUND", "Book not found", 404);
-    if (book.available < 1) throw new ServiceError("VALIDATION", "No copies available", 400);
     const person = await resolvePerson({
       personType: data.borrowerType || "student",
       personId: data.borrowerId,
       personName: data.borrowerName,
       allowGuest: false,
     });
+    if (!person.personId) throw new ServiceError("VALIDATION", "Select a borrower from the active directory", 400);
     const days = data.days ?? 14;
     const dueAt = new Date();
     dueAt.setDate(dueAt.getDate() + days);
-    book.available -= 1;
-    book.status = bookStatus(book.available, book.copies);
-    await book.save();
-    return LibraryLoan.create({
-      bookId: book._id,
-      borrowerName: person.personName,
+    return libraryService.issue(data.bookId, {
       borrowerType: person.personType,
       borrowerId: person.personId,
-      dueAt,
+      dueAt: dueAt.toISOString(),
       notes: data.notes,
-      status: "issued",
     });
   },
 
   async returnBook(loanId: string, fine = 0) {
-    await dbConnect();
-    const loan = await LibraryLoan.findById(loanId);
-    if (!loan) throw new ServiceError("NOT_FOUND", "Loan not found", 404);
-    if (loan.status === "returned") {
-      throw new ServiceError("VALIDATION", "Already returned", 400);
-    }
-    loan.status = "returned";
-    loan.returnedAt = new Date();
-    loan.fine = fine;
-    await loan.save();
-    const book = await LibraryBook.findById(loan.bookId);
-    if (book) {
-      book.available = Math.min(book.copies, book.available + 1);
-      book.status = bookStatus(book.available, book.copies);
-      await book.save();
-    }
-    return loan;
+    return libraryService.returnBook(loanId, fine);
   },
 
   async removeBook(id: string) {
-    await dbConnect();
-    const open = await LibraryLoan.countDocuments({
-      bookId: id,
-      status: { $in: ["issued", "overdue"] },
-    });
-    if (open) throw new ServiceError("VALIDATION", "Return open loans first", 400);
-    const item = await LibraryBook.findByIdAndDelete(id);
-    if (!item) throw new ServiceError("NOT_FOUND", "Book not found", 404);
+    await libraryService.deleteBook(id);
     return { ok: true };
   },
 

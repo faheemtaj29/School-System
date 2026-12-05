@@ -26,7 +26,7 @@ type CatalogueCourse = {
 type MyCourse = { _id: string; title: string; code: string; progress: number; status: string };
 
 /** For a student: the courses they are in, with progress, and a jump back into the lessons. */
-export function ContinueLearning({ courses, onOpen }: { courses: MyCourse[]; onOpen: () => void }) {
+export function ContinueLearning({ courses, onOpen }: { courses: MyCourse[]; onOpen: (enrollmentId?: string) => void }) {
   const going = courses.filter((c) => c.status === "active");
   const waiting = courses.filter((c) => c.status === "pending");
   if (!going.length && !waiting.length) return null;
@@ -34,11 +34,11 @@ export function ContinueLearning({ courses, onOpen }: { courses: MyCourse[]; onO
     <section className="cl-strip">
       <div className="cl-head">
         <h3>Continue learning</h3>
-        <button type="button" className="link-btn" onClick={onOpen}>Open lessons →</button>
+        <button type="button" className="link-btn" onClick={() => onOpen()}>Open lessons →</button>
       </div>
       <div className="cl-cards">
         {going.map((c) => (
-          <button key={c._id} type="button" className="cl-card" onClick={onOpen}>
+          <button key={c._id} type="button" className="cl-card" onClick={() => onOpen(c._id)}>
             <small>{c.code}</small>
             <b>{c.title}</b>
             <div className="sp-progress"><i style={{ width: `${Math.min(100, c.progress)}%` }} /></div>
@@ -61,7 +61,7 @@ export function ContinueLearning({ courses, onOpen }: { courses: MyCourse[]; onO
  * Course catalogue: every course open for joining. Students join with one click — free courses
  * start at once, paid ones go to the office to confirm the fee. Staff see it as a preview.
  */
-export function CourseCatalogue({ isStudent, currency, onJoined }: { isStudent: boolean; currency: string; onJoined: () => void }) {
+export function CourseCatalogue({ isStudent, canJoin = isStudent, currency, onJoined }: { isStudent: boolean; canJoin?: boolean; currency: string; onJoined: () => void }) {
   const [list, setList] = useState<CatalogueCourse[] | null>(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState("");
@@ -137,7 +137,7 @@ export function CourseCatalogue({ isStudent, currency, onJoined }: { isStudent: 
                 </ul>
                 <div className="cat-foot">
                   <b>{c.fee > 0 ? `${currency} ${formatNumber(c.fee)}` : "Free"}</b>
-                  {isStudent ? (
+                  {canJoin ? (
                     c.myStatus === "active" || c.myStatus === "completed" ? (
                       <span className="badge present">Joined</span>
                     ) : c.myStatus === "pending" ? (

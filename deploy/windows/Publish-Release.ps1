@@ -77,6 +77,16 @@ if ([version]$top -le $latestVersion) {
 }
 
 # ---- Checks, build, package ---------------------------------------------------------------
+Step 'Pinning the committed release source'
+$sourceStatus = git status --porcelain --untracked-files=all
+if ($LASTEXITCODE -ne 0) { Fail 'Could not inspect the release source.' }
+if ($sourceStatus) { Fail 'Commit the reviewed source and release notes before publishing. The package and source tag must describe the same commit.' }
+$sourceCommit = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $sourceCommit -notmatch '^[0-9a-f]{40}$') { Fail 'Could not resolve the release source commit.' }
+$origin = git remote get-url origin
+if ($LASTEXITCODE -ne 0 -or $origin -notin @("https://github.com/$Repo.git", "https://github.com/$Repo", "git@github.com:$Repo.git")) {
+    Fail 'The origin remote must match the configured release repository.'
+}
 Run 'Checking nothing is missing from the source' { node scripts/release/verify-package.mjs --source . --version $version }
 Run 'Type check' { npm run typecheck }
 Run 'Lint' { npm run lint }
@@ -144,6 +154,27 @@ if ($BuildOnly) {
 }
 
 # Draft first, while the signed assets and the local release set are being verified.
+Step 'Verifying the exact source tag'
+$finalStatus = git status --porcelain --untracked-files=all
+if ($LASTEXITCODE -ne 0 -or $finalStatus) { Fail 'Source changed during the build. Review and commit it, then rebuild.' }
+$finalCommit = git rev-parse HEAD
+if ($LASTEXITCODE -ne 0 -or $finalCommit -cne $sourceCommit) { Fail 'The source commit changed during the build.' }
+$tagName = "v$version"
+git show-ref --verify --quiet "refs/tags/$tagName"
+if ($LASTEXITCODE -eq 0) {
+    $tagCommit = git rev-parse "refs/tags/$tagName^{commit}"
+    if ($LASTEXITCODE -ne 0 -or $tagCommit -cne $sourceCommit) { Fail 'The existing release tag points to another commit.' }
+} else {
+    git tag $tagName $sourceCommit
+    if ($LASTEXITCODE -ne 0) { Fail 'Could not create the source tag.' }
+}
+git push origin "refs/tags/$tagName"
+if ($LASTEXITCODE -ne 0) { Fail 'Could not push the exact source tag. No release has been published.' }
+$remoteTags = @(git ls-remote origin "refs/tags/$tagName" "refs/tags/$tagName^{}")
+if ($LASTEXITCODE -ne 0) { Fail 'Could not verify the pushed source tag.' }
+$remoteCommit = ($remoteTags | Where-Object { $_ -match '\^\{\}$' } | Select-Object -First 1)
+if (!$remoteCommit) { $remoteCommit = $remoteTags | Select-Object -First 1 }
+if (!$remoteCommit -or ($remoteCommit -split '\s+')[0] -cne $sourceCommit) { Fail 'The remote tag does not match the packaged source commit.' }
 Step "Preparing v$version on GitHub"
 $entry = (Get-Content $notesFile -Raw | ConvertFrom-Json)[0]
 $notes = "## $($entry.version)`n`n**New:** $($entry.feature)`n`n**Fixed:**`n" + (($entry.bugFixes | ForEach-Object { "- $_" }) -join "`n")
@@ -158,7 +189,7 @@ if ($existing.Count -gt 0) {
     if (!$existing[0].isDraft) { Fail "v$version is already published." }
     gh release upload "v$version" --repo $Repo --clobber @assets
 } else {
-    gh release create "v$version" --repo $Repo --draft --title "v$version" --notes-file $notesPath @assets
+    gh release create "v$version" --repo $Repo --verify-tag --draft --title "v$version" --notes-file $notesPath @assets
 }
 if ($LASTEXITCODE) { Fail 'Could not upload the signed assets to a draft release.' }
 $draft = gh release view "v$version" --repo $Repo --json isDraft,assets | ConvertFrom-Json
@@ -179,4 +210,4 @@ if ($LASTEXITCODE -ne 0) { Fail 'The verified release remains a draft. Rerun thi
 
 Write-Host ''
 Write-Host "DONE. Version $version is published. School servers will install it automatically." -ForegroundColor Green
-Write-Host "Tip: also push your code to GitHub so the saved source matches this release." -ForegroundColor Yellow
+Write-Host "Source tag: v$version at $sourceCommit" -ForegroundColor Green
