@@ -107,3 +107,28 @@ Record each result with what was exercised and whether it passed. Record the exa
 - Do not publish a stable release as complete until the live curriculum blocker and acceptance table are resolved.
 - Do not present the current local working tree as a GitHub/D: signed release.
 - Preserve the 0.3.9 D: set until a higher version is candidate-built and independently verified.
+
+## v0.4.0 candidate status — 5 December 2026
+
+- Candidate commits: `7b0bec9` source/inventory, `d5bbdae` variable-bill approval fix.
+- Working tree: clean.
+- `npm test`: 63/63 passed.
+- `npm run typecheck`: passed.
+- `npm run lint`: passed with existing warnings, 0 errors.
+- Migration check: passed for 5 migration files.
+- Source release gate: passed for 0.4.0.
+- Production build: passed, including 181 static pages.
+- Signed update package: built as v0.4.0.
+- Signed package SHA-256: `5a1ce6a2f326b1ff1434c2b91251c8743a82ad2508dfbb97765d1344f2d2021e`.
+- Full Windows installer: built and embedded ProductVersion `0.4.0`.
+- Installer SHA-256: `849ea382e9e31549cef911111ac1a6d8db91209fb64bf5d78d41bf4e064d1d7a`.
+- D: release artifacts saved: v0.4.0 installer, source ZIP and signed `school-update.json`, `.sig` and `.zip`.
+- GitHub stable publication: **not performed**. GitHub remains v0.3.9 until live acceptance and publication verification are complete.
+
+### Pending exact blockers
+
+- Live owner-approved active class/core-subject matrix, syllabus year/approval/reviewers and published chapter matrix.
+- Live representative chapter delivery and owner-approved full-term course evidence.
+- Real configured Email/WhatsApp recipient/PDF delivery; only synthetic/provider-independent checks are locally available.
+- Disposable Windows service upgrade/rollback, installed health and data-preservation verification against v0.4.0.
+- Complete live role, branch, attendance, staff, exam, fee, accounting, inventory and print/CSV acceptance.
