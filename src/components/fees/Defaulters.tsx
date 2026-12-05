@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BranchReportFilter } from "./BranchReportFilter";
 import { useEffect, useMemo, useState } from "react";
 import { EmptyState, NameCell, Panel, inputClass } from "@/components/ui";
 import { formatNumber, photoSrc, prettyDate } from "@/lib/types";
@@ -29,12 +30,12 @@ type Data = { currency: string; rows: Row[]; total: number; count: number; three
  */
 export function Defaulters({ bare = false }: { bare?: boolean }) {
   const [classes, setClasses] = useState<{ _id: string; name: string; section: string }[]>([]);
-  const [f, setF] = useState({ classId: "", minMonths: "1", overdue: false });
+  const [f, setF] = useState({ classId: "", minMonths: "1", overdue: false, branch: "" });
   const [data, setData] = useState<Data | null>(null);
   const [err, setErr] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [sent, setSent] = useState<Set<string>>(new Set());
-  const qs = new URLSearchParams({ ...(f.classId ? { classId: f.classId } : {}), minMonths: f.minMonths, ...(f.overdue ? { overdue: "1" } : {}) }).toString();
+  const qs = new URLSearchParams({ ...(f.classId ? { classId: f.classId } : {}), minMonths: f.minMonths, ...(f.branch ? { branch: f.branch } : {}), ...(f.overdue ? { overdue: "1" } : {}) }).toString();
 
   useEffect(() => {
     fetch("/api/classes")
@@ -103,6 +104,11 @@ export function Defaulters({ bare = false }: { bare?: boolean }) {
   const body = (
     <>
       <div className="coll-filters no-print">
+        <BranchReportFilter value={f.branch} onChange={branch => {
+          setData(null);
+          setPicked(new Set());
+          setF({ ...f, branch });
+        }} />
         <select className={inputClass} value={f.classId} onChange={(e) => setF({ ...f, classId: e.target.value })}>
           <option value="">All classes</option>
           {classes.map((c) => <option key={c._id} value={c._id}>{c.name} — {c.section}</option>)}

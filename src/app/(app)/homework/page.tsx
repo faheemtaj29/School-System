@@ -20,6 +20,7 @@ type Entry = {
   lectureId?: { _id: string; title: string; order: number } | string | null;
   mySubmission?: Submission | null;
   submissions?: Submission[];
+  pendingReview?: number;
 };
 
 type CourseItem = { _id: string; code: string; title: string };
@@ -34,8 +35,19 @@ type Submission = {
 };
 
 type Kind = "" | "homework" | "diary";
+type WorkFilter = "all" | "review" | "due";
 
 const KIND_LABEL: Record<string, string> = { "": "All", homework: "Homework", diary: "Daily diary" };
+
+const PROJECT_EXAMPLE = {
+  title: "Project: Compare weekly rainfall",
+  details: [
+    "Use this sample data (rainfall in mm): Monday 4, Tuesday 12, Wednesday 0, Thursday 8, Friday 6.",
+    "Create a labelled table and bar chart. Calculate the total and daily average. Name the wettest day and explain one pattern you see.",
+    "Turn in one document, spreadsheet or photo of your work. Include your calculations.",
+    "Marking guide (10 marks): correct table 2, labelled chart 3, correct calculations 3, clear explanation 2.",
+  ].join("\n\n"),
+};
 
 const empty = {
   kind: "homework" as "homework" | "diary",
@@ -59,7 +71,9 @@ export default function HomeworkPage() {
   const [me, setMe] = useState<{ id: string; role: string }>({ id: "", role: "" });
   const [classFilter, setClassFilter] = useState("");
   const [courseFilter, setCourseFilter] = useState("");
+  const [assignmentId, setAssignmentId] = useState("");
   const [kind, setKind] = useState<Kind>("");
+  const [workFilter, setWorkFilter] = useState<WorkFilter>("all");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Entry | null>(null);
   const [form, setForm] = useState({ ...empty });
@@ -86,7 +100,9 @@ export default function HomeworkPage() {
     const q = new URLSearchParams();
     if (classFilter) q.set("classId", classFilter);
     if (courseFilter) q.set("courseId", courseFilter);
+    if (assignmentId) q.set("assignment", assignmentId);
     if (kind) q.set("kind", kind);
+    if (canPost) q.set("reviewCounts", "1");
     setPageError("");
     try {
       const response = await fetch(`/api/homework?${q}`);
@@ -99,15 +115,22 @@ export default function HomeworkPage() {
     } finally {
       if (requestId === loadRequest.current) setLoading(false);
     }
-  }, [classFilter, courseFilter, kind]);
+  }, [assignmentId, canPost, classFilter, courseFilter, kind]);
 
   useEffect(() => {
     load();
   }, [load]);
 
   useEffect(() => {
-    const courseId = new URLSearchParams(window.location.search).get("courseId");
+    const params = new URLSearchParams(window.location.search);
+    const courseId = params.get("courseId");
+    const assignment = params.get("assignment");
     if (courseId) setCourseFilter(courseId);
+    if (assignment) setAssignmentId(assignment);
+    if (!assignment && params.get("due") === "1") {
+      setKind("homework");
+      setWorkFilter("due");
+    }
   }, []);
 
   useEffect(() => {
@@ -287,19 +310,38 @@ export default function HomeworkPage() {
 
   const canChange = (e: Entry) => me.role === "admin" || (me.role === "teacher" && !!me.id && e.createdBy === me.id);
 
-  // Newest day first; entries of one day stay together like a diary page.
+  const today = toDateInput(new Date());
+  const awaitingReview = items.reduce((total, entry) => total + (entry.pendingReview ?? 0), 0);
+  const dueSoon = items.filter(entry => entry.kind === "homework" && entry.dueDate && (
+    me.role === "student" ? !entry.mySubmission : toDateInput(entry.dueDate) >= today
+  )).length;
+  const className = filterClasses.find((c) => c._id === classFilter)?.label;
+  const printTitle = {
+    all: kind ? KIND_LABEL[kind] : "Homework & Diary",
+    review: "Needs grading",
+    due: "Due and overdue",
+  }[workFilter];
+
   const days = useMemo(() => {
+    const visible = workFilter === "review"
+      ? items.filter(entry => (entry.pendingReview ?? 0) > 0)
+      : workFilter === "due"
+        ? items.filter(entry => entry.kind === "homework" && entry.dueDate && !entry.mySubmission)
+        : items;
     const map = new Map<string, Entry[]>();
-    for (const e of items) {
+    for (const e of visible) {
       const day = toDateInput(e.assignedDate);
-      map.set(day, [...(map.get(day) || []), e]);
+      const entries = map.get(day);
+      if (entries) entries.push(e);
+      else map.set(day, [e]);
     }
     return [...map];
-  }, [items]);
+  }, [items, workFilter]);
 
-  const today = toDateInput(new Date());
-  const dueSoon = items.filter((e) => e.kind === "homework" && e.dueDate && toDateInput(e.dueDate) >= today).length;
-  const className = filterClasses.find((c) => c._id === classFilter)?.label;
+  function toggleWorkFilter(filter: Exclude<WorkFilter, "all">) {
+    setKind("homework");
+    setWorkFilter(current => current === filter ? "all" : filter);
+  }
 
   return (
     <>
@@ -311,12 +353,13 @@ export default function HomeworkPage() {
       />
 
       <div className="stat-row">
-        <div className="stat-tile"><div className="st-val">{items.length}</div><div className="st-lab">Entries shown</div></div>
-        <div className="stat-tile"><div className="st-val">{dueSoon}</div><div className="st-lab">Homework still due</div></div>
+        <div className="stat-tile"><div className="st-val">{days.reduce((total, [, entries]) => total + entries.length, 0)}</div><div className="st-lab">Entries shown</div></div>
+        <div className="stat-tile"><div className="st-val">{canPost ? awaitingReview : dueSoon}</div><div className="st-lab">{canPost ? "Submissions to grade" : me.role === "student" ? "Due or overdue" : "Upcoming due dates"}</div></div>
         <div className="stat-tile"><div className="st-val">{days.length}</div><div className="st-lab">Days covered</div></div>
       </div>
 
       <div className="chips no-print" style={{ marginBottom: 14 }}>
+        {assignmentId ? <a className="btn-ghost" href="/homework">Show all assignments</a> : null}
         {canPost && courses.length ? <select className={inputClass} value={courseFilter} onChange={(event) => setCourseFilter(event.target.value)} aria-label="Filter by distance course"><option value="">All distance courses</option>{courses.map((course) => <option key={course._id} value={course._id}>{course.code} — {course.title}</option>)}</select> : null}
         {filterClasses.length > 1 || canPost ? (
           <select className={inputClass} value={classFilter} onChange={(e) => setClassFilter(e.target.value)}>
@@ -325,15 +368,20 @@ export default function HomeworkPage() {
           </select>
         ) : null}
         {(["", "homework", "diary"] as Kind[]).map((k) => (
-          <button key={k || "all"} type="button" className={`filter-chip${kind === k ? " active" : ""}`} onClick={() => setKind(k)}>
+          <button key={k || "all"} type="button" className={`filter-chip${kind === k && workFilter === "all" ? " active" : ""}`}
+            aria-pressed={kind === k && workFilter === "all"} onClick={() => { setKind(k); setWorkFilter("all"); }}>
             {KIND_LABEL[k]}
           </button>
         ))}
+        {canPost ? <button type="button" className={`filter-chip${workFilter === "review" ? " active" : ""}`}
+          aria-pressed={workFilter === "review"} onClick={() => toggleWorkFilter("review")}>Needs grading</button> : null}
+        {me.role === "student" ? <button type="button" className={`filter-chip${workFilter === "due" ? " active" : ""}`}
+          aria-pressed={workFilter === "due"} onClick={() => toggleWorkFilter("due")}>Due and overdue</button> : null}
         <button
           type="button"
           className="btn-dark"
-          disabled={!items.length}
-          onClick={() => printSection("#homework-sheet", { title: kind ? KIND_LABEL[kind] : "Homework & Diary", subtitle: className || "All classes" })}
+          disabled={!days.length}
+          onClick={() => printSection("#homework-sheet", { title: printTitle, subtitle: className || "All classes" })}
         >
           Print
         </button>
@@ -343,12 +391,13 @@ export default function HomeworkPage() {
         {pageError ? <div role="alert" className="alert err">{pageError} <button type="button" className="link-btn" onClick={() => void load()}>Retry</button></div> : null}
         {loading ? <EmptyState message="Loading…" /> : !days.length ? (
           <Panel title="Diary">
-            <EmptyState message={canPost ? "Nothing posted yet. Use Add Entry to give homework or write today's diary." : "No homework or diary notes yet."} />
+            <EmptyState message={assignmentId ? "This assignment is unavailable or outside your class or courses." : workFilter === "review" ? "No work is waiting for grading." : workFilter === "due"
+              ? "You have no unsubmitted homework with a due date." : "No homework or diary notes match these filters."} />
           </Panel>
         ) : days.map(([day, list]) => (
           <Panel key={day} title={prettyDate(day)} meta={`${list.length} ${list.length === 1 ? "ENTRY" : "ENTRIES"}`}>
             {list.map((e) => {
-              const overdue = e.kind === "homework" && !!e.dueDate && toDateInput(e.dueDate) < today;
+              const overdue = me.role === "student" && e.kind === "homework" && !e.mySubmission && !!e.dueDate && toDateInput(e.dueDate) < today;
               return (
                 <div key={e._id} className="nb-item">
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -364,6 +413,7 @@ export default function HomeworkPage() {
                       {e.lectureId ? ` · Lesson: ${typeof e.lectureId === "object" ? e.lectureId.title : "Linked lesson"}` : ""}
                       {e.subjectId ? ` · ${e.subjectId.name}` : ""}
                       {e.dueDate ? ` · Due ${prettyDate(e.dueDate)}` : ""}
+                      {canPost && (e.pendingReview ?? 0) > 0 ? ` · ${e.pendingReview} to grade` : ""}
                       {e.createdByName ? ` · ${e.createdByName}` : ""}
                     </div>
                   </div>
@@ -461,6 +511,9 @@ export default function HomeworkPage() {
           ) : null}
         </div>
         <div className="form-grid one" style={{ marginTop: 14 }}>
+          {!editing && form.kind === "homework" && !form.title.trim() && !form.details.trim() ? (
+            <div><button type="button" className="btn-ghost" onClick={() => setForm(current => ({ ...current, ...PROJECT_EXAMPLE }))}>Use sample project brief</button></div>
+          ) : null}
           <Field label="Title" required>
             <input className={inputClass} value={form.title} maxLength={200} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
           </Field>

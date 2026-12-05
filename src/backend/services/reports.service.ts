@@ -13,13 +13,23 @@ import { InventoryItem } from "@/backend/models/Inventory";
 import { Payslip } from "@/backend/models/HR";
 import { ServiceError } from "@/backend/types";
 import { Settings } from "@/backend/models/Settings";
+import { letterhead } from "@/backend/lib/letterhead";
 import { photoUrl } from "@/backend/lib/images";
 import { isBoardClass, gpaPoints, gradeOf, supplyEligible } from "@/backend/lib/grading";
 
+async function classCampusFilter(branch: string) {
+  if (!branch) return {};
+  const { campusCode } = await letterhead();
+  return branch === (campusCode || "MAIN") ? { branchCode: { $in: [branch, null, ""] } } : { branchCode: branch };
+}
+
 export const reportsService = {
-  async studentsByClass() {
+  async studentsByClass(branch = "") {
     await dbConnect();
+    const campus = await classCampusFilter(branch);
+    const classIds = branch ? await ClassModel.find(campus).distinct("_id") : [];
     return Student.aggregate([
+      ...(branch ? [{ $match: { classId: { $in: classIds } } }] : []),
       {
         $lookup: {
           from: "classes",
@@ -87,10 +97,11 @@ export const reportsService = {
       .lean();
   },
 
-  async classStrength() {
+  async classStrength(branch = "") {
     await dbConnect();
-    const classes = await ClassModel.find().sort({ name: 1, section: 1 }).lean();
+    const classes = await ClassModel.find(await classCampusFilter(branch)).sort({ name: 1, section: 1 }).lean();
     const counts = await Student.aggregate([
+      ...(branch ? [{ $match: { classId: { $in: classes.map(cls => cls._id) } } }] : []),
       { $group: { _id: "$classId", count: { $sum: 1 } } },
     ]);
     const map = new Map(counts.map((c) => [String(c._id), c.count]));

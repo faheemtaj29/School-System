@@ -4,7 +4,7 @@ import { askText } from "@/lib/dialog";
 import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { PlusIcon } from "@/components/Icons";
-import { TableExport } from "@/components/TableExport";
+import { TableExport, type TablePrintProfile } from "@/components/TableExport";
 import { LoginAccess } from "@/components/LoginAccess";
 
 export const inputClass = "inp";
@@ -228,12 +228,14 @@ export function Panel({
   children,
   style,
   exportable = true,
+  exportScope,
 }: {
   title?: string;
   meta?: string;
   children: ReactNode;
   style?: React.CSSProperties;
   exportable?: boolean;
+  exportScope?: { label: string; profile: TablePrintProfile };
 }) {
   const ref = useRef<HTMLDivElement>(null);
   return (
@@ -243,7 +245,7 @@ export function Panel({
           <h2>{title}</h2>
           <div className="panel-head-side">
             {meta ? <div className="meta">{meta}</div> : null}
-            {exportable ? <TableExport root={ref} title={title} /> : null}
+            {exportable ? <TableExport root={ref} title={exportScope ? title + " - " + exportScope.label : title} profile={exportScope?.profile} /> : null}
           </div>
         </div>
       ) : null}

@@ -1,10 +1,12 @@
 "use client";
 import { EarlyLessonPlayer, type InteractiveContent } from "@/components/EarlyLessonPlayer";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { EmptyState, Panel } from "@/components/ui";
+import { EmptyState, Panel, StatusBadge } from "@/components/ui";
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentProfileView } from "@/components/students/StudentProfileView";
+import { prettyDate, toDateInput } from "@/lib/types";
 
 type Child = { _id: string; name: string; admissionNo: string; className: string; photoUrl: string | null };
 
@@ -75,6 +77,7 @@ export default function PortalPage() {
 
 type Learning = {
   className: string;
+  assignments: { _id: string; title: string; dueDate: string }[];
   subjects: {
     id: string; name: string;
     syllabus?: { title: string; notes?: string; units: { no: number; title: string; topics: string[] }[] };
@@ -106,7 +109,23 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
     setData((current) => current ? { ...current, subjects: current.subjects.map((subject) => ({ ...subject, materials: subject.materials.map((item) => item._id === resourceId ? { ...item, completed } : item), visualLessons: subject.visualLessons.map((item) => item._id === resourceId ? { ...item, completed } : item) })) } : current);
   }
 
+  const today = toDateInput(new Date());
   return <Panel title={data?.className ? "My Learning · " + data.className : "My Learning"} exportable={false}>
+    {data ? <section aria-labelledby="learning-assignments">
+      <div className="section-heading">
+        <h3 id="learning-assignments">Due assignments and projects</h3>
+        <Link href={student ? "/homework?due=1" : "/homework"} className="link-btn">Open Homework</Link>
+      </div>
+      {data.assignments.length ? data.assignments.map(assignment => (
+        <div key={assignment._id} className="nb-item">
+          <div>
+            <h4><Link href={"/homework?assignment=" + encodeURIComponent(assignment._id)}>{assignment.title}</Link></h4>
+            <p className="nb-meta">Due {prettyDate(assignment.dueDate)}</p>
+          </div>
+          {toDateInput(assignment.dueDate) < today ? <StatusBadge status="overdue" /> : null}
+        </div>
+      )) : <p>No unsubmitted assignments with a due date.</p>}
+    </section> : null}
     {error ? <p role="alert">Could not load class learning materials.</p> : !data ? <p>Loading class subjects…</p>
       : !data.subjects.length ? <EmptyState message="No subjects are assigned to this class yet." />
       : data.subjects.map((subject) => <details key={subject.id}>

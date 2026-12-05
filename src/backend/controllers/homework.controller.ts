@@ -41,7 +41,11 @@ export const homeworkController = {
     try {
       const p = new URL(req.url).searchParams;
       const items = await homeworkService.list(
-        { classId: p.get("classId"), courseId: p.get("courseId"), kind: p.get("kind"), from: p.get("from"), to: p.get("to") },
+        {
+          assignmentId: p.get("assignment"),
+          classId: p.get("classId"), courseId: p.get("courseId"), kind: p.get("kind"),
+          from: p.get("from"), to: p.get("to"), reviewCounts: p.get("reviewCounts") === "1",
+        },
         session!
       );
       return jsonOk({ items });

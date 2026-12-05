@@ -88,7 +88,7 @@ function download(blob: Blob, name: string) {
 
 const schoolName = () => document.querySelector<HTMLMetaElement>('meta[name="application-name"]')?.content || "";
 
-type PrintProfile = {
+export type TablePrintProfile = {
   schoolName: string;
   logoUrl?: string | null;
   address?: string;
@@ -98,7 +98,7 @@ type PrintProfile = {
   campus?: string;
 };
 
-async function printProfile(): Promise<PrintProfile> {
+async function printProfile(): Promise<TablePrintProfile> {
   const response = await fetch("/api/settings");
   const data = await response.json();
   if (!response.ok || !data.settings) {
@@ -158,8 +158,8 @@ function toCsv(grid: Grid, title: string) {
   download(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), fileName(title, "csv"));
 }
 
-async function toPrint(grid: Grid, title: string) {
-  const profile = await printProfile();
+async function toPrint(grid: Grid, title: string, selectedProfile?: TablePrintProfile) {
+  const profile = selectedProfile ?? await printProfile();
   const school = profile.schoolName;
   const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] || c);
   const numCols = grid.head.map((_, i) => grid.rows.length > 0 && grid.rows.every((r) => !r[i] || asNumber(r[i]) !== null));
@@ -204,7 +204,7 @@ footer { margin-top: 14px; font-size: 10px; color: #667085; }
 }
 
 /** The Export ▾ button; shows itself only when the panel actually contains a table with rows. */
-export function TableExport({ root, title }: { root: RefObject<HTMLElement | null>; title: string }) {
+export function TableExport({ root, title, profile }: { root: RefObject<HTMLElement | null>; title: string; profile?: TablePrintProfile }) {
   const [hasTable, setHasTable] = useState(false);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -239,7 +239,7 @@ export function TableExport({ root, title }: { root: RefObject<HTMLElement | nul
     try {
       if (kind === "xlsx") await toExcel(grid, title);
       else if (kind === "csv") toCsv(grid, title);
-      else await toPrint(grid, title);
+      else await toPrint(grid, title, profile);
     } catch (error) {
       alert(error instanceof Error ? error.message : "Export failed.");
     } finally {

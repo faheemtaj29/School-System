@@ -21,6 +21,8 @@
     "migrations/20261202_001_release_audit.cjs",
     "migrations/20261204_001_quiz_attempt_guards.cjs",
     "migrations/20261204_002_homework_submissions.cjs",
+    "migrations/20261205_001_unique_exam_result_sources.cjs",
+    "migrations/20261205_002_fixed_bill_drafts.cjs",
     "scripts/windows/backup-runtime/rclone.exe",
     "scripts/windows/backup-runtime/rclone-license.txt",
     "scripts/windows/node_modules/mongoose/package.json"
@@ -33,6 +35,7 @@
     "api/public/school-health",
     "api/auth/login", "api/elearning/mastery", "api/portal/weekly-summary",
     "api/homework", "api/homework/[id]/submissions", "api/homework/submissions/[submissionId]",
+    "api/accounting/fixed-bills", "api/accounting/fixed-bills/[id]",
     "api/uploads/lecture", "api/uploads/files/[...path]"
   ],
   "pages": [

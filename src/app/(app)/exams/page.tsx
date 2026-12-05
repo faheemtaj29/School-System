@@ -78,6 +78,7 @@ export default function ExamsPage() {
   const [tab, setTab] = useState<WorkflowTab>("center");
   const [step, setStep] = useState<ExamStep>("datesheet");
   const [paperTarget, setPaperTarget] = useState<{ termId: string; classId: string; subjectId: string }>();
+  const [workingTermId, setWorkingTermId] = useState<string>();
   const [role, setRole] = useState("");
   // ?tab=marks (an Exam Center step) or ?tab=results (another tab) opens that view directly.
   useEffect(() => {
@@ -93,9 +94,12 @@ export default function ExamsPage() {
         setRole(myRole);
         if (wanted === "marks" && [termId, classId, subjectId].every(id => /^[a-f0-9]{24}$/i.test(id))) {
           setPaperTarget({ termId, classId, subjectId });
+          setWorkingTermId(termId);
         }
         if (CENTER_STEPS.includes(wanted as ExamStep)) setStep(wanted as ExamStep);
-        else if (OTHER_TABS.includes(wanted as WorkflowTab)) setTab(wanted as WorkflowTab);
+        else if (OTHER_TABS.includes(wanted as WorkflowTab) && (myRole === "admin" || !["terms", "types"].includes(wanted))) {
+          setTab(wanted as WorkflowTab);
+        }
         else if (myRole !== "admin") setStep("marks");
       })
       .catch(() => {});
@@ -154,8 +158,15 @@ export default function ExamsPage() {
 
   useEffect(() => {
     load();
+  }, [load]);
+
+  useEffect(() => {
     loadWorkflow();
-  }, [load, loadWorkflow]);
+  }, [loadWorkflow]);
+
+  const centerTermId = workingTermId === "" || terms.some(term => term._id === workingTermId)
+    ? workingTermId || ""
+    : terms.find(term => term.status === "active")?._id || terms[0]?._id || "";
 
   async function remove(id: string) {
     if (!confirm("Delete this exam?")) return;
@@ -220,6 +231,7 @@ export default function ExamsPage() {
     const res = await fetch(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...termForm, examTypeId: termForm.examTypeId || null }) });
     const data = await res.json();
     if (!res.ok) { setWorkflowErr(data.error || "Failed to save term"); return; }
+    if (data.term?._id) setWorkingTermId(data.term._id);
     setTermForm({ ...emptyTermForm, academicYear: currentAcademicYear });
     setEditingTermId("");
     setWorkflowMsg(editingTermId ? "Term updated." : "Term created.");
@@ -254,16 +266,22 @@ export default function ExamsPage() {
 
       <div className="tabs exam-tabs" aria-label="Exam sections">
         <button type="button" aria-pressed={tab === "center"} className={`tab${tab === "center" ? " active" : ""}`} onClick={() => setTab("center")}>Exam Center</button>
-        <button type="button" aria-pressed={tab === "results"} className={`tab${tab === "results" ? " active" : ""}`} onClick={() => setTab("results")}>Results Register</button>
+        <button type="button" aria-pressed={tab === "results"} className={`tab${tab === "results" ? " active" : ""}`} onClick={() => setTab("results")}>Results History</button>
         <button type="button" aria-pressed={tab === "final"} className={`tab${tab === "final" ? " active" : ""}`} onClick={() => setTab("final")}>Final Result</button>
-        <button type="button" aria-pressed={tab === "types"} className={`tab${tab === "types" ? " active" : ""}`} onClick={() => setTab("types")}>Exam Types</button>
-        <button type="button" aria-pressed={tab === "terms"} className={`tab${tab === "terms" ? " active" : ""}`} onClick={() => setTab("terms")}>Terms</button>
+        {role === "admin" ? <>
+          <button type="button" aria-pressed={tab === "types"} className={`tab${tab === "types" ? " active" : ""}`} onClick={() => setTab("types")}>Exam Types</button>
+          <button type="button" aria-pressed={tab === "terms"} className={`tab${tab === "terms" ? " active" : ""}`} onClick={() => setTab("terms")}>Term Setup</button>
+        </> : null}
       </div>
 
       {workflowErr ? <div className="alert err">{workflowErr}</div> : null}
       {workflowMsg ? <div className="alert ok">{workflowMsg}</div> : null}
 
-      {tab === "center" && role ? <ExamCenter step={step} onStep={setStep} role={role} paperTarget={paperTarget} /> : null}
+      {tab === "center" && role ? <ExamCenter
+        step={step} onStep={setStep} role={role} paperTarget={paperTarget}
+        terms={terms} termId={centerTermId} onTermChange={setWorkingTermId}
+        onManageTerms={role === "admin" ? () => { clearWorkflowAlerts(); setTab("terms"); } : undefined}
+      /> : null}
 
       {tab === "final" ? <FinalResult terms={terms} classes={classes} /> : null}
 
@@ -274,7 +292,7 @@ export default function ExamsPage() {
             <div className="form-grid">
               <label>Term<select className={inputClass} value={examFilter.termId} onChange={event => setExamFilter({ ...examFilter, termId: event.target.value, source: event.target.value ? "term" : examFilter.source })}>
                 <option value="">All terms</option>
-                {terms.map(term => <option key={term._id} value={term._id}>{term.name}</option>)}
+                {terms.map(term => <option key={term._id} value={term._id}>{term.name} · {term.academicYear}</option>)}
               </select></label>
               <label>Class<select className={inputClass} value={examFilter.classId} onChange={event => setExamFilter({ ...examFilter, classId: event.target.value })}>
                 <option value="">All classes</option>
@@ -479,7 +497,15 @@ export default function ExamsPage() {
                           <td>{et ? `${et.key} - ${et.name}` : "—"}</td>
                           <td className="num">{t.weightPercent}%</td>
                           <td className="right"><StatusBadge status={t.status} /></td>
-                          <td><div className="row-actions"><button type="button" className="link-btn" onClick={() => editTerm(t)}>Edit</button><button type="button" className="link-btn danger" onClick={() => removeTerm(t._id)}>Delete</button></div></td>
+                          <td><div className="row-actions">
+                            <button type="button" className="link-btn" onClick={() => {
+                              setWorkingTermId(t._id);
+                              setStep("datesheet");
+                              setTab("center");
+                            }}>Open in Exam Center</button>
+                            <button type="button" className="link-btn" onClick={() => editTerm(t)}>Edit</button>
+                            <button type="button" className="link-btn danger" onClick={() => removeTerm(t._id)}>Delete</button>
+                          </div></td>
                         </tr>
                       );
                     })}

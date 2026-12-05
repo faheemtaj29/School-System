@@ -1551,7 +1551,7 @@ export default function AccountingPage() {
             </div>
           </Panel>
         ) : (
-          <CoaSetup accounts={accounts as CoaAccount[]} onChanged={load} />
+          <CoaSetup accounts={accounts as CoaAccount[]} branches={branches} onChanged={load} />
         )
       ) : null}
 

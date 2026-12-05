@@ -96,6 +96,41 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     assert.ok((await timetableClasses.json()).some((entry) => entry._id === classId),
       "Timetable class selector did not return the class for its stored academic year.");
 
+    const syllabuses = connection.db.collection(mongoose.pluralize()("syllabus"));
+    const chapter = { no: 1, title: "Equivalent fractions", topics: ["Compare fractions"] };
+    const syllabus = {
+      classId: new mongoose.Types.ObjectId(classId), subjectId: new mongoose.Types.ObjectId(subjectId),
+      title: "Audit mathematics syllabus", units: [chapter], published: true, updatedAt: new Date(),
+    };
+    await syllabuses.insertOne({ ...syllabus, academicYear: "2025" });
+    const topicsUrl = "/api/learning/topics";
+    const readTopics = () => responseJson(`${topicsUrl}?classId=${classId}&subjectId=${subjectId}`,
+      { headers: { cookie } }, 200, "Read class syllabus topics");
+    const createChapter = (draftId, expectedStatus) => responseJson(topicsUrl, {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ classId, subjectId, unitNo: chapter.no, draftId, language: "english" }),
+    }, expectedStatus, "Create chapter draft");
+    const staleId = new mongoose.Types.ObjectId().toString();
+    const previousTopics = (await readTopics()).syllabus.units[0];
+    assert.equal(previousTopics.title, chapter.title, "Previous topics must remain available for reference.");
+    assert.equal(previousTopics.draftId, null);
+    await createChapter(staleId, 404);
+    await syllabuses.insertOne({ ...syllabus, academicYear: classInput.academicYear });
+    const draftId = (await readTopics()).syllabus.units[0].draftId;
+    assert.match(draftId, /^[a-f\d]{24}$/);
+    await createChapter(staleId, 409);
+    const firstDraft = await createChapter(draftId, 200);
+    const retriedDraft = await createChapter(draftId, 200);
+    assert.equal(firstDraft.created, true);
+    assert.equal(retriedDraft.created, false);
+    assert.equal(retriedDraft.lesson._id, firstDraft.lesson._id);
+    fields(await stored("visuallessons", firstDraft.lesson._id), {
+      classId: syllabus.classId, subjectId: syllabus.subjectId, topic: chapter.title, status: "draft",
+    });
+    assert.equal(await connection.db.collection("visuallessons").countDocuments({
+      classId: syllabus.classId, subjectId: syllabus.subjectId, topic: chapter.title,
+    }), 1);
+
     const visualLessonInput = { classId, subjectId, unit: "Numbers", topic: "Count to three",
       summary: "Count three objects and choose the matching number.", status: "published", ageBand: "primary",
       language: "english", practice: [], interactive: { symbol: "3", word: "Three", prompt: "How many apples?",
@@ -310,6 +345,24 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
       body: JSON.stringify({ kind: "homework", title: "Audit lesson reflection", details: "Write one sentence.",
         classId: learningClassId, subjectId, courseId: course._id, lectureId: learningLecture._id, dueDate }),
     }, 201, "teacher assigns course homework");
+    const queueUrl = `/api/homework?courseId=${course._id}&kind=homework&reviewCounts=1`;
+    const learningUrl = `/api/portal/learning?child=${learningStudentId}`;
+    const assignmentUrl = `/api/homework?assignment=${homework._id}`;
+    async function learningFor(sessionCookie, url = learningUrl, status = 200) {
+      return responseJson(url, { headers: { cookie: sessionCookie } }, status, "My Learning assignments");
+    }
+    for (const sessionCookie of [studentCookie, parentCookie]) {
+      const { assignments } = await learningFor(sessionCookie);
+      assert.ok(assignments.some(item => item._id === homework._id), "Pending course work must appear in My Learning.");
+      const { items } = await responseJson(assignmentUrl, { headers: { cookie: sessionCookie } }, 200, "Open exact assignment from the portal");
+      assert.deepEqual(items.map(item => item._id), [homework._id]);
+    }
+    await learningFor(parentCookie, `/api/portal/learning?child=${secondLearningStudentId}`, 404);
+    async function teacherReviewCount() {
+      const { items } = await responseJson(queueUrl, { headers: { cookie: teacherCookie } }, 200, "teacher grading queue");
+      return items.find((entry) => entry._id === homework._id)?.pendingReview;
+    }
+    assert.equal(await teacherReviewCount(), 0);
     const assignmentUpload = await upload(studentCookie, "submission", "audit-homework.pdf", "application/pdf", pdfBytes, homework._id);
     const { submission } = await responseJson(`/api/homework/${homework._id}/submissions`, {
       method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
@@ -318,21 +371,39 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     }, 201, "student submits text and a PDF");
     const teacherSubmissions = await responseJson(`/api/homework/${homework._id}/submissions`, { headers: { cookie: teacherCookie } }, 200, "teacher assignment review list");
     assert.ok(teacherSubmissions.submissions.some((item) => item._id === submission._id), "Teacher cannot see the student submission.");
+    assert.equal(await teacherReviewCount(), 1);
+    for (const sessionCookie of [studentCookie, parentCookie]) {
+      const { assignments } = await learningFor(sessionCookie);
+      assert.ok(!assignments.some(item => item._id === homework._id), "Submitted work must disappear from My Learning's due list.");
+    }
     const grading = await responseJson(`/api/homework/submissions/${submission._id}`, {
       method: "PUT", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
       body: JSON.stringify({ grade: "A", feedback: "Good work." }),
     }, 200, "teacher grades course homework");
     assert.equal(grading.submission.status, "graded");
+    assert.equal(await teacherReviewCount(), 0);
     const studentHomework = await responseJson(`/api/homework?courseId=${course._id}`, { headers: { cookie: studentCookie } }, 200, "student feedback view");
     assert.equal(studentHomework.items.find((item) => item._id === homework._id)?.mySubmission?.grade, "A");
     const parentCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: parentCookie } }, 200, "linked parent's course view");
     assert.ok(parentCourses.courses.some((item) => item._id === course._id), "Linked parent cannot see the child's course.");
-    const parentHomework = await responseJson(`/api/homework?courseId=${course._id}`, { headers: { cookie: parentCookie } }, 200, "linked parent's feedback view");
-    assert.equal(parentHomework.items.find((item) => item._id === homework._id)?.mySubmission?.grade, "A");
+    const parentHomework = await responseJson(queueUrl, { headers: { cookie: parentCookie } }, 200, "linked parent's feedback view");
+    const parentEntry = parentHomework.items.find((item) => item._id === homework._id);
+    assert.equal(parentEntry?.mySubmission?.grade, "A");
+    assert.equal(parentEntry?.pendingReview, undefined, "Parent must not see class-level grading counts.");
     const studentFile = await request(assignmentUpload.url, { headers: { cookie: studentCookie } });
     assert.equal(studentFile.status, 200, "Student could not read their own submitted PDF.");
     const parentFile = await request(assignmentUpload.url, { headers: { cookie: parentCookie } });
     assert.equal(parentFile.status, 200, "Linked parent could not read their child's submitted PDF.");
+    const resubmit = await responseJson(`/api/homework/${homework._id}/submissions`, {
+      method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ requestId: randomUUID(), responseText: "My revised assignment." }),
+    }, 201, "student submits a revision for grading");
+    assert.equal(resubmit.submission._id, submission._id);
+    assert.equal(resubmit.submission.grade, undefined);
+    assert.equal(resubmit.submission.feedback, undefined);
+    assert.equal(resubmit.submission.attempts.length, 2);
+    assert.equal(resubmit.submission.attempts[0].grade, "A");
+    assert.equal(await teacherReviewCount(), 1);
 
     const unrelated = await save("/api/students", { firstName: "Unrelated", lastName: "Learner",
       email: "unrelated@audit.example", classId: learningClassId, rollNumber: "99", status: "active" });
@@ -342,6 +413,9 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
       body: JSON.stringify({ kind: "student", recordId: unrelated.student._id, password: unrelatedPassword }),
     }, 201, "grant unrelated student portal access");
     const unrelatedCookie = await login("unrelated@audit.example", unrelatedPassword, "student");
+    await learningFor(unrelatedCookie, learningUrl, 404);
+    const unrelatedAssignment = await responseJson(assignmentUrl, { headers: { cookie: unrelatedCookie } }, 200, "Unrelated student assignment link");
+    assert.deepEqual(unrelatedAssignment.items, [], "A direct assignment link must keep the course enrollment check.");
     const unrelatedCourses = await responseJson("/api/elearning?kind=course", { headers: { cookie: unrelatedCookie } }, 200, "unrelated student course scope");
     assert.equal(unrelatedCourses.courses.length, 0, "An unrelated learner can see another student's course.");
     const deniedFile = await request(pdf.url, { headers: { cookie: unrelatedCookie } });
@@ -537,6 +611,10 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     assert.equal(termResponse.status, 201, `POST /api/exams/terms: ${(await termResponse.clone().json()).error ?? ""}`);
     const { term } = await termResponse.json();
     assert.ok(term?._id, "Exam term ID missing.");
+    await responseJson("/api/exams/terms", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(termInput),
+    }, 409, "duplicate term in the same academic year");
     fields(await stored("examterms", term._id), { ...termInput, startDate: "2026-12-01T00:00:00.000Z",
       endDate: "2026-12-31T00:00:00.000Z", institutionCode: "MAIN" });
 
@@ -583,6 +661,79 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     assert.equal(deleteResult.status, 404, "The standalone register must not delete an Exam Center result.");
     assert.ok(await stored("exams", termResult._id), "The term result was deleted.");
 
+    const learningPaper = {
+      ...datesheetInput.schedules[0].rows[0],
+      totalMarks: 30, passingMarks: 12,
+      components: [{ key: "quiz", label: "Quiz", maxMarks: 20 }, { key: "assignment", label: "Assignment", maxMarks: 10 }],
+    };
+    await responseJson("/api/exams/center/datesheets", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...datesheetInput, schedules: [{ classId: learningClassId, rows: [learningPaper] }] }),
+    }, 200, "create official quiz component");
+    await connection.db.collection("teachers").updateOne({ _id: new mongoose.Types.ObjectId(teacherId) }, {
+      $addToSet: { classes: new mongoose.Types.ObjectId(learningClassId) },
+    });
+    const attempts = connection.db.collection("quizattempts");
+    await attempts.updateOne({ _id: new mongoose.Types.ObjectId(submittedAttempt._id) }, {
+      $set: { submittedAt: new Date("2026-12-04T09:00:00Z") },
+    });
+    await attempts.insertOne({
+      quizId: new mongoose.Types.ObjectId(quiz._id), studentId: new mongoose.Types.ObjectId(learningStudentId),
+      status: "submitted", answers: [0], score: 0, percent: 0, submittedAt: new Date("2027-01-03T09:00:00Z"),
+    });
+    const marksTarget = { termId: term._id, classId: learningClassId, subjectId };
+    const quizPreviewUrl = `/api/exams/center/marks?${new URLSearchParams({ ...marksTarget, quizId: quiz._id, component: "quiz" })}`;
+    const marksKey = { termId: new mongoose.Types.ObjectId(term._id), classId: new mongoose.Types.ObjectId(learningClassId) };
+    assert.equal(await connection.db.collection("exammarks").countDocuments(marksKey), 0);
+    await responseJson(quizPreviewUrl, { headers: { cookie: studentCookie } }, 403, "student cannot access official marks preview");
+    const preview = await responseJson(quizPreviewUrl, { headers: { cookie: teacherCookie } }, 200, "teacher previews quiz component marks");
+    assert.deepEqual(preview.entries.map(entry => [entry.studentId, entry.attemptId, entry.marks]), [[learningStudentId, submittedAttempt._id, 20]]);
+    const assignmentPreviewUrl = sourceMax => `/api/exams/center/marks?${new URLSearchParams({
+      ...marksTarget, assignmentId: homework._id, component: "assignment", sourceMax: String(sourceMax),
+    })}`;
+    async function previewAssignment(sourceMax) {
+      return responseJson(assignmentPreviewUrl(sourceMax), { headers: { cookie: teacherCookie } }, 200, "preview graded assignment marks");
+    }
+    await responseJson(assignmentPreviewUrl(20), { headers: { cookie: parentCookie } }, 403, "parent cannot preview official assignment marks");
+    const wrongAssignmentSubject = new URL(assignmentPreviewUrl(20), "http://localhost");
+    wrongAssignmentSubject.searchParams.set("subjectId", new mongoose.Types.ObjectId().toString());
+    await responseJson(wrongAssignmentSubject.pathname + wrongAssignmentSubject.search, { headers: { cookie } }, 400, "assignment must match the official subject");
+    const homeworkSubmissions = connection.db.collection("homeworksubmissions");
+    await homeworkSubmissions.updateOne({ _id: new mongoose.Types.ObjectId(submission._id) }, {
+      $set: { "attempts.1.submittedAt": new Date("2026-12-04T09:00:00Z") },
+    });
+    assert.equal((await previewAssignment(20)).entries.length, 0, "A revision must be graded before its mark can transfer.");
+    async function gradeRevisedAssignment(grade) {
+      await responseJson(`/api/homework/submissions/${submission._id}`, {
+        method: "PUT", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ grade, feedback: "Reviewed revision." }),
+      }, 200, "grade revised assignment");
+    }
+    await gradeRevisedAssignment("B");
+    const letterPreview = await previewAssignment(20);
+    assert.equal(letterPreview.entries.length, 0);
+    assert.equal(letterPreview.unmapped, 1, "Letter grades require a numeric mark.");
+    await gradeRevisedAssignment("15/20");
+    const incorrectScale = await previewAssignment(10);
+    assert.equal(incorrectScale.entries.length, 0);
+    assert.equal(incorrectScale.unmapped, 1, "A mismatched source maximum must not rescale a stored grade.");
+    const proposedAssignment = await previewAssignment(20);
+    assert.deepEqual(proposedAssignment.entries.map(entry => [entry.studentId, entry.marks]), [[learningStudentId, 7.5]]);
+    assert.equal(await connection.db.collection("exammarks").countDocuments(marksKey), 0, "The preview must not post official marks.");
+    const reviewedMarks = { ...marksTarget, entries: [{ studentId: learningStudentId, marks: { quiz: 20, assignment: 7.5 } }] };
+    for (let retry = 0; retry < 2; retry++) {
+      await responseJson("/api/exams/center/marks", {
+        method: "PUT", headers: { cookie: teacherCookie, "Content-Type": "application/json" },
+        body: JSON.stringify(reviewedMarks),
+      }, 200, "teacher saves reviewed quiz marks");
+    }
+    assert.equal(await connection.db.collection("exammarks").countDocuments(marksKey), 1);
+    assert.equal((await connection.db.collection("exammarks").findOne(marksKey)).total, 27.5);
+    assert.equal(await connection.db.collection("exams").countDocuments({ sourceKey: `term:${term._id}:${learningClassId}:${subjectId}` }), 1);
+    const afterPosting = await responseJson(quizPreviewUrl, { headers: { cookie: teacherCookie } }, 200, "already entered quiz marks are left intact");
+    assert.equal(afterPosting.entries.length, 0);
+    assert.equal((await previewAssignment(20)).entries.length, 0);
+
     const payslipInput = { teacherId, month: "2026-12", basic: 35000, allowances: 1500, deductions: 200,
       earnings: [{ head: "Transport", amount: 1500 }], deductionItems: [{ head: "Tax", amount: 200 }],
       workingDays: 26, unpaidDays: 0, paymentMethod: "bank", exemptAllowance: 0, incomeTax: 0,
@@ -600,6 +751,112 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
       taxableIncome: 36500, status: "pending", notes: "Audit payslip", branchCode: "AUDIT" });
     const payslipsRead = await request("/api/hr", { headers: { cookie } });
     assert.equal(payslipsRead.status, 200, "HR read API failed after saving payslip.");
+
+    await connection.db.collection("settings").updateOne({ _id: new mongoose.Types.ObjectId(settings._id) }, {
+      $addToSet: { branches: { code: "EAST", name: "Audit East Campus" } },
+    });
+    const accountCode = "11010101";
+    const openingAccount = await connection.db.collection("accounts").updateOne({ code: accountCode }, {
+      $set: { openingBalance: 75, openingBalanceSide: "debit" },
+    });
+    assert.equal(openingAccount.matchedCount, 1, "The seeded cash account is required for opening balance checks.");
+    const setOpening = (branchCode, amount, moveLegacy, expectedStatus = 200) => responseJson("/api/accounting", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        kind: "branch-opening", branchCode, accountCode, amount, moveLegacy, side: "debit",
+        reason: "Isolated opening balance test",
+      }),
+    }, expectedStatus, "Set branch opening balance");
+    async function checkOpening(branchCode, amount) {
+      const query = new URLSearchParams({ view: "trial-balance" });
+      if (branchCode) query.set("branch", branchCode);
+      const report = await responseJson(`/api/accounting?${query}`, { headers: { cookie } }, 200, "Read branch trial balance");
+      assert.equal(report.rows.find(row => row.code === accountCode)?.openingDebit ?? 0, amount, branchCode || "All campuses");
+      assert.equal(report.openingDebit, report.openingCredit, "Opening trial balance must reconcile.");
+    }
+    await setOpening("MAIN", 25, false);
+    await checkOpening("MAIN", 25);
+    await checkOpening("EAST", 0);
+    await checkOpening(null, 100);
+    await setOpening("EAST", 0, true);
+    await setOpening("EAST", 0, true, 409);
+    await checkOpening("MAIN", 25);
+    await checkOpening("EAST", 75);
+    await checkOpening(null, 100);
+
+    const fixedBillInput = {
+      name: "Audit Rent",
+      billKind: "fixed",
+      branchCode: "MAIN",
+      dueDay: 5,
+      amount: 125000,
+      expenseAccountCode: "53010101",
+    };
+    const fixedBill = await responseJson("/api/accounting/fixed-bills", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(fixedBillInput),
+    }, 201, "Create recurring fixed bill");
+    const fixedBillId = fixedBill.bill._id;
+    assert.ok(fixedBillId, "Recurring fixed-bill ID missing.");
+    fields(await stored("fixedbilldrafts", fixedBillId), {
+      name: "Audit Rent", billKind: "fixed", branchCode: "MAIN", dueDay: 5,
+      amount: 125000, expenseAccountCode: "53010101", status: "draft",
+    });
+    await responseJson(`/api/accounting/fixed-bills/${fixedBillId}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "approve" }),
+    }, 200, "Approve recurring fixed bill");
+    const generated = await responseJson(`/api/accounting/fixed-bills/${fixedBillId}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "generate", month: "2026-12" }),
+    }, 201, "Generate fixed-bill draft");
+    assert.equal(generated.repeated, false);
+    assert.equal(generated.voucher.status, "draft");
+    assert.equal(generated.voucher.grandTotal, 125000);
+    const repeated = await responseJson(`/api/accounting/fixed-bills/${fixedBillId}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "generate", month: "2026-12" }),
+    }, 201, "Repeat fixed-bill generation");
+    assert.equal(repeated.repeated, true);
+    assert.equal(repeated.voucher._id, generated.voucher._id);
+
+    const variableBillInput = { ...fixedBillInput, name: "Audit Electricity", billKind: "variable", amount: 0 };
+    const variableBill = await responseJson("/api/accounting/fixed-bills", {
+      method: "POST", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify(variableBillInput),
+    }, 201, "Create variable utility bill");
+    await responseJson(`/api/accounting/fixed-bills/${variableBill.bill._id}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "approve" }),
+    }, 400, "Reject variable bill without amount");
+    await responseJson(`/api/accounting/fixed-bills/${variableBill.bill._id}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...variableBillInput, amount: 9500 }),
+    }, 200, "Enter variable utility amount");
+    await responseJson(`/api/accounting/fixed-bills/${variableBill.bill._id}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "approve" }),
+    }, 200, "Approve variable utility bill");
+    await responseJson(`/api/accounting/fixed-bills/${variableBill.bill._id}`, {
+      method: "PUT", headers: { cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "generate", month: "2026-12", variableAmount: 9500 }),
+    }, 201, "Generate variable bill with entered amount");
+
+    await connection.db.collection("classes").updateOne({ _id: new mongoose.Types.ObjectId(learningClassId) }, {
+      $set: { branchCode: "EAST" },
+    });
+    for (const type of ["students", "classes"]) {
+      const report = async (branch) => responseJson(`/api/reports?type=${type}&branch=${branch}`, { headers: { cookie } }, 200, "class campus report");
+      const east = await report("EAST");
+      const main = await report("MAIN");
+      const all = await report("");
+      assert.equal(east.school.campus, "Audit East Campus");
+      assert.deepEqual(east.rows.map(row => row._id), [learningClassId]);
+      assert.ok(main.rows.some(row => row._id === classId));
+      assert.ok(!main.rows.some(row => row._id === learningClassId));
+      assert.ok(all.rows.some(row => row._id === learningClassId));
+      assert.equal(east.rows[0][type === "students" ? "count" : "enrolled"], 3);
+    }
 
     console.log("PASS MongoDB field and readback checks for timetable, interactive lessons, distance courses/lectures, subjects, classes, teachers, staff, students, attendance, notices, fees, inventory, settings, exam terms, date sheets, marks and payroll.");
   } finally {

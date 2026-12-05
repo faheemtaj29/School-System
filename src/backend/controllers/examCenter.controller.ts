@@ -148,6 +148,23 @@ export const examCenterController = {
       if (!canMark(await markScopeFor(session!), classId, subjectId)) {
         return jsonError("This paper belongs to another teacher", 403);
       }
+      const params = new URL(req.url).searchParams;
+      if (params.has("assignmentId")) {
+        const assignmentId = params.get("assignmentId") || "";
+        const component = params.get("component") || "";
+        const sourceMax = Number(params.get("sourceMax"));
+        if (params.has("quizId") || !needIds(assignmentId) || !component || component.length > 40 ||
+          !Number.isFinite(sourceMax) || sourceMax <= 0 || sourceMax > 10000) {
+          return jsonError("Choose an assignment, marks component and valid maximum");
+        }
+        return jsonOk(await examCenterService.previewAssignmentMarks({ termId, classId, subjectId, assignmentId, component, sourceMax }, session!));
+      }
+      if (params.has("quizId") || params.has("component")) {
+        const quizId = params.get("quizId") || "";
+        const component = params.get("component") || "";
+        if (!needIds(quizId) || !component || component.length > 40) return jsonError("Choose a quiz and marks component");
+        return jsonOk(await examCenterService.previewQuizMarks({ termId, classId, subjectId, quizId, component }, session!));
+      }
       return jsonOk(await examCenterService.marksSheet(termId, classId, subjectId));
     } catch (e) {
       return fromServiceError(e);

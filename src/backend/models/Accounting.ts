@@ -49,6 +49,7 @@ export interface IAccount {
   systemKey?: string;
   openingBalance: number;
   openingBalanceSide: AccountNature;
+  branchOpenings?: { branchCode: string; amount: number; side: AccountNature }[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -92,6 +93,11 @@ const AccountSchema = new Schema<IAccount>(
     systemKey: { type: String, sparse: true, unique: true },
     openingBalance: { type: Number, default: 0, min: 0 },
     openingBalanceSide: { type: String, enum: ["debit", "credit"], default: "debit" },
+    branchOpenings: {
+      type: [{ _id: false, branchCode: { type: String, required: true, uppercase: true }, amount: { type: Number, required: true, min: 0 },
+        side: { type: String, enum: ["debit", "credit"], required: true } }],
+      default: undefined,
+    },
   },
   { timestamps: true }
 );
@@ -322,3 +328,66 @@ const BudgetSchema = new Schema<IBudget>(
 );
 
 export const Budget = models.Budget || model<IBudget>("Budget", BudgetSchema);
+
+export type FixedBillStatus = "draft" | "approved" | "paused";
+
+export interface IFixedBillDraft {
+  name: string;
+  billKind: "fixed" | "variable";
+  branchCode: string;
+  dueDay: number;
+  amount: number;
+  expenseAccountCode: string;
+  payableAccountCode?: string;
+  status: FixedBillStatus;
+  lastGeneratedMonth?: string;
+  history: {
+    month: string;
+    amount: number;
+    voucherId?: Types.ObjectId;
+    status: "draft-created" | "failed";
+    message?: string;
+    at: Date;
+  }[];
+  createdBy?: Types.ObjectId;
+  approvedBy?: Types.ObjectId;
+  approvedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const FixedBillDraftSchema = new Schema<IFixedBillDraft>(
+  {
+    name: { type: String, required: true, trim: true, maxlength: 120 },
+    billKind: { type: String, enum: ["fixed", "variable"], required: true },
+    branchCode: { type: String, required: true, uppercase: true, trim: true },
+    dueDay: { type: Number, required: true, min: 1, max: 28 },
+    amount: { type: Number, default: 0, min: 0 },
+    expenseAccountCode: { type: String, required: true, trim: true },
+    payableAccountCode: { type: String, trim: true },
+    status: { type: String, enum: ["draft", "approved", "paused"], default: "draft" },
+    lastGeneratedMonth: { type: String, match: /^\d{4}-(0[1-9]|1[0-2])$/ },
+    history: {
+      type: [{
+        _id: false,
+        month: { type: String, required: true },
+        amount: { type: Number, required: true, min: 0 },
+        voucherId: { type: Schema.Types.ObjectId, ref: "Voucher" },
+        status: { type: String, enum: ["draft-created", "failed"], required: true },
+        message: String,
+        at: { type: Date, required: true, default: Date.now },
+      }],
+      default: [],
+    },
+    createdBy: { type: Schema.Types.ObjectId, ref: "User" },
+    approvedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    approvedAt: Date,
+  },
+  { timestamps: true }
+);
+
+FixedBillDraftSchema.index({ branchCode: 1, status: 1, name: 1 });
+FixedBillDraftSchema.index({ branchCode: 1, name: 1 }, { unique: true });
+
+export const FixedBillDraft =
+  models.FixedBillDraft || model<IFixedBillDraft>("FixedBillDraft", FixedBillDraftSchema);

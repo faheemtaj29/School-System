@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { EmptyState, Field, PaginationControls, Panel, inputClass, usePaginatedList } from "@/components/ui";
 import { SetupHistory } from "@/components/SetupHistory";
 import { ResultRegister } from "@/components/exams/ResultRegister";
@@ -165,44 +165,22 @@ function openPrint(path: string) {
   window.open(path, "_blank", "noopener");
 }
 
-/** Term picker shared by all four steps, with quick "new term" creation. */
+/** One working term for all Exam Center steps. */
 function TermPicker({
   terms,
   termId,
   onChange,
-  onCreated,
-  canCreate,
+  onManageTerms,
 }: {
   terms: TermOption[];
   termId: string;
   onChange: (id: string) => void;
-  onCreated: () => Promise<void>;
-  canCreate: boolean;
+  onManageTerms?: () => void;
 }) {
-  const [adding, setAdding] = useState(false);
-  const [form, setForm] = useState({ name: "", academicYear: "", startDate: "", endDate: "" });
-  const [err, setErr] = useState("");
-
-  async function create() {
-    setErr("");
-    try {
-      const data = await call<{ term: TermOption }>("/api/exams/terms", {
-        method: "POST",
-        body: JSON.stringify({ ...form, status: "active" }),
-      });
-      await onCreated();
-      onChange(data.term._id);
-      setAdding(false);
-      setForm({ name: "", academicYear: "", startDate: "", endDate: "" });
-    } catch (e) {
-      setErr((e as Error).message);
-    }
-  }
-
   return (
     <div className="ec-term">
-      <Field label="Exam / Term">
-        <select className={inputClass} value={termId} onChange={(e) => onChange(e.target.value)}>
+      <Field label="Working term">
+        <select aria-label="Working term" className={inputClass} value={termId} onChange={(e) => onChange(e.target.value)}>
           <option value="">Select exam term…</option>
           {terms.map((t) => (
             <option key={t._id} value={t._id}>
@@ -211,33 +189,7 @@ function TermPicker({
           ))}
         </select>
       </Field>
-      {canCreate ? (
-        <button type="button" className="btn-ghost" onClick={() => setAdding((v) => !v)}>
-          {adding ? "Cancel" : "+ New term"}
-        </button>
-      ) : null}
-      {adding ? (
-        <div className="ec-term-new">
-          {err ? <div className="alert err">{err}</div> : null}
-          <div className="form-grid ec-grid-4">
-            <Field label="Name">
-              <input className={inputClass} placeholder="e.g. Final Term" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </Field>
-            <Field label="Session">
-              <input className={inputClass} placeholder="2026–27" value={form.academicYear} onChange={(e) => setForm({ ...form, academicYear: e.target.value })} />
-            </Field>
-            <Field label="From">
-              <input type="date" className={inputClass} value={form.startDate} onChange={(e) => setForm({ ...form, startDate: e.target.value })} />
-            </Field>
-            <Field label="To">
-              <input type="date" className={inputClass} value={form.endDate} onChange={(e) => setForm({ ...form, endDate: e.target.value })} />
-            </Field>
-          </div>
-          <button type="button" className="btn-dark" onClick={create}>
-            Create term
-          </button>
-        </div>
-      ) : null}
+      {onManageTerms ? <button type="button" className="btn-ghost" onClick={onManageTerms}>Manage terms</button> : null}
     </div>
   );
 }
@@ -415,7 +367,7 @@ function DateSheetStep({
     }
   }
 
-  if (!termId) return <EmptyState message="Select or create an exam term above to start the date sheet." />;
+  if (!termId) return <EmptyState message="Select a working term to start the date sheet." />;
 
   const missingDates = plans?.some((p) => p.rows.some((r) => !r.examDate));
 
@@ -833,6 +785,143 @@ type MarksSheet = {
   students: SheetStudent[];
 };
 
+type AssessmentKind = "quiz" | "assignment";
+type AssessmentOption = {
+  _id: string;
+  title: string;
+  classId?: { _id: string } | null;
+  subjectId?: { _id: string } | null;
+  courseId?: { code: string; title: string } | null;
+};
+type AssessmentPreview = {
+  sourceTitle: string;
+  sourceKind: AssessmentKind;
+  component: Component;
+  entries: { studentId: string; name: string; attemptId: string; marks: number; submittedAt: string }[];
+  unmapped?: number;
+};
+
+function AssessmentMarksPreview({ target, components, onStage }: {
+  target: PaperTarget;
+  components: Component[];
+  onStage: (preview: AssessmentPreview) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [kind, setKind] = useState<AssessmentKind>("quiz");
+  const [sources, setSources] = useState<Partial<Record<AssessmentKind, AssessmentOption[]>>>({});
+  const [sourceId, setSourceId] = useState("");
+  const [sourceMax, setSourceMax] = useState("");
+  const [component, setComponent] = useState(components.length === 1 ? components[0].key : "");
+  const [preview, setPreview] = useState<AssessmentPreview>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const options = sources[kind];
+  const maxValid = Number(sourceMax) > 0 && Number(sourceMax) <= 10000;
+
+  async function loadSources(next: AssessmentKind) {
+    setError("");
+    if (sources[next]) return;
+    setBusy(true);
+    try {
+      const list = next === "quiz"
+        ? (await call<{ quizzes: AssessmentOption[] }>("/api/elearning?kind=quiz")).quizzes
+        : (await call<{ items: AssessmentOption[] }>("/api/homework?kind=homework")).items.filter(item =>
+          (!item.classId || item.classId._id === target.classId) && (!item.subjectId || item.subjectId._id === target.subjectId)
+        );
+      setSources(current => ({ ...current, [next]: list }));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggle() {
+    if (open) { setOpen(false); setPreview(undefined); return; }
+    setOpen(true);
+    await loadSources(kind);
+  }
+
+  async function loadPreview() {
+    setBusy(true);
+    setError("");
+    setPreview(undefined);
+    try {
+      const params = new URLSearchParams({ ...target, component });
+      if (kind === "quiz") params.set("quizId", sourceId);
+      else {
+        params.set("assignmentId", sourceId);
+        params.set("sourceMax", sourceMax);
+      }
+      setPreview(await call<AssessmentPreview>("/api/exams/center/marks?" + params));
+    } catch (cause) {
+      setError((cause as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <div className="stack no-print">
+    <div><button className="btn-ghost" type="button" aria-expanded={open} disabled={busy} onClick={() => void toggle()}>
+      {open ? "Close assessment marks preview" : "Bring in quiz or assignment marks"}
+    </button></div>
+    {open ? <>
+      <p style={hint}>{kind === "quiz" ? "Uses the latest submitted quiz attempt in this term." : "Uses the latest graded submission in this term. Enter the assignment maximum. Grades such as 15 or 15/20 are accepted when the scale matches."} Marks are scaled to the selected component and rounded to the nearest half mark. Review the proposal, fill any other components, then use Save marks.</p>
+      {error ? <div className="alert err" role="alert">{error}</div> : null}
+      {options?.length === 0 ? <p>{kind === "quiz" ? "No active quizzes are available for your courses." : "No assignments are available for this class and subject."}</p> : null}
+      <div className="form-grid">
+        <Field label="Assessment source">
+          <select aria-label="Assessment source" className={inputClass} value={kind} disabled={busy} onChange={event => {
+            const next = event.target.value as AssessmentKind;
+            setKind(next);
+            setSourceId("");
+            setPreview(undefined);
+            void loadSources(next);
+          }}>
+            <option value="quiz">Distance Learning quiz</option>
+            <option value="assignment">Graded assignment or project</option>
+          </select>
+        </Field>
+        <Field label={kind === "quiz" ? "Distance Learning quiz" : "Assignment or project"}>
+          <select aria-label={kind === "quiz" ? "Distance Learning quiz" : "Assignment or project"} className={inputClass} value={sourceId} disabled={busy}
+            onChange={event => { setSourceId(event.target.value); setSourceMax(""); setPreview(undefined); }}>
+            <option value="">Choose {kind}…</option>
+            {options?.map(item => <option key={item._id} value={item._id}>{item.courseId?.code ? item.courseId.code + " · " : ""}{item.title}</option>)}
+          </select>
+        </Field>
+        {kind === "assignment" ? <Field label="Assignment maximum marks">
+          <input aria-label="Assignment maximum marks" className={inputClass} type="number" min="0.01" max="10000" step="any"
+            value={sourceMax} disabled={busy} onChange={event => { setSourceMax(event.target.value); setPreview(undefined); }} />
+        </Field> : null}
+        <Field label="Official marks component">
+          <select aria-label="Official marks component" className={inputClass} value={component} disabled={busy}
+            onChange={event => { setComponent(event.target.value); setPreview(undefined); }}>
+            <option value="">Choose component…</option>
+            {components.map(part => <option key={part.key} value={part.key}>{part.label} / {part.maxMarks}</option>)}
+          </select>
+        </Field>
+      </div>
+      <div><button type="button" className="btn-ghost" disabled={busy || !sourceId || !component || (kind === "assignment" && !maxValid)} onClick={() => void loadPreview()}>
+        {busy ? "Loading…" : kind === "quiz" ? "Preview quiz marks" : "Preview assignment marks"}
+      </button></div>
+      {preview?.unmapped ? <p role="status">{preview.unmapped} grade(s) need a numeric mark and a matching maximum in Homework.</p> : null}
+      {preview ? preview.entries.length ? <>
+        <div className="table-scroll">
+          <table className="ec-table">
+            <thead><tr><th>Student</th><th>Attempt submitted</th><th>{preview.component.label} / {preview.component.maxMarks}</th></tr></thead>
+            <tbody>{preview.entries.map(entry => <tr key={entry.studentId}>
+              <td>{entry.name}</td><td>{prettyDay(entry.submittedAt)}</td><td>{entry.marks}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <div><button type="button" className="btn-dark" onClick={() => { onStage(preview); setPreview(undefined); }}>
+          Apply to empty cells
+        </button></div>
+      </> : <p role="status">No eligible marks in this term can fill empty cells for this class and component.</p> : null}
+    </> : null}
+  </div>;
+}
+
 function gradeOf(percent: number) {
   if (percent >= 80) return "A+";
   if (percent >= 70) return "A";
@@ -1179,6 +1268,7 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
   const [editingHeads, setEditingHeads] = useState(false);
   const [headDraft, setHeadDraft] = useState<Component[]>([]);
   const [rows, setRows] = useState<SheetStudent[]>([]);
+  const [assessmentRows, setAssessmentRows] = useState<Set<string>>(() => new Set());
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
@@ -1198,6 +1288,7 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
       setHeadDraft(data.components);
       setEditingHeads(false);
       setRows(data.students);
+      setAssessmentRows(new Set());
       setDirty(false);
     } catch (e) {
       setErr((e as Error).message);
@@ -1214,6 +1305,7 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
     setSheet(null);
     setEditingHeads(false);
     setRows([]);
+    setAssessmentRows(new Set());
     setClassId(nextClass);
     setSubjectId(nextSubject);
   }
@@ -1229,6 +1321,30 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
         return { ...r, marks };
       })
     );
+  }
+
+  function applyAssessmentPreview(preview: AssessmentPreview) {
+    const proposals = new Map(preview.entries.map(entry => [entry.studentId, entry]));
+    const added = new Set<string>();
+    const next = rows.map(row => {
+      const entry = proposals.get(row._id);
+      if (!entry || row.absent || row.marks[preview.component.key] != null) return row;
+      added.add(row._id);
+      return {
+        ...row,
+        marks: { ...row.marks, [preview.component.key]: entry.marks },
+        remarks: row.remarks || `${preview.sourceKind === "quiz" ? "Quiz" : "Assignment"}: ${preview.sourceTitle.slice(0, 105)} · attempt ${entry.attemptId}`,
+      };
+    });
+    if (!added.size) {
+      setMsg("No empty cells to fill.");
+      return;
+    }
+    setRows(next);
+    setAssessmentRows(current => new Set([...current, ...added]));
+    setDirty(true);
+    setErr("");
+    setMsg(`${added.size} mark(s) added for review. Save marks when the rows are complete.`);
   }
 
   async function saveHeads() {
@@ -1277,6 +1393,11 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
     }
     // Students left blank are skipped, so a half-finished sheet never saves zeros for them.
     const filled = rows.filter((r) => r.absent || Object.keys(r.marks).length);
+    const incomplete = filled.find(row => assessmentRows.has(row._id) && !row.absent && sheet.components.some(part => row.marks[part.key] == null));
+    if (incomplete) {
+      setErr(`${incomplete.name}: enter all marks components before saving these marks.`);
+      return;
+    }
     if (!filled.length) {
       setErr("Enter marks for at least one student.");
       return;
@@ -1374,6 +1495,12 @@ function SubjectMarks({ termId, overview, isAdmin, reload, paperTarget }: { term
           title={`${sheet.subject.name} — ${sheet.classLabel}`}
           meta={`MAX ${sheet.totalMarks} · PASS ${sheet.passingMarks}`}
         >
+          {!sheet.final && !editingHeads ? <AssessmentMarksPreview
+            key={[termId, classId, subjectId, ...sheet.components.map(part => part.key + ":" + part.maxMarks)].join("/")}
+            target={{ termId, classId, subjectId }}
+            components={sheet.components}
+            onStage={applyAssessmentPreview}
+          /> : null}
           {isAdmin && !sheet.final && !rows.some((row) => row.saved) ? (
             <div style={{ marginBottom: 14 }}>
               <button type="button" className="btn-ghost" onClick={() => setEditingHeads(!editingHeads)}>
@@ -1852,31 +1979,23 @@ const STEPS: { key: ExamStep; label: string; sub: string }[] = [
   { key: "results", label: "Result Cards", sub: "Cards, positions, sheet" },
 ];
 
-export function ExamCenter({ step, onStep, role, paperTarget }: { step: ExamStep; onStep: (s: ExamStep) => void; role: string; paperTarget?: PaperTarget }) {
+export function ExamCenter({ step, onStep, role, paperTarget, terms, termId, onTermChange, onManageTerms }: {
+  step: ExamStep; onStep: (s: ExamStep) => void; role: string; paperTarget?: PaperTarget;
+  terms: TermOption[]; termId: string; onTermChange: (id: string) => void; onManageTerms?: () => void;
+}) {
   const isAdmin = role === "admin";
-  const [terms, setTerms] = useState<TermOption[]>([]);
-  const [termId, setTermId] = useState("");
-  const [overview, setOverview] = useState<Overview | null>(null);
-
-  const loadTerms = useCallback(async () => {
-    const data = await call<{ terms: TermOption[] }>("/api/exams/terms").catch(() => ({ terms: [] }));
-    setTerms(data.terms);
-    setTermId((current) => current || data.terms.find((t) => t._id === paperTarget?.termId)?._id || data.terms.find((t) => t.status === "active")?._id || data.terms[0]?._id || "");
-  }, [paperTarget?.termId]);
+  const [loadedOverview, setOverview] = useState<Overview | null>(null);
+  const requestSequence = useRef(0);
+  const overview = loadedOverview?.term._id === termId ? loadedOverview : null;
 
   const loadOverview = useCallback(async () => {
-    if (!termId) return setOverview(null);
+    const sequence = ++requestSequence.current;
+    if (!termId) return;
     const data = await call<Overview>(`/api/exams/center/overview?termId=${termId}`).catch(() => null);
-    setOverview(data);
+    if (sequence === requestSequence.current) setOverview(data);
   }, [termId]);
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches data, state is set when it arrives
-    loadTerms();
-  }, [loadTerms]);
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches data, state is set when it arrives
     loadOverview();
   }, [loadOverview]);
 
@@ -1899,7 +2018,7 @@ export function ExamCenter({ step, onStep, role, paperTarget }: { step: ExamStep
       </div>
 
       <Panel>
-        <TermPicker terms={terms} termId={termId} onChange={setTermId} onCreated={loadTerms} canCreate={isAdmin} />
+        <TermPicker terms={terms} termId={termId} onChange={onTermChange} onManageTerms={onManageTerms} />
         {overview?.classes.length ? (
           <div style={hint}>
             {overview.classes.length} class(es) have a date sheet in this term ·{" "}

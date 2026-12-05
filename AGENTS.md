@@ -8,6 +8,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Repo navigation
+
+Start module investigations with the [system map](SYSTEM-MAP.md) and [source inventory](SYSTEM-INDEX.md). Verify the linked source and the deployed version before editing a workflow. Update the relevant handoff and regenerate the inventory with `node scripts/update-system-map.mjs` when indexed paths, handlers or model relationships change.
+
 ## Release process
 For any change that must reach installed schools (UI, features, security, DB migrations, updater/runtime), follow [RELEASING.md](RELEASING.md). Do not patch installed servers manually; ship a signed release.
 

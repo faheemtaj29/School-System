@@ -64,11 +64,23 @@ async function canStudentAccess(entry: Pick<IHomework, "classId" | "courseId" | 
   return Boolean(student && student.status === "active" && String(student.classId) === String(entry.classId));
 }
 
+async function learnerAssignmentScope(studentIds: Types.ObjectId[], classIds: Types.ObjectId[]) {
+  const courseIds = await Enrollment.find({ studentId: { $in: studentIds }, status: { $in: ["active", "completed"] } }).distinct("courseId");
+  return [
+    { courseId: { $in: courseIds } },
+    { courseId: null, classId: { $in: classIds } },
+  ];
+}
+
 export const homeworkService = {
   /** Existing class homework and distance-course tasks share one catalogue. */
-  async list(filters: { classId?: string | null; courseId?: string | null; kind?: string | null; from?: string | null; to?: string | null }, session: SessionUser) {
+  async list(filters: { assignmentId?: string | null; classId?: string | null; courseId?: string | null; kind?: string | null; from?: string | null; to?: string | null; reviewCounts?: boolean }, session: SessionUser) {
     await dbConnect();
     const query: Record<string, unknown> = {};
+    if (filters.assignmentId) {
+      if (!Types.ObjectId.isValid(filters.assignmentId)) return [];
+      query._id = new Types.ObjectId(filters.assignmentId);
+    }
     if (filters.classId && Types.ObjectId.isValid(filters.classId)) query.classId = new Types.ObjectId(filters.classId);
     if (filters.courseId) {
       if (!Types.ObjectId.isValid(filters.courseId)) return [];
@@ -81,11 +93,7 @@ export const homeworkService = {
       childIds = children.map((child) => child._id as Types.ObjectId);
       if (!childIds.length) return [];
       const classIds = [...new Set(children.map((child) => String(child.classId)).filter(Types.ObjectId.isValid))].map((id) => new Types.ObjectId(id));
-      const courseIds = await Enrollment.find({ studentId: { $in: childIds }, status: { $in: ["active", "completed"] } }).distinct("courseId");
-      query.$or = [
-        { courseId: { $in: courseIds } },
-        { courseId: null, classId: { $in: classIds } },
-      ];
+      query.$or = await learnerAssignmentScope(childIds, classIds);
     } else if (session.role === "teacher") {
       const teacher = await resolveTeacher(session);
       if (!teacher) return [];
@@ -110,7 +118,17 @@ export const homeworkService = {
       .populate("courseId", "code title")
       .populate("lectureId", "title order")
       .sort({ assignedDate: -1, createdAt: -1 }).limit(300).lean();
-    if (!childIds.length || !entries.length) return entries;
+    if (!entries.length) return entries;
+    if (filters.reviewCounts && (session.role === "admin" || session.role === "teacher")) {
+      const taskIds = entries.filter(entry => entry.kind === "homework").map(entry => entry._id);
+      const counts = taskIds.length ? await HomeworkSubmission.aggregate<{ _id: Types.ObjectId; count: number }>([
+        { $match: { homeworkId: { $in: taskIds }, status: { $in: ["submitted", "late"] } } },
+        { $group: { _id: "$homeworkId", count: { $sum: 1 } } },
+      ]) : [];
+      const byTask = new Map(counts.map(row => [String(row._id), row.count]));
+      return entries.map(entry => ({ ...entry, pendingReview: byTask.get(String(entry._id)) ?? 0 }));
+    }
+    if (!childIds.length) return entries;
     const submissions = await HomeworkSubmission.find({ homeworkId: { $in: entries.map((entry) => entry._id) }, studentId: { $in: childIds } })
       .populate("studentId", "firstName lastName admissionNo")
       .lean();
@@ -118,6 +136,26 @@ export const homeworkService = {
       const ownSubmissions = submissions.filter((submission) => String(submission.homeworkId) === String(entry._id));
       return { ...entry, submissions: ownSubmissions, mySubmission: childIds.length === 1 ? ownSubmissions[0] || null : undefined };
     });
+  },
+
+  /** The caller has already checked access to this learner's profile. */
+  async pendingAssignments(student: { _id: Types.ObjectId; classId?: Types.ObjectId | null; status?: string }) {
+    const classIds = student.status === "active" && student.classId ? [student.classId] : [];
+    const scope = await learnerAssignmentScope([student._id], classIds);
+    return Homework.aggregate<{ _id: Types.ObjectId; title: string; dueDate: Date }>([
+      { $match: { $or: scope, kind: "homework", dueDate: { $type: "date" }, assignedDate: { $lte: new Date() } } },
+      { $sort: { dueDate: 1, _id: 1 } },
+      { $lookup: {
+        from: HomeworkSubmission.collection.name,
+        localField: "_id",
+        foreignField: "homeworkId",
+        pipeline: [{ $match: { studentId: student._id } }, { $project: { _id: 1 } }, { $limit: 1 }],
+        as: "submission",
+      } },
+      { $match: { "submission.0": { $exists: false } } },
+      { $limit: 6 },
+      { $project: { title: 1, dueDate: 1 } },
+    ]);
   },
 
   async create(data: HomeworkInput, actor: SessionUser) {
@@ -191,8 +229,13 @@ export const homeworkService = {
     try {
       return await HomeworkSubmission.findOneAndUpdate(
         { homeworkId: homework._id, studentId: student._id, "attempts.requestId": { $ne: data.requestId }, $or: [{ status: "graded" }, { status: { $exists: false } }] },
-        { $setOnInsert: { homeworkId: homework._id, studentId: student._id }, $set: { status, grade: undefined, feedback: undefined, gradedBy: undefined, gradedAt: undefined }, $push: { attempts: attempt } },
-        { upsert: true, new: true, runValidators: true }
+        {
+          $setOnInsert: { homeworkId: homework._id, studentId: student._id },
+          $set: { status },
+          $unset: { grade: 1, feedback: 1, gradedBy: 1, gradedAt: 1 },
+          $push: { attempts: attempt },
+        },
+        { upsert: true, returnDocument: "after", runValidators: true }
       );
     } catch (error) {
       if ((error as { code?: number })?.code !== 11000) throw error;
@@ -219,6 +262,14 @@ export const homeworkService = {
     if (!homework) throw new ServiceError("NOT_FOUND", "Homework task not found", 404);
     if (!(await canReview(homework, actor))) throw new ServiceError("FORBIDDEN", "You are not assigned to review this task", 403);
     return HomeworkSubmission.find({ homeworkId: homework._id }).populate("studentId", "firstName lastName admissionNo classId").sort({ updatedAt: -1 }).lean();
+  },
+
+  async gradedMarksSource(homeworkId: string, actor: SessionUser) {
+    const homework = await Homework.findOne({ _id: homeworkId, kind: "homework" })
+      .select("title classId subjectId courseId").lean();
+    if (!homework) throw new ServiceError("NOT_FOUND", "Assignment not found", 404);
+    if (!(await canReview(homework, actor))) throw new ServiceError("FORBIDDEN", "You are not assigned to review this task", 403);
+    return homework;
   },
 
   async grade(submissionId: string, data: { grade: string; feedback: string }, actor: SessionUser) {

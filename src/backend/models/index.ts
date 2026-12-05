@@ -22,7 +22,7 @@ export { Campus, StudentEnrollment, Guardian, StudentGuardian, StudentDocument }
 export { FeeHead, FeeInvoice, FeeInvoiceLine, FeeReceipt, FeePaymentAllocation, StudentConcession } from "./FeeFoundation";
 export { ExamTypeMaster, ExamTerm, ExamSchedule } from "./ExamWorkflow";
 export { LedgerEntry } from "./Ledger";
-export { Account, Voucher, AccountingCounter, type VoucherStatus, type VoucherType } from "./Accounting";
+export { Account, Voucher, AccountingCounter, FixedBillDraft, type VoucherStatus, type VoucherType, type FixedBillStatus } from "./Accounting";
 export { InventoryItem, StockVoucher, type StockVoucherType } from "./Inventory";
 export { LeaveRequest, Payslip } from "./HR";
 export { Notice } from "./Notice";

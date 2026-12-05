@@ -32,7 +32,7 @@ export interface IExam {
   markComponents?: IMarkComponents;
   results: IExamResult[];
   setupHistory?: ISetupRevision[];
-  /** Set when generated from term marks entry ("term:class:subject"), so it stays in sync. */
+  /** Identity of the official term or online-paper result shown in the results list. */
   sourceKey?: string;
   createdAt: Date;
   updatedAt: Date;
@@ -70,9 +70,15 @@ const ExamSchema = new Schema<IExam>(
       },
     ],
     setupHistory: { type: [SetupRevisionSchema], select: false, default: undefined },
-    sourceKey: { type: String, index: true, sparse: true },
+    sourceKey: { type: String },
   },
   { timestamps: true }
 );
+
+ExamSchema.index({ sourceKey: 1 }, {
+  name: "unique_exam_result_source",
+  unique: true,
+  partialFilterExpression: { sourceKey: { $type: "string", $gt: "" } },
+});
 
 export const Exam = models.Exam || model<IExam>("Exam", ExamSchema);

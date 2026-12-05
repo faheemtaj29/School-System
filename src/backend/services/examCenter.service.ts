@@ -11,6 +11,8 @@ import { Types } from "mongoose";
 import { dbConnect } from "@/backend/config/database";
 import { ClassModel } from "@/backend/models/Class";
 import { Exam } from "@/backend/models/Exam";
+import { Course, Enrollment, Quiz, QuizAttempt } from "@/backend/models/ELearning";
+import { HomeworkSubmission } from "@/backend/models/Homework";
 import {
   ExamMark,
   ExamSchedule,
@@ -27,6 +29,7 @@ import { setupRevision } from "@/backend/lib/setupHistory";
 import { ServiceError, type SessionUser } from "@/backend/types";
 import { resolveTeacher } from "@/backend/lib/portal";
 import { validateRows } from "@/backend/services/examWorkflow.service";
+import { homeworkService } from "@/backend/services/homework.service";
 import type {
   DateSheetPlanInput,
   DateSheetSaveInput,
@@ -80,6 +83,19 @@ type MarkLean = {
   remarks?: string;
   history?: { at: Date; byName?: string; before: Snap; after: Snap; reason?: string }[];
 };
+
+type AssessmentTarget = { termId: string; classId: string; subjectId: string; component: string };
+
+function assessmentMark(fraction: number, maxMarks: number) {
+  return Math.min(maxMarks, Math.round(fraction * maxMarks * 2) / 2);
+}
+
+function assignmentFraction(grade: string | undefined, sourceMax: number) {
+  const parsed = grade?.trim().match(/^([0-9]+(?:\.[0-9]+)?)(?:\s*\/\s*([0-9]+(?:\.[0-9]+)?))?$/);
+  if (!parsed || (parsed[2] !== undefined && Number(parsed[2]) !== sourceMax)) return null;
+  const mark = Number(parsed[1]);
+  return Number.isFinite(mark) && mark <= sourceMax ? mark / sourceMax : null;
+}
 
 /**
  * Which papers a person may enter marks for. Admin: all. A class teacher: every paper of their
@@ -719,6 +735,97 @@ export const examCenterService = {
       }),
       final: (await loadTerm(termId)).status === "closed",
     };
+  },
+
+  async assessmentPreviewTarget(target: AssessmentTarget, course?: { _id: Types.ObjectId; branchCode?: string } | null) {
+    const [term, cls, sheet] = await Promise.all([
+      loadTerm(target.termId),
+      course?.branchCode ? ClassModel.findById(target.classId).select("branchCode").lean() : null,
+      this.marksSheet(target.termId, target.classId, target.subjectId),
+    ]);
+    if (cls && course?.branchCode && course.branchCode !== (cls.branchCode || "MAIN")) {
+      throw new ServiceError("VALIDATION", "Choose work from the same campus as the class", 400);
+    }
+    if (sheet.final) throw new ServiceError("CONFLICT", "This term is final. Use the existing correction workflow", 409);
+    const component = sheet.components.find(part => part.key === target.component);
+    if (!component) throw new ServiceError("VALIDATION", "Choose a component on the selected paper", 400);
+    let candidates = sheet.students.filter(student => !student.absent && student.marks[component.key] == null);
+    if (course) {
+      const enrolled = await Enrollment.find({
+        courseId: course._id, status: { $in: ["active", "completed"] }, studentId: { $in: candidates.map(student => student._id) },
+      }).distinct("studentId");
+      const allowed = new Set(enrolled.map(String));
+      candidates = candidates.filter(student => allowed.has(student._id));
+    }
+    const end = new Date(term.endDate);
+    end.setUTCHours(23, 59, 59, 999);
+    return { component, candidates, start: term.startDate, end };
+  },
+
+  /** Read-only proposals. The existing marks sheet still owns saving and corrections. */
+  async previewQuizMarks(target: AssessmentTarget & { quizId: string }, session: SessionUser) {
+    await dbConnect();
+    const quiz = await Quiz.findOne({ _id: target.quizId, active: true }).select("title courseId").lean();
+    if (!quiz) throw new ServiceError("NOT_FOUND", "Active quiz not found", 404);
+    const [course, teacher] = await Promise.all([
+      Course.findById(quiz.courseId).select("teacherId branchCode").lean(),
+      session.role === "teacher" ? resolveTeacher(session) : null,
+    ]);
+    if (!course || (session.role === "teacher" && (!teacher || String(teacher._id) !== String(course.teacherId)))) {
+      throw new ServiceError("FORBIDDEN", "This quiz is outside your assigned courses", 403);
+    }
+    const { component, candidates, start, end } = await this.assessmentPreviewTarget(target, course);
+    const attempts = await QuizAttempt.find({
+      quizId: quiz._id, studentId: { $in: candidates.map(student => student._id) }, status: "submitted",
+      submittedAt: { $gte: start, $lte: end },
+    }).select("studentId score percent answers submittedAt").sort({ submittedAt: -1, _id: -1 }).lean();
+    const latest = new Map<string, (typeof attempts)[number]>();
+    for (const attempt of attempts) {
+      const studentId = String(attempt.studentId);
+      if (!latest.has(studentId)) latest.set(studentId, attempt);
+    }
+    return {
+      sourceTitle: quiz.title,
+      sourceKind: "quiz" as const,
+      component,
+      entries: candidates.flatMap(student => {
+        const attempt = latest.get(student._id);
+        if (!attempt) return [];
+        const total = attempt.answers?.length || 0;
+        const fraction = total > 0 && Number.isFinite(attempt.score) ? attempt.score / total : attempt.percent / 100;
+        if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1) return [];
+        const marks = assessmentMark(fraction, component.maxMarks);
+        return [{ studentId: student._id, name: student.name, attemptId: String(attempt._id), marks, submittedAt: attempt.submittedAt }];
+      }),
+    };
+  },
+
+  async previewAssignmentMarks(target: AssessmentTarget & { assignmentId: string; sourceMax: number }, session: SessionUser) {
+    await dbConnect();
+    const task = await homeworkService.gradedMarksSource(target.assignmentId, session);
+    if ((task.classId && String(task.classId) !== target.classId) || (task.subjectId && String(task.subjectId) !== target.subjectId)) {
+      throw new ServiceError("VALIDATION", "Choose an assignment linked to the selected class and subject", 400);
+    }
+    const course = task.courseId ? await Course.findById(task.courseId).select("branchCode").lean() : null;
+    if (task.courseId && !course) throw new ServiceError("NOT_FOUND", "Assignment course not found", 404);
+    const { component, candidates, start, end } = await this.assessmentPreviewTarget(target, course);
+    const submissions = await HomeworkSubmission.find({
+      homeworkId: task._id, studentId: { $in: candidates.map(student => student._id) }, status: "graded",
+    }).select({ studentId: 1, grade: 1, gradedAt: 1, attempts: { $slice: -1 } }).lean();
+    const byStudent = new Map(submissions.map(submission => [String(submission.studentId), submission]));
+    let unmapped = 0;
+    const entries = candidates.flatMap(student => {
+      const submission = byStudent.get(student._id);
+      const attempt = submission?.attempts?.at(-1);
+      if (!submission?.gradedAt || !attempt || !attempt.submittedAt || attempt.submittedAt < start || attempt.submittedAt > end) return [];
+      const fraction = assignmentFraction(submission.grade, target.sourceMax);
+      if (fraction === null) { unmapped++; return []; }
+      return [{
+        studentId: student._id, name: student.name, attemptId: attempt.requestId,
+        marks: assessmentMark(fraction, component.maxMarks), submittedAt: attempt.submittedAt,
+      }];
+    });
+    return { sourceTitle: task.title, sourceKind: "assignment" as const, component, entries, unmapped };
   },
 
   /** One class register for a term, backed by the same marks used by cards and annual results. */

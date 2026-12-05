@@ -2720,7 +2720,6 @@ textarea.inp {
 .ec-setup .tab { padding: 4px 2px; font-size: 12px; }
 .ec-term { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
 .ec-term > .field { min-width: 260px; flex: 1; max-width: 420px; }
-.ec-term-new { width: 100%; margin-top: 8px; }
 .ec-grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .ec-check-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; gap: 10px; }
 .ec-check { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; cursor: pointer; }
@@ -4693,6 +4692,11 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .admin-search-results a:hover, .admin-search-results a:focus-visible { background: var(--jade-light); }
 .admin-search-results small, .admin-search-empty { color: var(--text-dim); font-weight: 400; }
 .admin-search-empty { padding: 10px 12px; }
+@media screen and (prefers-reduced-motion: no-preference) {
+  .app[data-role="admin"] :is(.admin-search-results, .nav-subtree) {
+    animation: ui-rise 160ms ease-out;
+  }
+}
 .app[data-section="exams"] .exam-tabs { width: 100%; }
 .app[data-section="exams"] .exam-tabs .tab { flex: 1 0 auto; text-align: center; }
 .app[data-section="exams"] .exam-card { padding: 10px; gap: 8px; }

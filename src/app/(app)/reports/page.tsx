@@ -4,6 +4,7 @@ import { SendDocument } from "@/components/SendDocument";
 import { printSection } from "@/lib/print";
 import { gradingScaleText } from "@/lib/gradingScale";
 import { Defaulters } from "@/components/fees/Defaulters";
+import { BranchReportFilter } from "@/components/fees/BranchReportFilter";
 import { useEffect, useState } from "react";
 import { EmptyState, Hero, Panel, StatusBadge, NameCell, inputClass } from "@/components/ui";
 import { PrintIcon } from "@/components/Icons";
@@ -83,6 +84,7 @@ export default function ReportsPage() {
   const [generatedAt, setGeneratedAt] = useState("");
   const [classes, setClasses] = useState<{ _id: string; name: string; section: string }[]>([]);
   const [classId, setClassId] = useState("all");
+  const [branch, setBranch] = useState("");
   const [examType, setExamType] = useState("final");
   const [students, setStudents] = useState<{ _id: string; name: string; admissionNo: string }[]>([]);
   const [studentId, setStudentId] = useState("");
@@ -156,6 +158,7 @@ export default function ReportsPage() {
       setLoading(true);
       try {
         const params = new URLSearchParams({ type });
+        if (branch && (type === "students" || type === "classes")) params.set("branch", branch);
         if (type === "result-cards") {
           if (!family) params.set("classId", classId || "all");
           if (examType) params.set("examType", examType);
@@ -173,13 +176,20 @@ export default function ReportsPage() {
     }
     void load();
     return () => controller.abort();
-  }, [role, family, type, classId, examType, studentId]);
+  }, [role, family, type, classId, examType, studentId, branch]);
 
   if (!role) return <Panel title="Reports & Print">{accessError ? <div role="alert" className="alert err">{accessError}</div> : <p role="status">Loading reports…</p>}</Panel>;
 
+  const classReport = type === "students" || type === "classes";
+  const scopedDataReady = !classReport || (data?.report === type && data?.branch === branch && !loading);
+  const campusHead = classReport && scopedDataReady ? data?.school as { name: string; campus?: string; logoUrl?: string; address?: string; phone?: string; email?: string; website?: string } | undefined : undefined;
+  const exportScope = classReport && scopedDataReady ? {
+    label: campusHead?.campus || (branch || "All campuses"),
+    profile: campusHead ? { ...campusHead, schoolName: campusHead.name } : { ...school, campus: "All campuses" },
+  } : undefined;
   /** Prints only the report on screen (or just the result cards), never the whole app page. */
   const printReport = () =>
-    type === "transcript"
+    !scopedDataReady ? undefined : type === "transcript"
       ? (studentId ? void window.open(`/print/transcript?student=${studentId}`, "_blank", "noopener") : alert("Choose a student first"))
       : type === "result-cards"
       ? printSection(".result-cards", { header: false, landscape: false })
@@ -187,7 +197,7 @@ export default function ReportsPage() {
 
   const results = (data?.data as ResultData | undefined) ?? null;
 
-  const rows = (data?.rows as Record<string, unknown>[]) || [];
+  const rows = scopedDataReady ? (data?.rows as Record<string, unknown>[]) || [] : [];
   const finance = data?.data as Record<string, unknown> | undefined;
 
   return (
@@ -212,6 +222,9 @@ export default function ReportsPage() {
           </button>
         ))}
       </div>
+      {classReport ? <div className="chips no-print">
+        <BranchReportFilter value={branch} onChange={setBranch} />
+      </div> : null}
 
       {reportError ? <div role="alert" className="alert err">{reportError}</div> : null}
       {type === "transcript" ? (
@@ -358,9 +371,9 @@ export default function ReportsPage() {
 
       <div className={`print-only${type === "result-cards" ? " no-print" : ""}`} style={{ marginBottom: 16 }}>
         <SchoolHead
-          school={{
+          school={campusHead || {
             name: school.schoolName,
-            campus: school.campus,
+            campus: classReport ? "All campuses" : school.campus,
             logoUrl: school.logoUrl,
             address: school.address,
             phone: school.phone,
@@ -379,7 +392,7 @@ export default function ReportsPage() {
         </div>
       </div>
 
-      <Panel title={REPORTS.find((r) => r.id === type)?.label} meta={loading ? "LOADING…" : "LIVE DATA"}>
+      <Panel title={REPORTS.find((r) => r.id === type)?.label} meta={loading ? "LOADING…" : "LIVE DATA"} exportable={scopedDataReady} exportScope={exportScope}>
         {loading ? (
           <EmptyState message="Building result cards from exam marks…" />
         ) : type === "result-cards" ? (
@@ -435,6 +448,8 @@ export default function ReportsPage() {
           <InvRows rows={rows} />
         ) : type === "exams" ? (
           <ExamRows rows={rows} />
+        ) : type === "classes" ? (
+          <ClassRows rows={rows} />
         ) : (
           <GenericRows rows={rows} />
         )}

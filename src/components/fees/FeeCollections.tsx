@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BranchReportFilter } from "./BranchReportFilter";
 import { useEffect, useState } from "react";
 import { EmptyState, Panel, inputClass } from "@/components/ui";
 import { formatNumber, prettyDate } from "@/lib/types";
@@ -28,7 +29,7 @@ const monthStart = () => `${today().slice(0, 8)}01`;
 
 /** Fee collection report (daily cash closing) with filters; prints from /print/fee-collections. */
 export function FeeCollections({ classes }: { classes: { _id: string; name: string; section: string }[] }) {
-  const [f, setF] = useState({ from: today(), to: today(), method: "", classId: "" });
+  const [f, setF] = useState({ from: today(), to: today(), method: "", classId: "", branch: "" });
   const [data, setData] = useState<CollectionReport | null>(null);
   const [err, setErr] = useState("");
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
@@ -69,6 +70,7 @@ export function FeeCollections({ classes }: { classes: { _id: string; name: stri
           <option value="">All classes</option>
           {classes.map((c) => <option key={c._id} value={c._id}>{c.name} — {c.section}</option>)}
         </select>
+        <BranchReportFilter value={f.branch} onChange={branch => { setData(null); setF({ ...f, branch }); }} />
         <a className="btn-dark" href={`/print/fee-collections?${qs}`} target="_blank" rel="noreferrer">Print report</a>
       </div>
 

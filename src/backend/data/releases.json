@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.4.0",
+    "publishedAt": "2026-12-05T14:49:41Z",
+    "feature": "Sabaq 0.4.0 combines the local learning, exam, homework, campus-report and Accounting fixed-bill candidates with repeat-protected recurring draft generation.",
+    "bugFixes": [
+      "Recurring fixed and variable bills now keep editable approval drafts, amount validation, branch scope and generation history. Repeat generation reuses the existing draft voucher instead of creating duplicates.",
+      "The exam result migration archive and source identities remain part of the candidate, while package migration checks include the fixed-bill index migration.",
+      "Release verification records live curriculum, provider and Windows evidence explicitly instead of claiming school-wide acceptance without owner-approved data."
+    ]
+  },
+  {
     "version": "0.3.9",
     "publishedAt": "2026-12-05T07:57:19Z",
     "feature": "Inventory adds six detailed reports with branch filters, date filters for posted movements, print and CSV. Admins can generate editable payroll drafts monthly, review fee and payroll run history, and promote one or more selected students.",

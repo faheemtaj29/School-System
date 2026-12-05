@@ -6,6 +6,7 @@ import { ClassModel } from "@/backend/models/Class";
 import { Syllabus, VisualLesson } from "@/backend/models/ELearning";
 import { LearningProgress } from "@/backend/models/LearningProgress";
 import { academicYearNow } from "@/backend/services/elearning.service";
+import { homeworkService } from "@/backend/services/homework.service";
 
 export async function GET(req: Request) {
   const { session, error } = await requireAuth(["student", "parent"]);
@@ -16,10 +17,13 @@ export async function GET(req: Request) {
       String(student._id) === new URL(req.url).searchParams.get("child")
     );
     if (!child) return jsonError("Student not found", 404);
-    const cls = child.classId ? await ClassModel.findById(child.classId)
-      .select("name section subjects").populate("subjects", "name")
-      .lean<{ _id: unknown; name: string; section?: string; subjects: { _id: unknown; name: string }[] } | null>() : null;
-    if (!cls) return jsonOk({ className: "", subjects: [] });
+    const [cls, assignments] = await Promise.all([
+      child.classId ? ClassModel.findById(child.classId)
+        .select("name section subjects").populate("subjects", "name")
+        .lean<{ _id: unknown; name: string; section?: string; subjects: { _id: unknown; name: string }[] } | null>() : null,
+      homeworkService.pendingAssignments(child),
+    ]);
+    if (!cls) return jsonOk({ className: "", assignments, subjects: [] });
     const scope = { classId: cls._id, subjectId: { $in: cls.subjects.map((subject) => subject._id) } };
     const [syllabuses, materials, visualLessons, progress] = await Promise.all([
       Syllabus.find({ ...scope, published: true, academicYear: academicYearNow() }).select("subjectId title units notes").lean(),
@@ -30,6 +34,7 @@ export async function GET(req: Request) {
     const complete = new Set(progress.filter((item) => item.status === "completed").map((item) => String(item.resourceId)));
     return jsonOk({
       className: [cls.name, cls.section].filter(Boolean).join(" "),
+      assignments,
       subjects: cls.subjects.map((subject) => ({
         id: String(subject._id), name: subject.name,
         syllabus: syllabuses.find((item) => String(item.subjectId) === String(subject._id)),

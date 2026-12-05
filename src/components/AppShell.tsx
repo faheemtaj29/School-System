@@ -322,6 +322,7 @@ export function AppShell({
         <button
           type="button"
           className={`nav-item nav-tree-btn${isActive ? " active" : ""}`}
+          aria-expanded={isExpanded}
           onClick={() =>
             setExpandedTrees((prev) => ({
               ...prev,
@@ -357,7 +358,7 @@ export function AppShell({
   }
 
   return (
-    <div className="app" data-section={pathname.split("/")[1] || "dashboard"}>
+    <div className="app" data-section={pathname.split("/")[1] || "dashboard"} data-role={currentRole}>
       <aside className={`sidebar${open ? " open" : ""}`}>
         <div className="brand">
           <div className={`brand-badge${school.logoUrl ? " has-logo" : ""}`}>

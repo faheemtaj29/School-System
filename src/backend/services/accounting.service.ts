@@ -4,7 +4,7 @@
  */
 import { letterhead } from "@/backend/lib/letterhead";
 import { dbConnect } from "@/backend/config/database";
-import { Account, AccountingCounter, Budget, Voucher } from "@/backend/models/Accounting";
+import { Account, AccountingCounter, Budget, FixedBillDraft, Voucher, type IAccount } from "@/backend/models/Accounting";
 import { LedgerEntry, type LedgerSource } from "@/backend/models/Ledger";
 import { Settings } from "@/backend/models/Settings";
 import { StockVoucher } from "@/backend/models/Inventory";
@@ -13,6 +13,7 @@ import { ServiceError } from "@/backend/types";
 import type { SessionUser } from "@/backend/types";
 import { recordAudit, getAuditTrail } from "@/backend/lib/audit";
 import type { z } from "zod";
+import { Types } from "mongoose";
 import type {
   accountSchema,
   ledgerSchema,
@@ -388,14 +389,23 @@ export async function printHeader(branchCode?: string | null) {
  * Opening balances typed on accounts (debit positive). Whatever they don't balance by goes to
  * Opening Balance Equity — as QuickBooks does — so the trial balance always agrees.
  */
-async function typedOpenings() {
-  const list = await Account.find({ openingBalance: { $gt: 0 } }).select("code openingBalance openingBalanceSide").lean();
+async function typedOpenings(branchCode?: string | null) {
+  const branch = branchCode?.trim().toUpperCase();
+  const query = branch ? { "branchOpenings.branchCode": branch } : {
+    $or: [{ openingBalance: { $gt: 0 } }, { "branchOpenings.0": { $exists: true } }],
+  };
+  const list = await Account.find(query).select("code openingBalance openingBalanceSide branchOpenings")
+    .lean<Pick<IAccount, "code" | "openingBalance" | "openingBalanceSide" | "branchOpenings">[]>();
   const map = new Map<string, number>();
   let net = 0;
-  for (const a of list) {
-    const v = a.openingBalanceSide === "debit" ? a.openingBalance : -a.openingBalance;
-    map.set(a.code, v);
-    net += v;
+  for (const account of list) {
+    const legacy = branch ? 0 : (account.openingBalance || 0) * (account.openingBalanceSide === "credit" ? -1 : 1);
+    const allocated = (account.branchOpenings || [])
+      .filter(opening => !branch || opening.branchCode === branch)
+      .reduce((total, opening) => total + opening.amount * (opening.side === "credit" ? -1 : 1), 0);
+    const value = round(legacy + allocated);
+    if (value) map.set(account.code, value);
+    net += value;
   }
   if (Math.abs(net) > 0.004) {
     const obe = await accountingService.ensureAccount({
@@ -726,7 +736,7 @@ async function invoiceLines(data: VoucherInput) {
 async function createDoubleEntryVoucher(
   data: VoucherInput,
   userId?: string,
-  forced?: { sourceType: LedgerSource; sourceId: string; status: "posted" }
+  forced?: { sourceType: LedgerSource; sourceId: string; status: "draft" | "posted" }
 ) {
   await ensureSeeded();
   const settings = await loadFinanceSettings();
@@ -741,7 +751,7 @@ async function createDoubleEntryVoucher(
   );
   const series = data.series && SERIES_TYPE[data.series] === data.voucherType ? data.series : undefined;
   const number = await chosenVoucherNumber(data.number, data.voucherType, branchCode, date, series);
-  const posted = forced?.status === "posted" || data.postNow;
+  const posted = forced ? forced.status === "posted" : data.postNow;
 
   return Voucher.create({
     number,
@@ -777,6 +787,155 @@ async function createDoubleEntryVoucher(
 }
 
 export const accountingService = {
+  async fixedBills(branchCode = "") {
+    await dbConnect();
+    const filter = branchCode ? { branchCode: branchCode.toUpperCase() } : {};
+    return FixedBillDraft.find(filter).sort({ status: 1, name: 1 }).lean();
+  },
+
+  async createFixedBill(input: {
+    name: string;
+    billKind: "fixed" | "variable";
+    branchCode: string;
+    dueDay: number;
+    amount?: number;
+    expenseAccountCode: string;
+  }, actor?: SessionUser) {
+    await dbConnect();
+    await ensureSeeded();
+    const name = input.name.trim();
+    if (name.length < 2) throw new ServiceError("VALIDATION", "Enter a bill name", 400);
+    const branchCode = input.branchCode.trim().toUpperCase();
+    if (!branchCode) throw new ServiceError("VALIDATION", "Choose a branch", 400);
+    if (!await Account.exists({ code: input.expenseAccountCode, isPosting: true, isActive: true })) {
+      throw new ServiceError("VALIDATION", "Choose a valid expense account", 400);
+    }
+    if (input.billKind === "fixed" && (!Number.isFinite(input.amount) || Number(input.amount) <= 0)) {
+      throw new ServiceError("VALIDATION", "Fixed bills require an amount", 400);
+    }
+    if (await FixedBillDraft.exists({ branchCode, name })) {
+      throw new ServiceError("CONFLICT", "A recurring bill with this name already exists for the branch", 409);
+    }
+    return FixedBillDraft.create({
+      name,
+      billKind: input.billKind,
+      branchCode,
+      dueDay: input.dueDay,
+      amount: input.billKind === "fixed" ? round(Number(input.amount)) : 0,
+      expenseAccountCode: input.expenseAccountCode,
+      status: "draft",
+      createdBy: actor?.id,
+    });
+  },
+
+  async updateFixedBill(id: string, input: {
+    name: string;
+    billKind: "fixed" | "variable";
+    branchCode: string;
+    dueDay: number;
+    amount?: number;
+    expenseAccountCode: string;
+  }) {
+    await dbConnect();
+    const bill = await FixedBillDraft.findById(id);
+    if (!bill) throw new ServiceError("NOT_FOUND", "Recurring bill not found", 404);
+    if (bill.status === "approved") throw new ServiceError("CONFLICT", "Pause or reject an approved bill before editing it", 409);
+    if (!await Account.exists({ code: input.expenseAccountCode, isPosting: true, isActive: true })) {
+      throw new ServiceError("VALIDATION", "Choose a valid expense account", 400);
+    }
+    if (input.billKind === "fixed" && (!Number.isFinite(input.amount) || Number(input.amount) <= 0)) {
+      throw new ServiceError("VALIDATION", "Fixed bills require an amount", 400);
+    }
+    bill.name = input.name.trim();
+    bill.billKind = input.billKind;
+    bill.branchCode = input.branchCode.trim().toUpperCase();
+    bill.dueDay = input.dueDay;
+    bill.amount = input.billKind === "fixed" ? round(Number(input.amount)) : 0;
+    bill.expenseAccountCode = input.expenseAccountCode;
+    await bill.save();
+    return bill;
+  },
+
+  async approveFixedBill(id: string, actor?: SessionUser) {
+    await dbConnect();
+    const bill = await FixedBillDraft.findById(id);
+    if (!bill) throw new ServiceError("NOT_FOUND", "Recurring bill not found", 404);
+    if (bill.amount <= 0) {
+      throw new ServiceError("VALIDATION", bill.billKind === "fixed"
+        ? "Fixed bills require a real amount before approval"
+        : "Variable utility bills require an amount before approval", 400);
+    }
+    bill.status = "approved";
+    bill.approvedBy = actor?.id ? new Types.ObjectId(actor.id) : undefined;
+    bill.approvedAt = new Date();
+    await bill.save();
+    return bill;
+  },
+
+  async setFixedBillStatus(id: string, status: "draft" | "approved" | "paused", actor?: SessionUser) {
+    await dbConnect();
+    const bill = await FixedBillDraft.findById(id);
+    if (!bill) throw new ServiceError("NOT_FOUND", "Recurring bill not found", 404);
+    if (status === "approved") return this.approveFixedBill(id, actor);
+    bill.status = status;
+    await bill.save();
+    return bill;
+  },
+
+  async generateFixedBill(id: string, month: string, variableAmount: number | undefined, actor?: SessionUser) {
+    await dbConnect();
+    await ensureSeeded();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ServiceError("VALIDATION", "Choose a valid month", 400);
+    const bill = await FixedBillDraft.findById(id);
+    if (!bill) throw new ServiceError("NOT_FOUND", "Recurring bill not found", 404);
+    if (bill.status !== "approved") throw new ServiceError("CONFLICT", "Approve the bill before generating a draft", 409);
+    const amount = bill.billKind === "fixed" ? bill.amount : round(Number(variableAmount || 0));
+    if (bill.billKind === "variable" && amount <= 0) {
+      throw new ServiceError("VALIDATION", "Variable utility bills require an amount before generation", 400);
+    }
+    if (bill.billKind === "variable" && bill.amount !== amount) {
+      bill.amount = amount;
+      await bill.save();
+    }
+    const already = bill.history.find((item: { month: string; status: string; voucherId?: Types.ObjectId }) =>
+      item.month === month && item.status === "draft-created");
+    if (already?.voucherId) {
+      const existing = await Voucher.findById(already.voucherId).lean();
+      if (existing) return { bill, voucher: existing, repeated: true };
+    }
+    if (bill.lastGeneratedMonth === month) {
+      return { bill, voucher: await Voucher.findOne({ sourceType: "other", sourceId: `fixed-bill:${id}:${month}` }).lean(), repeated: true };
+    }
+    const payable = await systemAccount("suppliersPayable");
+    const expense = await Account.findOne({ code: bill.expenseAccountCode, isPosting: true, isActive: true }).lean();
+    if (!expense) throw new ServiceError("VALIDATION", "The bill expense account is no longer active", 400);
+    const [year, monthNo] = month.split("-").map(Number);
+    const date = new Date(year, monthNo - 1, Math.min(bill.dueDay, 28), 12);
+    const voucher = await createDoubleEntryVoucher({
+      voucherType: "journal",
+      date: date.toISOString(),
+      dueDate: date.toISOString(),
+      branchCode: bill.branchCode,
+      partyType: "supplier",
+      partyName: bill.name,
+      narration: `${bill.name} — ${month}`,
+      reference: `FIXED-BILL:${month}`,
+      number: "",
+      discountAmount: 0,
+      taxAmount: 0,
+      items: [],
+      lines: [
+        { accountCode: expense.code, debit: amount, credit: 0, narration: `${bill.name} ${month}` },
+        { accountCode: payable.code, debit: 0, credit: amount, narration: `${bill.name} ${month}` },
+      ],
+      postNow: false,
+    }, actor?.id, { sourceType: "other", sourceId: `fixed-bill:${id}:${month}`, status: "draft" });
+    bill.lastGeneratedMonth = month;
+    bill.history.push({ month, amount, voucherId: voucher._id, status: "draft-created", at: new Date() });
+    await bill.save();
+    return { bill, voucher, repeated: false };
+  },
+
   async seedAccounts() {
     await ensureSeeded();
     return { ok: true, count: await Account.countDocuments() };
@@ -885,6 +1044,44 @@ export const accountingService = {
       });
     }
     return created;
+  },
+
+  async setBranchOpening(input: {
+    accountCode: string; branchCode: string; amount: number; side: "debit" | "credit";
+    moveLegacy: boolean; reason: string;
+  }, actor: SessionUser) {
+    await ensureSeeded();
+    const branchCode = input.branchCode.toUpperCase();
+    const settings = await Settings.findOne().select("branches defaultBranchCode").lean();
+    if (!(settings?.branches || []).some((branch: { code: string }) => branch.code === branchCode) &&
+        branchCode !== (settings?.defaultBranchCode || "MAIN")) {
+      throw new ServiceError("VALIDATION", "Choose an existing branch", 400);
+    }
+    const account = await Account.findOne({ code: input.accountCode, isPosting: true, isActive: true })
+      .select("code name systemKey openingBalance openingBalanceSide branchOpenings updatedAt").lean<IAccount & { _id: unknown }>();
+    if (!account) throw new ServiceError("NOT_FOUND", "Active posting account not found", 404);
+    if (account.systemKey === "openingEquity") throw new ServiceError("VALIDATION", "Opening Balance Equity is calculated automatically", 400);
+    const previous = (account.branchOpenings || []).find(opening => opening.branchCode === branchCode);
+    if (input.moveLegacy && (previous?.amount || !account.openingBalance)) {
+      throw new ServiceError("CONFLICT", "Move requires a shared opening balance and an empty branch opening", 409);
+    }
+    const amount = round(input.moveLegacy ? account.openingBalance : input.amount);
+    const side = input.moveLegacy ? account.openingBalanceSide : input.side;
+    const next = (account.branchOpenings || []).filter(opening => opening.branchCode !== branchCode);
+    if (amount > 0) next.push({ branchCode, amount, side });
+    const updated = await Account.findOneAndUpdate(
+      { _id: account._id, updatedAt: account.updatedAt, isPosting: true, isActive: true },
+      { $set: { branchOpenings: next, ...(input.moveLegacy ? { openingBalance: 0 } : {}) } },
+      { returnDocument: "after", runValidators: true },
+    ).lean();
+    if (!updated) throw new ServiceError("CONFLICT", "The account changed. Reload it and try again.", 409);
+    await recordAudit({
+      module: "accounting", action: "branch-opening", entity: "account", entityId: String(account._id),
+      summary: account.code + " · " + branchCode + " · " + input.reason,
+      before: { branchCode, amount: previous?.amount ?? 0, side: previous?.side, sharedBalance: account.openingBalance },
+      after: { branchCode, amount, side, sharedBalance: updated.openingBalance }, actor,
+    });
+    return updated;
   },
 
   async setAccountActive(id: string, isActive: boolean) {
@@ -1502,7 +1699,7 @@ export const accountingService = {
       };
     }
 
-    const typed = await typedOpenings();
+    const typed = await typedOpenings(range.branchCode);
     const [openingMovement, periodMovement, accounts] = await Promise.all([
       from ? movementsByAccount({ ...base, date: { $lt: from } }) : emptyMovements(),
       movementsByAccount(periodMatch),
@@ -1684,7 +1881,7 @@ export const accountingService = {
       this.profitAndLoss(range),
       this.partners(),
     ]);
-    const typed = await typedOpenings();
+    const typed = await typedOpenings(range.branchCode);
     const credit = (m: Map<string, Movement>, code?: string | null) => {
       if (!code) return 0;
       const v = m.get(code);
@@ -1790,7 +1987,7 @@ export const accountingService = {
       Voucher.find(query).sort({ date: 1, number: 1 }).limit(10000).lean(),
     ]);
     const docNumber = await stockDocNumbers(vouchers);
-    const typed = await typedOpenings();
+    const typed = await typedOpenings(range.branchCode);
     type Row = { voucherId: string; number: string; docLink: string; date: Date; narration: string; contra: string; debit: number; credit: number; balance: number };
     const byAccount = new Map<string, Row[]>();
     for (const v of vouchers) {
@@ -1910,7 +2107,8 @@ export const accountingService = {
     await ensureSeeded();
     const { from, to } = rangeDates(range);
     const base = baseMatch(range.branchCode);
-    const accounts = await Account.find().select("code name level parentCode type isCashBank openingBalance openingBalanceSide").lean();
+    const accounts = await Account.find().select("code name level parentCode type isCashBank").lean();
+    const typed = await typedOpenings(range.branchCode);
     const byCode = new Map(accounts.map((a) => [a.code, a]));
     const cashCodes = accounts.filter((a) => a.isCashBank).map((a) => a.code);
 
@@ -1936,10 +2134,9 @@ export const accountingService = {
       const moved = before || inclusive ? await movementsByAccount(match) : emptyMovements();
       let total = 0;
       for (const code of cashCodes) {
-        const acc = byCode.get(code)!;
         const m = moved.get(code) || { debit: 0, credit: 0 };
         total += m.debit - m.credit;
-        if (acc.openingBalance) total += acc.openingBalanceSide === "debit" ? acc.openingBalance : -acc.openingBalance;
+        total += typed.get(code) || 0;
       }
       return round(total);
     };
@@ -2004,7 +2201,7 @@ export const accountingService = {
     const opened = from
       ? (await movementsByAccount({ ...base, date: { $lt: from } })).get(account.code)
       : undefined;
-    let balance = (opened?.debit || 0) - (opened?.credit || 0) + ((await typedOpenings()).get(account.code) || 0);
+    let balance = (opened?.debit || 0) - (opened?.credit || 0) + ((await typedOpenings(range.branchCode)).get(account.code) || 0);
     const openingBalance = round(balance);
 
     const query: Record<string, unknown> = {
@@ -2219,7 +2416,7 @@ export const accountingService = {
           ])
         : [],
       // Opening balances belong to the whole business, not one campus.
-      params.branchCode ? new Map<string, number>() : typedOpenings(),
+      typedOpenings(params.branchCode),
     ]);
     const byCode = new Map<string, { date: Date; debit: number; credit: number }[]>();
     for (const l of lines) {
@@ -2326,7 +2523,7 @@ export const accountingService = {
     if (from || to) {
       periodMatch.date = { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) };
     }
-    const typed = await typedOpenings();
+    const typed = await typedOpenings(range.branchCode);
     const [openingMovement, periodMovement, accounts] = await Promise.all([
       from ? movementsByAccount({ ...base, date: { $lt: from } }) : emptyMovements(),
       movementsByAccount(periodMatch),

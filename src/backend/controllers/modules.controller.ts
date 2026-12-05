@@ -282,6 +282,18 @@ export const accountingController = {
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
         return jsonOk({ account: await accountingService.createAccount(parsed.data) }, 201);
       }
+      if (body.kind === "branch-opening") {
+        const parsed = z.object({
+          accountCode: z.string().trim().min(1).max(20),
+          branchCode: z.string().trim().min(1).max(20),
+          amount: z.number().finite().min(0).max(1e12),
+          side: z.enum(["debit", "credit"]),
+          moveLegacy: z.boolean().default(false),
+          reason: z.string().trim().min(3).max(200),
+        }).safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ account: await accountingService.setBranchOpening(parsed.data, session!) });
+      }
       if (body.kind === "category") {
         const type = body.type;
         if (!["expense", "income", "asset", "liability", "bank", "cash"].includes(type)) {
@@ -810,7 +822,12 @@ export const reportsController = {
           });
         }
         case "students":
-          return jsonOk({ report: "students", rows: await reportsService.studentsByClass() });
+        case "classes": {
+          const branch = (params.get("branch") || "").trim().toUpperCase();
+          const rows = type === "students" ? await reportsService.studentsByClass(branch) : await reportsService.classStrength(branch);
+          const { letterhead } = await import("@/backend/lib/letterhead");
+          return jsonOk({ report: type, branch, rows, school: branch ? await letterhead(branch) : null });
+        }
         case "fees":
           return jsonOk({ report: "fees", rows: await reportsService.feeDefaulters() });
         case "attendance":
@@ -820,8 +837,6 @@ export const reportsController = {
         case "staff":
           if (!canReadFinance) return jsonError("Finance and staff records require administrator or office access", 403);
           return jsonOk({ report: "staff", rows: await reportsService.staffDirectory() });
-        case "classes":
-          return jsonOk({ report: "classes", rows: await reportsService.classStrength() });
         case "finance":
           if (!canReadFinance) return jsonError("Finance records require administrator or office access", 403);
           return jsonOk({ report: "finance", data: await reportsService.financeSnapshot() });

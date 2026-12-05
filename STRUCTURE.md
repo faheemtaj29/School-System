@@ -1,5 +1,7 @@
 # Project structure
 
+Use the [system map](SYSTEM-MAP.md) to trace modules and the [generated source inventory](SYSTEM-INDEX.md) to find pages, HTTP handlers, services, schemas, migrations and Windows runtime files.
+
 ```
 School System/
 ├── .env.local                 # secrets (not committed)
