@@ -134,3 +134,14 @@ Record each result with what was exercised and whether it passed. Record the exa
 - Real configured Email/WhatsApp recipient/PDF delivery; only synthetic/provider-independent checks are locally available.
 - Disposable Windows service upgrade/rollback, installed health and data-preservation verification against v0.4.0.
 - Complete live role, branch, attendance, staff, exam, fee, accounting, inventory and print/CSV acceptance.
+
+### Live 3002 blocker evidence
+
+- Read-only Settings inventory: active academic year `2026-27`.
+- Read-only Classes screen: `0` classes.
+- Read-only Subjects screen: `0` subjects.
+- Read-only Academics screen: `0` saved syllabuses.
+- Read-only Notifications/config API: provider `none`, `emailReady=false`, `pdfReady=false`, `publicBaseUrlReady=false`, `hasTwilioToken=false`.
+- Read-only Software Updates screen: installed v0.3.9 and no newer Windows update available until v0.4.0 is published or installed from a local package.
+- Live Windows app service `SabaqSchoolApp`: running.
+- Live public health check: not returning `/api/public/school-health` at v0.3.9, so live health was not verified with the expected 200 response.
