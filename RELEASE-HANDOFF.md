@@ -122,6 +122,7 @@ Record each result with what was exercised and whether it passed. Record the exa
 - Signed package SHA-256: `5a1ce6a2f326b1ff1434c2b91251c8743a82ad2508dfbb97765d1344f2d2021e`.
 - Full Windows installer: built and embedded ProductVersion `0.4.0`.
 - Installer SHA-256: `849ea382e9e31549cef911111ac1a6d8db91209fb64bf5d78d41bf4e064d1d7a`.
+- Signed package module smoke: passed on an isolated MongoDB with all 5 migrations, setup/login, 30 module reads, learning journey and MongoDB fixed-bill/form readbacks.
 - D: release artifacts saved: v0.4.0 installer, source ZIP and signed `school-update.json`, `.sig` and `.zip`.
 - GitHub stable publication: **not performed**. GitHub remains v0.3.9 until live acceptance and publication verification are complete.
 
