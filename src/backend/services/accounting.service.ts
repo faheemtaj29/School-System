@@ -850,7 +850,9 @@ export const accountingService = {
     bill.billKind = input.billKind;
     bill.branchCode = input.branchCode.trim().toUpperCase();
     bill.dueDay = input.dueDay;
-    bill.amount = input.billKind === "fixed" ? round(Number(input.amount)) : 0;
+    bill.amount = input.billKind === "fixed"
+      ? round(Number(input.amount))
+      : (Number.isFinite(input.amount) ? round(Number(input.amount)) : 0);
     bill.expenseAccountCode = input.expenseAccountCode;
     await bill.save();
     return bill;
