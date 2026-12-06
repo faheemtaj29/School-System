@@ -205,7 +205,15 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     const courseInput = { code: "AUD-ONLINE", title: "Audit Online Course", mode: "online", level: "short",
       teacherId, durationWeeks: 4, fee: 1200, maxSeats: 10, status: "open", outline: [{ week: 1, title: "Introduction", type: "lecture" }] };
     const { course } = await save("/api/elearning?kind=course", courseInput);
-    fields(await stored("courses", course._id), courseInput);
+    const storedCourse = await stored("courses", course._id);
+    const { outline: expectedOutline, ...expectedCourseFields } = courseInput;
+    fields(storedCourse, expectedCourseFields);
+    assert.equal(storedCourse.outline?.length, 1, "MongoDB field outline length");
+    assert.equal(storedCourse.outline[0].week, expectedOutline[0].week, "MongoDB field outline week");
+    assert.equal(storedCourse.outline[0].title, expectedOutline[0].title, "MongoDB field outline title");
+    assert.equal(storedCourse.outline[0].type, expectedOutline[0].type, "MongoDB field outline type");
+    assert.match(storedCourse.outline[0].id, /^[A-Za-z0-9_-]{1,80}$/, "MongoDB field outline stable id");
+    assert.deepEqual(storedCourse.outline[0].topics, [], "MongoDB field outline topics");
     const lectureInput = { courseId: course._id, title: "First live class", type: "live", teacherId,
       scheduledAt: "2026-12-10T10:00:00.000Z", durationMin: 40, meetingUrl: "https://example.com/audit-room",
       status: "scheduled", order: 1, notes: "Audit smoke lesson" };
