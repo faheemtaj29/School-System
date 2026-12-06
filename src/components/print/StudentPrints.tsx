@@ -495,6 +495,9 @@ export function DiplomaPrint({ id }: { id: string }) {
               <div><span>Grade</span><b>{data.grade || "Completed"}</b></div>
               <div><span>Date awarded</span><b>{fmtDate(data.issueDate)}</b></div>
             </div>
+            <div className="diploma-seal-row">
+              <span className="diploma-seal" aria-hidden="true">Official<br />seal</span>
+            </div>
             <DocumentSigns
               className="diploma-signatures"
               signatures={data.head.signatures}

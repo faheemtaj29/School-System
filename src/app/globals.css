@@ -3863,6 +3863,8 @@ tr.def-hot td { background: #fff6f5; }
 .diploma-details b { text-align: right; }
 .diploma-signatures { display: flex; justify-content: space-between; gap: 20mm; margin: auto 10mm 4mm; padding-top: 26mm; }
 .diploma-signatures div { flex: 1; border-top: 1px solid #343a36; padding-top: 2mm; font-size: 12px; }
+.diploma-seal-row { display: flex; justify-content: center; margin-top: 3mm; }
+.diploma-seal { width: 15mm; height: 15mm; border: 0.4mm solid var(--saffron); border-radius: 50%; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 7px; line-height: 1.35; letter-spacing: .5px; text-transform: uppercase; color: #9a6b16; background: color-mix(in srgb, var(--saffron) 10%, #fff); }
 .doc-links { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin-bottom: 14px; }
 .doc-link { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 3px; text-decoration: none; color: inherit; }
 .doc-link:hover { border-color: var(--jade); background: #f4faf7; }
@@ -5177,7 +5179,7 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .qbp-co span { line-height: 1.35; }
 
 /* Student certificates: admission form, leaving, character, studying, clearance */
-.cert-frame { position: relative; border: 0.6mm solid var(--jade-dark); outline: 0.6mm solid var(--saffron); outline-offset: -3.4mm; padding: 11mm 13mm; background: linear-gradient(180deg, color-mix(in srgb, var(--jade) 5%, #fff), #fff 28mm); }
+.cert-frame { position: relative; border: 0.9mm solid var(--jade-dark); outline: 0.7mm solid var(--saffron); outline-offset: -3.8mm; padding: 11mm 13mm; background: linear-gradient(180deg, color-mix(in srgb, var(--jade) 5%, #fff), #fff 28mm); }
 .cert-ref { border-top: 0; margin: 5mm 0 2mm; font-size: 11px; letter-spacing: .3px; color: #55655c; }
 .cert-ref span:first-child { font-weight: 700; color: var(--jade-dark); }
 .cert-title-row { margin: 1mm 0 5mm; flex-direction: column; gap: 2mm; min-height: 24mm; }
