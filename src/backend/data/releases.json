@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.4.1",
+    "publishedAt": "2026-12-06T06:30:47Z",
+    "feature": "Learner course progress with My Courses, Continue Learning, saved video position, optional and required items, credential eligibility, and admin chapter/topic/activity setup for school and external learners.",
+    "bugFixes": [
+      "Academics coverage no longer returns HTTP 500 for syllabus rows with missing class references; they are retained as Unknown class.",
+      "Course outlines keep stable chapter, topic and item IDs when renamed or reordered, preserving learner progress.",
+      "Credential issuance checks eligibility and issuer role, and blocks duplicate certificates or diplomas for the same enrollment."
+    ]
+  },
+  {
     "version": "0.4.0",
     "publishedAt": "2026-12-05T14:49:41Z",
     "feature": "Sabaq 0.4.0 combines the local learning, exam, homework, campus-report and Accounting fixed-bill candidates with repeat-protected recurring draft generation.",

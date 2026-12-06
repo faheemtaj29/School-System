@@ -15,7 +15,6 @@ import {
   inputClass,
 } from "@/components/ui";
 import {
-  StudentItem,
   TeacherItem,
   formatNumber,
   fullName,
@@ -25,6 +24,32 @@ import {
 
 type RefCourse = { _id: string; code: string; title: string; fee?: number; level?: string; mode?: string };
 type RefPerson = { _id: string; firstName: string; lastName: string; admissionNo?: string; employeeId?: string };
+
+type CourseItemType = "video" | "pdf" | "note" | "quiz" | "assignment" | "project";
+type CourseOutlineItem = {
+  id?: string;
+  type: CourseItemType;
+  title: string;
+  required: boolean;
+  url?: string;
+  content?: string;
+  lectureId?: string;
+  materialId?: string;
+  quizId?: string;
+  homeworkId?: string;
+  videoRequiredPercent?: number;
+  videoDurationSeconds?: number;
+};
+type CourseTopic = { id?: string; title: string; items: CourseOutlineItem[] };
+type CourseChapter = {
+  id?: string;
+  week: number;
+  title: string;
+  type: string;
+  description?: string;
+  deliverable?: string;
+  topics: CourseTopic[];
+};
 
 type Course = {
   _id: string;
@@ -41,13 +66,13 @@ type Course = {
   endDate?: string;
   status: string;
   liveLink?: string;
-  outline?: {
-    week: number;
-    title: string;
-    type: string;
-    description?: string;
-    deliverable?: string;
-  }[];
+  thumbnail?: string;
+  audience?: "school" | "external" | "both";
+  credentialType?: "none" | "certificate" | "diploma";
+  minimumProgressPercent?: number;
+  assignmentRule?: "submission" | "grading";
+  issuerRoles?: ("admin" | "teacher")[];
+  outline?: CourseChapter[];
 };
 
 type Lecture = {
@@ -98,6 +123,16 @@ type QuizItem = {
   courseId: { _id: string; code: string; title: string } | string;
 };
 
+type HomeworkOption = { _id: string; title: string; courseId?: { _id: string } | string | null };
+type LearnerOption = {
+  _id: string;
+  firstName: string;
+  lastName: string;
+  admissionNo: string;
+  status: string;
+  learnerType?: "school" | "external";
+};
+
 type QuizAttemptView = {
   _id: string;
   quizId: { _id: string; title: string } | string;
@@ -113,7 +148,30 @@ type QuizAttemptView = {
 
 type Tab = "catalogue" | "courses" | "lectures" | "materials" | "enrollments" | "diplomas" | "quizzes";
 
-const courseBlank = {
+type CourseForm = {
+  code: string;
+  title: string;
+  description: string;
+  mode: string;
+  level: string;
+  teacherId: string;
+  durationWeeks: number;
+  fee: number;
+  maxSeats: number;
+  startDate: string;
+  endDate: string;
+  status: string;
+  liveLink: string;
+  thumbnail: string;
+  audience: "school" | "external" | "both";
+  credentialType: "none" | "certificate" | "diploma";
+  minimumProgressPercent: number;
+  assignmentRule: "submission" | "grading";
+  issuerRoles: ("admin" | "teacher")[];
+  outline: CourseChapter[];
+};
+
+const courseBlank: CourseForm = {
   code: "",
   title: "",
   description: "",
@@ -127,6 +185,13 @@ const courseBlank = {
   endDate: "",
   status: "open",
   liveLink: "",
+  thumbnail: "",
+  audience: "school",
+  credentialType: "none",
+  minimumProgressPercent: 100,
+  assignmentRule: "grading",
+  issuerRoles: ["admin"],
+  outline: [],
 };
 
 const lectureBlank = {
@@ -151,6 +216,8 @@ const enrollBlank = {
   feePaid: 0,
   notes: "",
 };
+
+const externalLearnerBlank = { firstName: "", lastName: "", email: "", phone: "", branchCode: "" };
 
 const diplomaBlank = {
   studentId: "",
@@ -178,6 +245,14 @@ function courseLabel(v: RefCourse | string | null | undefined) {
   return `${v.code} · ${v.title}`;
 }
 
+function moveEntry<T>(entries: T[], from: number, to: number) {
+  if (to < 0 || to >= entries.length) return entries;
+  const updated = [...entries];
+  const [entry] = updated.splice(from, 1);
+  updated.splice(to, 0, entry);
+  return updated;
+}
+
 export default function DistanceLearningPage() {
   const { currency: cur } = useSchoolProfile();
   const [tab, setTab] = useState<Tab>("courses");
@@ -189,6 +264,7 @@ export default function DistanceLearningPage() {
   const [enrollmentStatus, setEnrollmentStatus] = useState("all");
   const [diplomas, setDiplomas] = useState<Diploma[]>([]);
   const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
+  const [homeworkOptions, setHomeworkOptions] = useState<HomeworkOption[]>([]);
   const [quizAttempts, setQuizAttempts] = useState<QuizAttemptView[]>([]);
   const [takingQuiz, setTakingQuiz] = useState<QuizItem | null>(null);
   const [quizAttemptId, setQuizAttemptId] = useState("");
@@ -211,10 +287,12 @@ export default function DistanceLearningPage() {
     correctIndex: 0,
   });
   const [teachers, setTeachers] = useState<TeacherItem[]>([]);
-  const [students, setStudents] = useState<StudentItem[]>([]);
+  const [students, setStudents] = useState<LearnerOption[]>([]);
   const [open, setOpen] = useState(false);
+  const [externalLearnerMode, setExternalLearnerMode] = useState(false);
+  const [externalLearnerForm, setExternalLearnerForm] = useState(externalLearnerBlank);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
-  const [courseForm, setCourseForm] = useState(courseBlank);
+  const [courseForm, setCourseForm] = useState<CourseForm>(courseBlank);
   const [lectureForm, setLectureForm] = useState(lectureBlank);
   const [enrollForm, setEnrollForm] = useState(enrollBlank);
   const [diplomaForm, setDiplomaForm] = useState(diplomaBlank);
@@ -257,11 +335,27 @@ export default function DistanceLearningPage() {
         setQuizAttempts(attemptsData.attempts || []);
       } else setQuizAttempts([]);
       if (myRole === "admin" || myRole === "teacher") {
-        const [teacherResponse, studentResponse] = await Promise.all([fetch("/api/teachers"), fetch("/api/students")]);
-        if (!teacherResponse.ok || !studentResponse.ok) throw new Error("Class lists could not be loaded. Refresh and try again.");
-        const [teachersData, studentsData] = await Promise.all([teacherResponse.json(), studentResponse.json()]);
+        const [teacherResponse, studentResponse, homeworkResponse] = await Promise.all([
+          fetch("/api/teachers"),
+          fetch("/api/students"),
+          fetch("/api/homework?kind=homework"),
+        ]);
+        if (!teacherResponse.ok || !studentResponse.ok || !homeworkResponse.ok) throw new Error("Course setup lists could not be loaded. Refresh and try again.");
+        const [teachersData, studentsData, homeworkData] = await Promise.all([
+          teacherResponse.json(),
+          studentResponse.json(),
+          homeworkResponse.json(),
+        ]);
         setTeachers(teachersData.teachers || []);
-        setStudents(studentsData.students || []);
+        let learnerOptions: LearnerOption[] = studentsData.students || [];
+        if (myRole === "admin") {
+          const externalResponse = await fetch("/api/elearning?kind=external-learner");
+          if (!externalResponse.ok) throw new Error("External learner profiles could not be loaded.");
+          const externalData = await externalResponse.json();
+          learnerOptions = learnerOptions.concat((externalData.learners || []).map((learner: LearnerOption) => ({ ...learner, learnerType: "external" as const })));
+        }
+        setStudents(learnerOptions);
+        setHomeworkOptions(homeworkData.items || []);
       }
     } catch (cause) {
       setErr(cause instanceof Error ? cause.message : "Distance Learning could not be loaded.");
@@ -274,7 +368,7 @@ export default function DistanceLearningPage() {
     load();
   }, [load]);
 
-  async function startQuiz(quiz: QuizItem) {
+  const startQuiz = useCallback(async (quiz: QuizItem) => {
     setQuizActionError("");
     setQuizResult(null);
     setQuestionIndex(0);
@@ -297,7 +391,18 @@ export default function DistanceLearningPage() {
     } finally {
       setQuizSubmitting(false);
     }
-  }
+  }, []);
+
+  const requestedQuizId = useRef("");
+  useEffect(() => {
+    const quizId = new URLSearchParams(window.location.search).get("quiz");
+    if (!quizId || requestedQuizId.current === quizId || takingQuiz) return;
+    const quiz = quizzes.find((item) => item._id === quizId);
+    if (!quiz) return;
+    requestedQuizId.current = quizId;
+    setTab("quizzes");
+    void startQuiz(quiz);
+  }, [quizzes, takingQuiz, startQuiz]);
 
   const submitQuizAttempt = useCallback(async () => {
     if (!takingQuiz) return;
@@ -378,6 +483,7 @@ export default function DistanceLearningPage() {
   function openCreate() {
     setErr("");
     setEditingCourse(null);
+    setExternalLearnerMode(false);
     if (tab === "courses") setCourseForm(courseBlank);
     if (tab === "lectures") {
       setLectureForm({
@@ -418,6 +524,58 @@ export default function DistanceLearningPage() {
     setOpen(true);
   }
 
+  function openExternalLearner() {
+    setErr("");
+    setExternalLearnerForm(externalLearnerBlank);
+    setExternalLearnerMode(true);
+    setTab("enrollments");
+    setOpen(true);
+  }
+
+  function addChapter() {
+    setCourseForm((current) => ({
+      ...current,
+      outline: [...current.outline, { week: current.outline.length + 1, title: "", type: "lecture", topics: [] }],
+    }));
+  }
+
+  function patchChapter(chapterIndex: number, patch: Partial<CourseChapter>) {
+    setCourseForm((current) => ({
+      ...current,
+      outline: current.outline.map((chapter, index) => index === chapterIndex ? { ...chapter, ...patch } : chapter),
+    }));
+  }
+
+  function addTopic(chapterIndex: number) {
+    const chapter = courseForm.outline[chapterIndex];
+    if (!chapter) return;
+    patchChapter(chapterIndex, { topics: [...chapter.topics, { title: "", items: [] }] });
+  }
+
+  function patchTopic(chapterIndex: number, topicIndex: number, patch: Partial<CourseTopic>) {
+    const chapter = courseForm.outline[chapterIndex];
+    if (!chapter) return;
+    patchChapter(chapterIndex, {
+      topics: chapter.topics.map((topic, index) => index === topicIndex ? { ...topic, ...patch } : topic),
+    });
+  }
+
+  function addOutlineItem(chapterIndex: number, topicIndex: number) {
+    const topic = courseForm.outline[chapterIndex]?.topics[topicIndex];
+    if (!topic) return;
+    patchTopic(chapterIndex, topicIndex, {
+      items: [...topic.items, { type: "note", title: "", required: true }],
+    });
+  }
+
+  function patchOutlineItem(chapterIndex: number, topicIndex: number, itemIndex: number, patch: Partial<CourseOutlineItem>) {
+    const topic = courseForm.outline[chapterIndex]?.topics[topicIndex];
+    if (!topic) return;
+    patchTopic(chapterIndex, topicIndex, {
+      items: topic.items.map((item, index) => index === itemIndex ? { ...item, ...patch } : item),
+    });
+  }
+
   function openEditCourse(c: Course) {
     setEditingCourse(c);
     setCourseForm({
@@ -434,6 +592,19 @@ export default function DistanceLearningPage() {
       endDate: toDateInput(c.endDate),
       status: c.status,
       liveLink: c.liveLink || "",
+      thumbnail: c.thumbnail || "",
+      audience: c.audience || "school",
+      credentialType: c.credentialType || "none",
+      minimumProgressPercent: c.minimumProgressPercent ?? 100,
+      assignmentRule: c.assignmentRule || "grading",
+      issuerRoles: c.issuerRoles || ["admin"],
+      outline: (c.outline || []).map((chapter) => ({
+        ...chapter,
+        topics: (chapter.topics || []).map((topic) => ({
+          ...topic,
+          items: topic.items || [],
+        })),
+      })),
     });
     setErr("");
     setOpen(true);
@@ -447,7 +618,11 @@ export default function DistanceLearningPage() {
     let body: unknown = {};
     let kind = "course";
 
-    if (tab === "courses") {
+    if (externalLearnerMode) {
+      kind = "external-learner";
+      body = externalLearnerForm;
+      url = "/api/elearning?kind=external-learner";
+    } else if (tab === "courses") {
       kind = "course";
       body = courseForm;
       if (editingCourse) {
@@ -498,7 +673,12 @@ export default function DistanceLearningPage() {
       setErr(data.error || "Failed");
       return;
     }
+    if (externalLearnerMode) {
+      setStudents((current) => [...current.filter((learner) => learner._id !== data.learner._id), { ...data.learner, learnerType: "external" }]);
+      setEnrollForm((current) => ({ ...current, studentId: data.learner._id }));
+    }
     setOpen(false);
+    setExternalLearnerMode(false);
     setEditingCourse(null);
     load();
   }
@@ -1065,6 +1245,7 @@ export default function DistanceLearningPage() {
             <select className={inputClass} value={enrollmentStatus} onChange={(e) => setEnrollmentStatus(e.target.value)} aria-label="Filter enrollments by status" style={{ maxWidth: 180 }}>
               <option value="all">All statuses</option><option value="active">Active</option><option value="pending">Pending</option><option value="completed">Completed</option><option value="cancelled">Cancelled</option>
             </select>
+            {role === "admin" ? <button type="button" className="btn-outline" onClick={openExternalLearner}>Create external learner profile</button> : null}
             {!isStudent ? <button type="button" className="btn-ghost" disabled={!visibleEnrollments.length} onClick={() => downloadCsv("distance-enrollments.csv", ["Student", "Admission No", "Course", "Progress %", "Completed Lectures", "Fee Paid", "Status"], visibleEnrollments.map((en) => { const st = typeof en.studentId === "object" ? en.studentId : null; return [st ? fullName(st) : "", st?.admissionNo, courseLabel(en.courseId), en.progress, en.completedLectureIds?.length || 0, en.feePaid, en.status]; }))}>Export enrollments</button> : null}
           </div>
           {!enrollments.length ? (
@@ -1153,6 +1334,7 @@ export default function DistanceLearningPage() {
               </table>
             </div>
           )}
+          {!isStudent ? <StaffCourseRoster key={enrollmentCourse || "none"} courseId={enrollmentCourse} /> : null}
         </Panel>
       ) : null}
 
@@ -1341,7 +1523,7 @@ export default function DistanceLearningPage() {
           setEditingCourse(null);
         }}
         onSubmit={onSubmit}
-        title={
+        title={externalLearnerMode ? "Create External Learner Profile" :
           tab === "courses"
             ? editingCourse
               ? "Edit Course"
@@ -1354,7 +1536,7 @@ export default function DistanceLearningPage() {
                   ? "New Course Quiz"
                   : "Issue Diploma / Certificate"
         }
-        submitLabel={
+        submitLabel={externalLearnerMode ? "Create profile" :
           tab === "courses"
             ? editingCourse
               ? "Update"
@@ -1370,6 +1552,29 @@ export default function DistanceLearningPage() {
         wide
       >
         {err ? <div className="alert err">{err}</div> : null}
+
+        {externalLearnerMode ? (
+          <>
+            <p className="sub">Create the learner record first. Then grant Student portal access through the existing Access screen; this profile form does not create login credentials.</p>
+            <div className="form-grid">
+              <Field label="First name" required>
+                <input className={inputClass} value={externalLearnerForm.firstName} onChange={(e) => setExternalLearnerForm({ ...externalLearnerForm, firstName: e.target.value })} required />
+              </Field>
+              <Field label="Last name">
+                <input className={inputClass} value={externalLearnerForm.lastName} onChange={(e) => setExternalLearnerForm({ ...externalLearnerForm, lastName: e.target.value })} />
+              </Field>
+              <Field label="Email" required>
+                <input type="email" className={inputClass} value={externalLearnerForm.email} onChange={(e) => setExternalLearnerForm({ ...externalLearnerForm, email: e.target.value })} required />
+              </Field>
+              <Field label="Phone">
+                <input className={inputClass} value={externalLearnerForm.phone} onChange={(e) => setExternalLearnerForm({ ...externalLearnerForm, phone: e.target.value })} />
+              </Field>
+              <Field label="Branch code">
+                <input className={inputClass} value={externalLearnerForm.branchCode} onChange={(e) => setExternalLearnerForm({ ...externalLearnerForm, branchCode: e.target.value })} />
+              </Field>
+            </div>
+          </>
+        ) : null}
 
         {tab === "courses" ? (
           <>
@@ -1491,6 +1696,79 @@ export default function DistanceLearningPage() {
                   onChange={(e) => setCourseForm({ ...courseForm, liveLink: e.target.value })}
                 />
               </Field>
+              <Field label="Course cover image URL">
+                <input
+                  className={inputClass}
+                  placeholder="Optional image URL"
+                  value={courseForm.thumbnail}
+                  onChange={(e) => setCourseForm({ ...courseForm, thumbnail: e.target.value })}
+                />
+              </Field>
+              <Field label="Who can enroll">
+                <select
+                  className={inputClass}
+                  value={courseForm.audience}
+                  onChange={(e) => setCourseForm({ ...courseForm, audience: e.target.value as CourseForm["audience"] })}
+                >
+                  <option value="school">School students</option>
+                  <option value="external">External learners</option>
+                  <option value="both">Both school and external learners</option>
+                </select>
+              </Field>
+              <Field label="Credential on completion">
+                <select
+                  className={inputClass}
+                  value={courseForm.credentialType}
+                  onChange={(e) => setCourseForm({ ...courseForm, credentialType: e.target.value as CourseForm["credentialType"] })}
+                >
+                  <option value="none">No certificate or diploma</option>
+                  <option value="certificate">Certificate</option>
+                  <option value="diploma">Diploma</option>
+                </select>
+              </Field>
+              {courseForm.credentialType !== "none" ? (
+                <>
+                  <Field label="Minimum course progress for credential (%)">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      className={inputClass}
+                      value={courseForm.minimumProgressPercent}
+                      onChange={(e) => setCourseForm({ ...courseForm, minimumProgressPercent: Number(e.target.value) })}
+                    />
+                  </Field>
+                  <Field label="Who may issue the credential">
+                    <div className="check-row">
+                      {(["admin", "teacher"] as const).map((issuerRole) => (
+                        <label key={issuerRole}>
+                          <input
+                            type="checkbox"
+                            checked={courseForm.issuerRoles.includes(issuerRole)}
+                            onChange={(e) => setCourseForm({
+                              ...courseForm,
+                              issuerRoles: e.target.checked
+                                ? [...courseForm.issuerRoles, issuerRole]
+                                : courseForm.issuerRoles.filter((role) => role !== issuerRole),
+                            })}
+                          />
+                          {issuerRole === "admin" ? "Admin" : "Assigned teacher"}
+                        </label>
+                      ))}
+                    </div>
+                  </Field>
+                </>
+              ) : null}
+              <Field label="Assignment completion rule">
+                <select
+                  className={inputClass}
+                  value={courseForm.assignmentRule}
+                  onChange={(e) => setCourseForm({ ...courseForm, assignmentRule: e.target.value as CourseForm["assignmentRule"] })}
+                >
+                  <option value="grading">Teacher must grade before it counts</option>
+                  <option value="submission">Submission counts as complete</option>
+                </select>
+              </Field>
             </div>
             <div className="form-grid one" style={{ marginTop: 14 }}>
               <Field label="Description">
@@ -1502,6 +1780,156 @@ export default function DistanceLearningPage() {
                 />
               </Field>
             </div>
+            <section className="course-outline-editor" aria-labelledby="course-outline-heading">
+              <div className="section-heading">
+                <div>
+                  <h3 id="course-outline-heading">Chapters, topics and required activities</h3>
+                  <p className="sub">Create the course structure here. Existing chapter, topic and activity IDs are kept when you rename or reorder items.</p>
+                </div>
+                <button type="button" className="btn-outline" onClick={addChapter}>Add chapter</button>
+              </div>
+              {!courseForm.outline.length ? <EmptyState message="No chapters yet. Add a chapter, then add its topics and learning activities." /> : null}
+              {courseForm.outline.map((chapter, chapterIndex) => (
+                <fieldset className="course-outline-chapter" key={chapter.id || `chapter-${chapterIndex}`}>
+                  <div className="course-outline-heading">
+                    <strong>Chapter {chapterIndex + 1}</strong>
+                    <div className="row-actions">
+                      <button type="button" className="link-btn" disabled={chapterIndex === 0} onClick={() => setCourseForm((current) => ({ ...current, outline: moveEntry(current.outline, chapterIndex, chapterIndex - 1) }))}>Move up</button>
+                      <button type="button" className="link-btn" disabled={chapterIndex === courseForm.outline.length - 1} onClick={() => setCourseForm((current) => ({ ...current, outline: moveEntry(current.outline, chapterIndex, chapterIndex + 1) }))}>Move down</button>
+                      <button type="button" className="link-btn danger" onClick={() => setCourseForm((current) => ({ ...current, outline: current.outline.filter((_, index) => index !== chapterIndex) }))}>Remove</button>
+                    </div>
+                  </div>
+                  <div className="form-grid">
+                    <Field label="Chapter title" required>
+                      <input className={inputClass} required value={chapter.title} onChange={(e) => patchChapter(chapterIndex, { title: e.target.value })} />
+                    </Field>
+                    <Field label="Week">
+                      <input type="number" min={1} className={inputClass} value={chapter.week} onChange={(e) => patchChapter(chapterIndex, { week: Number(e.target.value) })} />
+                    </Field>
+                    <Field label="Chapter type">
+                      <select className={inputClass} value={chapter.type} onChange={(e) => patchChapter(chapterIndex, { type: e.target.value })}>
+                        <option value="lecture">Lecture</option>
+                        <option value="lab">Lab</option>
+                        <option value="project">Project</option>
+                        <option value="assessment">Assessment</option>
+                      </select>
+                    </Field>
+                    <Field label="Chapter description">
+                      <input className={inputClass} value={chapter.description || ""} onChange={(e) => patchChapter(chapterIndex, { description: e.target.value })} />
+                    </Field>
+                  </div>
+                  <div className="course-outline-topics">
+                    {chapter.topics.map((topic, topicIndex) => (
+                      <div className="course-outline-topic" key={topic.id || `topic-${chapterIndex}-${topicIndex}`}>
+                        <div className="course-outline-heading">
+                          <strong>Topic {topicIndex + 1}</strong>
+                          <div className="row-actions">
+                            <button type="button" className="link-btn" disabled={topicIndex === 0} onClick={() => patchChapter(chapterIndex, { topics: moveEntry(chapter.topics, topicIndex, topicIndex - 1) })}>Move up</button>
+                            <button type="button" className="link-btn" disabled={topicIndex === chapter.topics.length - 1} onClick={() => patchChapter(chapterIndex, { topics: moveEntry(chapter.topics, topicIndex, topicIndex + 1) })}>Move down</button>
+                            <button type="button" className="link-btn danger" onClick={() => patchChapter(chapterIndex, { topics: chapter.topics.filter((_, index) => index !== topicIndex) })}>Remove topic</button>
+                          </div>
+                        </div>
+                        <Field label="Topic title" required>
+                          <input className={inputClass} required value={topic.title} onChange={(e) => patchTopic(chapterIndex, topicIndex, { title: e.target.value })} />
+                        </Field>
+                        <div className="course-outline-items">
+                          {topic.items.map((item, itemIndex) => (
+                            <div className="course-outline-item" key={item.id || `item-${chapterIndex}-${topicIndex}-${itemIndex}`}>
+                              <div className="course-outline-heading">
+                                <strong>Activity {itemIndex + 1}</strong>
+                                <div className="row-actions">
+                                  <button type="button" className="link-btn" disabled={itemIndex === 0} onClick={() => patchTopic(chapterIndex, topicIndex, { items: moveEntry(topic.items, itemIndex, itemIndex - 1) })}>Move up</button>
+                                  <button type="button" className="link-btn" disabled={itemIndex === topic.items.length - 1} onClick={() => patchTopic(chapterIndex, topicIndex, { items: moveEntry(topic.items, itemIndex, itemIndex + 1) })}>Move down</button>
+                                  <button type="button" className="link-btn danger" onClick={() => patchTopic(chapterIndex, topicIndex, { items: topic.items.filter((_, index) => index !== itemIndex) })}>Remove activity</button>
+                                </div>
+                              </div>
+                              <div className="form-grid">
+                                <Field label="Activity name" required>
+                                  <input className={inputClass} required value={item.title} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { title: e.target.value })} />
+                                </Field>
+                                <Field label="Activity type">
+                                  <select className={inputClass} value={item.type} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { type: e.target.value as CourseItemType })}>
+                                    <option value="video">Video</option>
+                                    <option value="pdf">PDF / reading file</option>
+                                    <option value="note">Notes</option>
+                                    <option value="quiz">Quiz</option>
+                                    <option value="assignment">Assignment</option>
+                                    <option value="project">Project</option>
+                                  </select>
+                                </Field>
+                                <Field label="Required for course completion">
+                                  <label className="check-row">
+                                    <input type="checkbox" checked={item.required} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { required: e.target.checked })} />
+                                    Required item
+                                  </label>
+                                </Field>
+                                {item.type === "video" || item.type === "pdf" ? (
+                                  <Field label={item.type === "video" ? "Video URL" : "PDF URL"}>
+                                    <input className={inputClass} value={item.url || ""} placeholder="https://… or /uploads/…" onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { url: e.target.value })} />
+                                  </Field>
+                                ) : null}
+                                {item.type === "video" ? (
+                                  <>
+                                    <Field label="Completion threshold (%)">
+                                      <input type="number" min={1} max={100} className={inputClass} value={item.videoRequiredPercent ?? 90} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { videoRequiredPercent: Number(e.target.value) })} />
+                                    </Field>
+                                    <Field label="Video duration (seconds)">
+                                      <input type="number" min={1} className={inputClass} value={item.videoDurationSeconds || ""} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { videoDurationSeconds: e.target.value ? Number(e.target.value) : undefined })} />
+                                    </Field>
+                                  </>
+                                ) : null}
+                                {item.type === "note" ? (
+                                  <div className="form-grid one">
+                                    <Field label="Lesson notes">
+                                      <textarea className={inputClass} rows={3} value={item.content || ""} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { content: e.target.value })} />
+                                    </Field>
+                                  </div>
+                                ) : null}
+                                {item.type === "quiz" ? (
+                                  <Field label="Linked course quiz">
+                                    <select className={inputClass} value={item.quizId || ""} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { quizId: e.target.value || undefined })}>
+                                      <option value="">Select quiz after saving course</option>
+                                      {quizzes.filter((quiz) => (typeof quiz.courseId === "string" ? quiz.courseId : quiz.courseId._id) === (editingCourse?._id || "")).map((quiz) => (
+                                        <option key={quiz._id} value={quiz._id}>{quiz.title}</option>
+                                      ))}
+                                    </select>
+                                  </Field>
+                                ) : null}
+                                {item.type === "assignment" || item.type === "project" ? (
+                                  <div className="form-grid one">
+                                    <Field label="Linked Homework task">
+                                      <select className={inputClass} value={item.homeworkId || ""} onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { homeworkId: e.target.value || undefined })}>
+                                        <option value="">Select a Homework task</option>
+                                        {homeworkOptions.filter((task) => {
+                                          const taskCourseId = typeof task.courseId === "string" ? task.courseId : task.courseId?._id;
+                                          return Boolean(editingCourse?._id && taskCourseId === editingCourse._id);
+                                        }).map((task) => (
+                                          <option key={task._id} value={task._id}>{task.title}</option>
+                                        ))}
+                                      </select>
+                                      <p className="sub">{editingCourse ? "Create or assign the task to this course in Homework first, then select it here." : "Save the course first, create its Homework task, then edit the course to link it."}</p>
+                                    </Field>
+                                  </div>
+                                ) : null}
+                              </div>
+                            </div>
+                          ))}
+                          <button type="button" className="btn-ghost" onClick={() => addOutlineItem(chapterIndex, topicIndex)}>Add video, PDF, note, quiz or task</button>
+                        </div>
+                      </div>
+                    ))}
+                    <button type="button" className="btn-ghost" onClick={() => addTopic(chapterIndex)}>Add topic</button>
+                  </div>
+                </fieldset>
+              ))}
+              <div className="course-preview" aria-live="polite">
+                <strong>Course preview</strong>
+                <h4>{courseForm.title || "Course title"}</h4>
+                <p>{courseForm.outline.length} chapters · {courseForm.outline.reduce((count, chapter) => count + chapter.topics.length, 0)} topics · {courseForm.outline.reduce((count, chapter) => count + chapter.topics.reduce((topicCount, topic) => topicCount + topic.items.filter((item) => item.required).length, 0), 0)} required activities</p>
+                <p>Enrollment: {courseForm.audience === "both" ? "School and external learners" : courseForm.audience === "external" ? "External learners" : "School students"} · Credential: {courseForm.credentialType === "none" ? "None" : courseForm.credentialType}</p>
+                <p className="sub">Set Status to “Open for enrollment” when the course is ready to publish. Keep it as Draft while building.</p>
+              </div>
+            </section>
           </>
         ) : null}
 
@@ -1652,7 +2080,7 @@ export default function DistanceLearningPage() {
           </div>
         ) : null}
 
-        {tab === "enrollments" ? (
+        {!externalLearnerMode && tab === "enrollments" ? (
           <div className="form-grid">
             <Field label="Course" required>
               <select
@@ -1669,17 +2097,20 @@ export default function DistanceLearningPage() {
                 ))}
               </select>
             </Field>
-            <Field label="Student" required>
+            <Field label="Student / external learner" required>
               <select
                 className={inputClass}
                 value={enrollForm.studentId}
                 onChange={(e) => setEnrollForm({ ...enrollForm, studentId: e.target.value })}
                 required
               >
-                <option value="">Select student</option>
-                {students.map((s) => (
+                <option value="">Select learner</option>
+                {students.filter((learner) => {
+                  const course = courses.find((item) => item._id === enrollForm.courseId);
+                  return !learner.learnerType || course?.audience === "both" || course?.audience === learner.learnerType;
+                }).map((s) => (
                   <option key={s._id} value={s._id}>
-                    {fullName(s)} ({s.admissionNo})
+                    {fullName(s)} ({s.admissionNo}){s.learnerType === "external" ? " · External" : ""}
                   </option>
                 ))}
               </select>
@@ -1913,6 +2344,84 @@ export default function DistanceLearningPage() {
         </div>
       ) : null}
     </>
+  );
+}
+
+type StaffProgressRow = {
+  enrollmentId: string;
+  learner?: RefPerson | null;
+  progress: { completed: number; total: number; percent: number };
+  completedChapters: number;
+  totalChapters: number;
+  remainingRequiredItems: number;
+  lastActivityAt?: string;
+  chapters: { id: string; title: string; progress: { completed: number; total: number; percent: number } }[];
+};
+
+function StaffCourseRoster({ courseId }: { courseId: string }) {
+  const [rows, setRows] = useState<StaffProgressRow[]>([]);
+  const [loading, setLoading] = useState(Boolean(courseId));
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!courseId) return;
+    const controller = new AbortController();
+    void fetch(`/api/elearning?kind=progress&courseId=${encodeURIComponent(courseId)}`, { signal: controller.signal })
+      .then(async (response) => {
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Course progress roster could not be loaded.");
+        if (!controller.signal.aborted) setRows(result.roster || []);
+      })
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Course progress roster could not be loaded.");
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [courseId]);
+
+  return (
+    <section className="staff-course-roster" aria-labelledby="staff-course-roster-heading">
+      <div className="course-outline-heading">
+        <div>
+          <h3 id="staff-course-roster-heading">Learning progress roster</h3>
+          <p className="sub">Progress, chapter counts, outstanding required work and last activity come from saved enrollment records.</p>
+        </div>
+      </div>
+      {!courseId ? <p className="sub">Choose a course in the filter above to view its learner progress.</p>
+        : error ? <p role="alert" className="alert err">{error}</p>
+          : loading ? <p role="status">Loading progress roster…</p>
+            : !rows.length ? <EmptyState message="No active course enrollments to report." />
+              : (
+                <div className="stack">
+                  {rows.map((row) => (
+                    <details className="staff-progress-row" key={row.enrollmentId}>
+                      <summary>
+                        <div>
+                          <strong>{row.learner ? fullName(row.learner) : "Learner"}</strong>
+                          <small>{row.learner?.admissionNo || ""} · {row.completedChapters}/{row.totalChapters} chapters · {row.remainingRequiredItems} required items remaining</small>
+                        </div>
+                        <div className="staff-progress-summary">
+                          <span>{row.progress.completed}/{row.progress.total} · {row.progress.percent}%</span>
+                          <div className="progress"><i style={{ width: `${row.progress.percent}%` }} /></div>
+                        </div>
+                        <small>Last activity: {row.lastActivityAt ? prettyDate(row.lastActivityAt) : "—"}</small>
+                      </summary>
+                      <div className="staff-progress-chapters">
+                        {row.chapters.map((chapter) => (
+                          <div className="staff-progress-chapter" key={chapter.id}>
+                            <span>{chapter.title}</span>
+                            <strong>{chapter.progress.completed}/{chapter.progress.total} ({chapter.progress.percent}%)</strong>
+                            <div className="progress"><i style={{ width: `${chapter.progress.percent}%` }} /></div>
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              )}
+    </section>
   );
 }
 

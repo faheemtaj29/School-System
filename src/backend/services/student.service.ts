@@ -20,7 +20,7 @@ type HistoryActor = { name?: string };
 
 async function placementSnapshot(
   student: {
-    classId: string | Types.ObjectId;
+    classId?: string | Types.ObjectId | null;
     admissionNo: string;
     firstName: string;
     lastName?: string;
@@ -29,13 +29,13 @@ async function placementSnapshot(
     status?: string;
   }
 ) {
-  const classId = String(student.classId);
-  const cls = await ClassModel.findById(classId).select("name section academicYear").lean();
+  const classId = student.classId ? String(student.classId) : "";
+  const cls = classId ? await ClassModel.findById(classId).select("name section academicYear").lean() : null;
   return {
     admissionNo: student.admissionNo,
     studentName: `${student.firstName} ${student.lastName || ""}`.trim(),
     classId,
-    classLabel: cls ? `${cls.name}${cls.section ? `-${cls.section}` : ""} · ${cls.academicYear}` : classId,
+    classLabel: cls ? `${cls.name}${cls.section ? `-${cls.section}` : ""} · ${cls.academicYear}` : classId || "External learner",
     rollNumber: student.rollNumber || "",
     branchCode: student.branchCode || "",
     status: student.status || "active",
@@ -122,6 +122,7 @@ export const studentService = {
     if (!Types.ObjectId.isValid(id)) throw new ServiceError("VALIDATION", "Invalid student ID", 400);
     const existing = await Student.findById(id).lean();
     if (!existing) throw new ServiceError("NOT_FOUND", "Student not found", 404);
+    if (!existing.classId || existing.learnerType === "external") throw new ServiceError("VALIDATION", "External learners do not use school class lifecycle actions", 400);
     const expected = input.action === "strike-off" ? "active" : "inactive";
     const status = input.action === "strike-off" ? "inactive" : "active";
     if (existing.status !== expected) throw new ServiceError("CONFLICT", `Only ${expected} students can use this action`, 409);
@@ -142,7 +143,7 @@ export const studentService = {
   },
   async list(classId?: string | null, branchCode?: string | null) {
     await dbConnect();
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { learnerType: { $ne: "external" } };
     if (classId) filter.classId = classId;
     if (branchCode) filter.branchCode = branchCode.toUpperCase();
     return Student.find(filter).populate(populate).sort({ firstName: 1 }).lean();

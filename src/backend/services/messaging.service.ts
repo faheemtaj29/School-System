@@ -308,7 +308,7 @@ export const messagingService = {
     } else {
       const text = (input.text || "").trim();
       if (text.length < 3) throw new ServiceError("VALIDATION", "Write the message", 400);
-      const students = await Student.find({ status: "active", ...(classIds.length ? { classId: { $in: classIds } } : {}) })
+      const students = await Student.find({ status: "active", learnerType: { $ne: "external" }, ...(classIds.length ? { classId: { $in: classIds } } : {}) })
         .populate("classId", "name section")
         .sort({ firstName: 1 })
         .lean();

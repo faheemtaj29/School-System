@@ -371,6 +371,21 @@ export const noticeSchema = z.object({
 });
 
 /** Distance learning */
+const courseItemSchema = z.object({
+  id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
+  type: z.enum(["video", "pdf", "note", "quiz", "assignment", "project"]),
+  title: z.string().trim().min(1).max(200),
+  required: z.boolean().default(true),
+  url: z.string().max(2000).optional(),
+  content: z.string().max(12000).optional(),
+  lectureId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  materialId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  quizId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  homeworkId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+  videoRequiredPercent: z.coerce.number().min(1).max(100).default(90),
+  videoDurationSeconds: z.coerce.number().int().min(1).optional(),
+});
+
 export const courseSchema = z.object({
   code: z.string().min(1),
   title: z.string().min(1),
@@ -385,20 +400,62 @@ export const courseSchema = z.object({
   endDate: z.string().optional().nullable(),
   status: z.enum(["draft", "open", "ongoing", "closed"]).default("open"),
   liveLink: z.string().optional(),
+  thumbnail: z.string().max(2000).optional(),
   branchCode: z.string().optional(),
+  audience: z.enum(["school", "external", "both"]).default("school"),
+  credentialType: z.enum(["none", "certificate", "diploma"]).default("none"),
+  minimumProgressPercent: z.coerce.number().min(0).max(100).default(100),
+  assignmentRule: z.enum(["submission", "grading"]).default("grading"),
+  issuerRoles: z.array(z.enum(["admin", "teacher"])).default(["admin"]),
   outline: z
     .array(
       z.object({
+        id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
         week: z.coerce.number().min(1),
         title: z.string().min(1),
         type: z.enum(["lecture", "lab", "project", "assessment"]).default("lecture"),
         description: z.string().optional(),
         deliverable: z.string().optional(),
+        topics: z.array(z.object({
+          id: z.string().regex(/^[A-Za-z0-9_-]{1,80}$/).optional(),
+          title: z.string().trim().min(1).max(200),
+          items: z.array(courseItemSchema).max(100).optional().default([]),
+        })).max(100).optional().default([]),
       })
     )
     .optional()
     .default([]),
 });
+
+export const externalLearnerSchema = z.object({
+firstName: z.string().trim().min(1).max(100),
+lastName: z.string().trim().max(100).default(""),
+email: z.string().email(),
+phone: z.string().trim().max(40).optional(),
+branchCode: z.string().trim().max(20).optional(),
+});
+
+export const courseProgressActionSchema = z.discriminatedUnion("action", [
+z.object({
+  action: z.literal("open"),
+  enrollmentId: z.string().regex(/^[a-f\d]{24}$/i),
+  topicId: z.string().max(80).optional(),
+  itemId: z.string().max(80).optional(),
+}),
+z.object({
+  action: z.literal("complete-reading"),
+  enrollmentId: z.string().regex(/^[a-f\d]{24}$/i),
+  itemId: z.string().min(1).max(80),
+}),
+z.object({
+  action: z.literal("video-progress"),
+  enrollmentId: z.string().regex(/^[a-f\d]{24}$/i),
+  topicId: z.string().max(80).optional(),
+  itemId: z.string().min(1).max(80),
+  positionSeconds: z.coerce.number().min(0).max(86400),
+  durationSeconds: z.coerce.number().min(1).max(86400),
+}),
+]);
 
 export const lectureSchema = z.object({
   courseId: z.string().min(1),
@@ -442,6 +499,7 @@ export const enrollmentSchema = z.object({
 export const diplomaSchema = z.object({
   studentId: z.string().min(1),
   courseId: z.string().min(1),
+  credentialType: z.enum(["certificate", "diploma"]).optional(),
   title: z.string().min(1),
   diplomaNo: z.string().min(1),
   issueDate: z.string().optional(),

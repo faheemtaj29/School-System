@@ -2,7 +2,12 @@
  * Distance learning business logic (courses, lectures, enrollments, diplomas).
  */
 import { dbConnect } from "@/backend/config/database";
-import { Course, Lecture, Enrollment, Diploma, Quiz, QuizAttempt, Material, Question, Syllabus, type ISyllabusUnit } from "@/backend/models/ELearning";
+import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
+import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
+import { Course, Lecture, Enrollment, Diploma, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type ISyllabusUnit } from "@/backend/models/ELearning";
+import { Student } from "@/backend/models/Student";
+import { Homework, HomeworkSubmission } from "@/backend/models/Homework";
+import { randomUUID } from "node:crypto";
 import { unlink } from "fs/promises";
 import path from "path";
 import { Fee } from "@/backend/models/Fee";
@@ -12,7 +17,7 @@ import { accountingService } from "@/backend/services/accounting.service";
 import { resolveChildren, resolveStudent, resolveTeacher } from "@/backend/lib/portal";
 import { letterhead } from "@/backend/lib/letterhead";
 import type { z } from "zod";
-import { Types, isValidObjectId } from "mongoose";
+import { Types, isValidObjectId, type HydratedDocument } from "mongoose";
 import type {
   courseSchema,
   lectureSchema,
@@ -47,8 +52,159 @@ type EnrollmentInput = z.infer<typeof enrollmentSchema>;
 type DiplomaInput = z.infer<typeof diplomaSchema>;
 type QuizInput = z.infer<typeof quizSchema>;
 type QuizAttemptInput = z.infer<typeof quizAttemptSchema>;
+type CourseOutline = NonNullable<CourseInput["outline"]>;
 
-/** Post distance-learning fees to Accounting + optional Fee voucher. */
+function stableId() {
+  return randomUUID().replace(/-/g, "");
+}
+
+function normalizeOutline(outline: CourseOutline, previous: CourseOutline = []): CourseOutline {
+  return outline.map((chapter, chapterIndex) => {
+    const oldChapter = previous.find((item) => item.id && item.id === chapter.id) || previous[chapterIndex];
+    const chapterId = chapter.id || oldChapter?.id || stableId();
+    const topics = (chapter.topics || []).map((topic, topicIndex) => {
+      const oldTopic = oldChapter?.topics?.find((item) => item.id && item.id === topic.id) || oldChapter?.topics?.[topicIndex];
+      const topicId = topic.id || oldTopic?.id || stableId();
+      const items = (topic.items || []).map((item, itemIndex) => {
+        const oldItem = oldTopic?.items?.find((entry) => entry.id && entry.id === item.id) || oldTopic?.items?.[itemIndex];
+        return { ...item, id: item.id || oldItem?.id || stableId() };
+      });
+      return { ...topic, id: topicId, items };
+    });
+    return { ...chapter, id: chapterId, topics };
+  });
+}
+
+function assertUniqueOutlineIds(outline: CourseOutline) {
+  const ids = new Set<string>();
+  const add = (id?: string) => {
+    if (!id) throw new ServiceError("VALIDATION", "Every chapter, topic, and learning item needs a stable ID", 400);
+    if (ids.has(id)) throw new ServiceError("VALIDATION", `Duplicate course outline ID: ${id}`, 400);
+    ids.add(id);
+  };
+  for (const chapter of outline) {
+    add(chapter.id);
+    for (const topic of chapter.topics || []) {
+      add(topic.id);
+      for (const item of topic.items || []) add(item.id);
+    }
+  }
+}
+
+async function validateOutlineReferences(courseId: string | null, outline: CourseOutline) {
+  for (const chapter of outline) {
+    for (const topic of chapter.topics || []) {
+      for (const item of topic.items || []) {
+        if (item.type === "video") {
+          if (item.lectureId) {
+            const lecture = await Lecture.findOne({ _id: item.lectureId, courseId, type: "recorded", status: { $ne: "cancelled" } })
+              .select("durationMin recordingUrl")
+              .lean();
+            if (!lecture?.recordingUrl) throw new ServiceError("VALIDATION", `Video "${item.title}" must use a recorded lecture from this course`, 400);
+            item.videoDurationSeconds = item.videoDurationSeconds || Math.max(1, lecture.durationMin * 60);
+            item.url = item.url || lecture.recordingUrl;
+          }
+          if (!item.url && !item.lectureId) throw new ServiceError("VALIDATION", `Add a video URL or lecture to "${item.title}"`, 400);
+          if (!item.videoDurationSeconds) throw new ServiceError("VALIDATION", `Set a video duration for "${item.title}"`, 400);
+        }
+        if (item.type === "pdf" && !item.url && !item.materialId) {
+          throw new ServiceError("VALIDATION", `Add a PDF link or study material to "${item.title}"`, 400);
+        }
+        if (item.type === "quiz" && !item.quizId) {
+          throw new ServiceError("VALIDATION", `Link a quiz to "${item.title}"`, 400);
+        }
+        if ((item.type === "assignment" || item.type === "project") && !item.homeworkId) {
+          throw new ServiceError("VALIDATION", `Link a Homework task to "${item.title}"`, 400);
+        }
+        if (item.materialId) {
+          const material = await Material.findOne({ _id: item.materialId, courseId }).select("url").lean();
+          if (!material) throw new ServiceError("VALIDATION", `Study material for "${item.title}" is outside this course`, 400);
+          item.url = item.url || material.url;
+        }
+        if (item.quizId && !(await Quiz.exists({ _id: item.quizId, courseId }))) {
+          throw new ServiceError("VALIDATION", `Quiz for "${item.title}" is outside this course`, 400);
+        }
+        if (item.homeworkId && !(await Homework.exists({ _id: item.homeworkId, courseId }))) {
+          throw new ServiceError("VALIDATION", `Homework task for "${item.title}" is outside this course`, 400);
+        }
+      }
+    }
+  }
+}
+
+async function computeEnrollmentProgress(enrollment: HydratedDocument<IEnrollment>) {
+  const course = await Course.findById(enrollment.courseId).lean();
+  if (!course) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+  const chapters = (course.outline || []) as unknown as LearningChapter[];
+  const allItems = chapters.flatMap((chapter) => (chapter.topics || []).flatMap((topic) => topic.items || []));
+  const progressRecord = await CourseProgress.findOne({ enrollmentId: enrollment._id }).lean();
+  const quizIds = [...new Set(allItems.flatMap((item) => item.quizId ? [String(item.quizId)] : []))];
+  const homeworkIds = [...new Set(allItems.flatMap((item) => item.homeworkId ? [String(item.homeworkId)] : []))];
+  const attempts = quizIds.length
+    ? await QuizAttempt.find({ studentId: enrollment.studentId, quizId: { $in: quizIds } })
+      .select("quizId passed status")
+      .lean<{ quizId: unknown; passed: boolean; status: string }[]>()
+    : [];
+  const submissions = homeworkIds.length
+    ? await HomeworkSubmission.find({ studentId: enrollment.studentId, homeworkId: { $in: homeworkIds } })
+      .select("homeworkId status")
+      .lean<{ homeworkId: unknown; status: "submitted" | "late" | "graded" }[]>()
+    : [];
+  const videos = (progressRecord?.videos || []) as { itemId: string; positionSeconds: number; durationSeconds: number; watchedSeconds: number }[];
+  const videoPercentByItemId = new Map<string, number>(videos.map((video) => [
+    video.itemId,
+    video.durationSeconds > 0 ? Math.min(100, Math.round((video.watchedSeconds / video.durationSeconds) * 100)) : 0,
+  ]));
+  const facts: CourseProgressFacts = {
+    completedItemIds: new Set<string>(progressRecord?.completedItemIds || []),
+    openedItemIds: new Set<string>(progressRecord?.lastItemId ? [progressRecord.lastItemId] : []),
+    videoPercentByItemId,
+    passedQuizIds: new Set<string>(attempts.filter((attempt) => attempt.passed && attempt.status === "submitted").map((attempt) => String(attempt.quizId))),
+    attemptedQuizIds: new Set<string>(attempts.map((attempt) => String(attempt.quizId))),
+    homeworkStatusById: new Map<string, "submitted" | "late" | "graded">(submissions.map((submission) => [String(submission.homeworkId), submission.status])),
+    assignmentRule: course.assignmentRule || "grading",
+  };
+  const progress = calculateCourseProgress(
+    chapters,
+    facts,
+    course.credentialType || "none",
+    course.minimumProgressPercent ?? 100,
+  );
+  const studentId = enrollment.populated("studentId")
+    ? String((enrollment.studentId as unknown as { _id: unknown })._id)
+    : String(enrollment.studentId);
+  const hasStructuredItems = allItems.length > 0;
+  if (hasStructuredItems) {
+    enrollment.progress = progress.progress.percent;
+    enrollment.status = progress.progress.percent === 100 ? "completed" : "active";
+    await enrollment.save();
+  }
+  const lastActivityAt = progressRecord?.lastActivityAt || enrollment.updatedAt;
+  return {
+    enrollmentId: String(enrollment._id),
+    courseId: String(course._id),
+    studentId,
+    courseTitle: course.title,
+    progress: progress.progress,
+    completedChapters: progress.completedChapters,
+    totalChapters: chapters.length,
+    remainingRequiredItems: progress.remainingRequiredItems,
+    nextRequiredItem: progress.nextRequiredItem,
+    chapters: progress.chapters,
+    credential: progress.credential,
+    lastTopicId: progressRecord?.lastTopicId || null,
+    lastItemId: progressRecord?.lastItemId || null,
+    lastActivityAt,
+    videos: videos.map((video) => ({
+      itemId: video.itemId,
+      positionSeconds: video.positionSeconds,
+      durationSeconds: video.durationSeconds,
+      watchedSeconds: video.watchedSeconds,
+    })),
+  };
+}
+
+/** Post paid distance-learning fees to Accounting and keep the student fee voucher in sync. */
 async function syncEnrollmentFinance(
   enrollment: {
     _id: { toString(): string };
@@ -62,28 +218,27 @@ async function syncEnrollmentFinance(
   const paid = enrollment.feePaid || 0;
   const title = `Distance: ${course?.code || "COURSE"} — ${course?.title || "Enrollment"}`;
 
-  if (paid <= 0) {
+  if (paid > 0) {
+    await accountingService.upsertLinked({
+      type: "income",
+      category: "Distance Learning",
+      title,
+      amount: paid,
+      date: new Date(),
+      method: "online",
+      reference: `EL-${id.slice(-6).toUpperCase()}`,
+      notes: "Auto-posted from distance enrollment",
+      branchCode: course?.branchCode,
+      sourceType: "elearning",
+      sourceId: id,
+    });
+  } else {
     await accountingService.removeBySource("elearning", id);
-    return;
   }
 
-  await accountingService.upsertLinked({
-    type: "income",
-    category: "Distance Learning",
-    title,
-    amount: paid,
-    date: new Date(),
-    method: "online",
-    reference: `EL-${id.slice(-6).toUpperCase()}`,
-    notes: "Auto-posted from distance enrollment",
-    branchCode: course?.branchCode,
-    sourceType: "elearning",
-    sourceId: id,
-  });
-
-  /** Keep a student fee voucher in sync (linked by notes tag). */
   const existing = await Fee.findOne({ notes: `EL-${id}` });
   const courseFee = course?.fee ?? paid;
+  if (courseFee <= 0 && !existing) return;
   const feePayload = {
     studentId: enrollment.studentId,
     title,
@@ -95,7 +250,7 @@ async function syncEnrollmentFinance(
       | "pending",
     paidAmount: paid,
     paymentDate: paid > 0 ? new Date() : undefined,
-    method: "online" as const,
+    method: paid > 0 ? "online" as const : undefined,
     notes: `EL-${id}`,
     branchCode: course?.branchCode,
   };
@@ -211,20 +366,68 @@ export const elearningService = {
       .lean();
   },
 
+  async listExternalLearners() {
+    await dbConnect();
+    return Student.find({ learnerType: "external" })
+      .select("admissionNo firstName lastName email phone status branchCode user createdAt")
+      .sort({ firstName: 1, lastName: 1 })
+      .lean();
+  },
+
+  async createExternalLearner(data: { firstName: string; lastName: string; email: string; phone?: string; branchCode?: string }) {
+    await dbConnect();
+    const email = data.email.trim().toLowerCase();
+    if (await Student.exists({ email })) {
+      throw new ServiceError("CONFLICT", "A learner profile already uses this email", 409);
+    }
+    let admissionNo = "";
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      admissionNo = `EXT-${randomUUID().replace(/-/g, "").slice(0, 10).toUpperCase()}`;
+      if (!await Student.exists({ admissionNo })) break;
+      admissionNo = "";
+    }
+    if (!admissionNo) throw new ServiceError("CONFLICT", "Could not allocate an external learner ID. Retry.", 409);
+    try {
+      return await Student.create({
+        admissionNo,
+        firstName: data.firstName.trim(),
+        lastName: data.lastName.trim(),
+        email,
+        phone: data.phone?.trim() || undefined,
+        branchCode: data.branchCode?.trim().toUpperCase() || undefined,
+        learnerType: "external",
+        status: "active",
+      });
+    } catch (error) {
+      if ((error as { code?: number })?.code === 11000) {
+        throw new ServiceError("CONFLICT", "An external learner profile already uses this email or ID", 409);
+      }
+      throw error;
+    }
+  },
+
   async createCourse(data: CourseInput) {
     await dbConnect();
+    const outline = normalizeOutline(data.outline);
+    assertUniqueOutlineIds(outline);
+    await validateOutlineReferences(null, outline);
     return Course.create({
       ...data,
       branchCode: data.branchCode ? data.branchCode.toUpperCase() : undefined,
       teacherId: data.teacherId || undefined,
       startDate: parseOptionalDate(data.startDate ?? undefined),
       endDate: parseOptionalDate(data.endDate ?? undefined),
-      outline: data.outline || [],
+      outline,
     });
   },
 
   async updateCourse(id: string, data: CourseInput) {
     await dbConnect();
+    const existing = await Course.findById(id).select("outline").lean();
+    if (!existing) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+    const outline = normalizeOutline(data.outline, existing.outline as CourseOutline);
+    assertUniqueOutlineIds(outline);
+    await validateOutlineReferences(id, outline);
     const item = await Course.findByIdAndUpdate(
       id,
       {
@@ -233,7 +436,7 @@ export const elearningService = {
         teacherId: data.teacherId || null,
         startDate: parseOptionalDate(data.startDate ?? undefined),
         endDate: parseOptionalDate(data.endDate ?? undefined),
-        outline: data.outline || [],
+        outline,
       },
       { new: true }
     ).populate("teacherId", "firstName lastName employeeId");
@@ -250,6 +453,7 @@ export const elearningService = {
     for (const template of PROJECT_COURSE_TEMPLATES) {
       const existing = await Course.findOne({ code: template.code });
       if (existing) {
+        const outline = normalizeOutline(template.outline as CourseOutline, existing.outline as CourseOutline);
         await Course.findByIdAndUpdate(existing._id, {
           title: template.title,
           description: template.description,
@@ -258,13 +462,14 @@ export const elearningService = {
           durationWeeks: template.durationWeeks,
           fee: template.fee,
           maxSeats: template.maxSeats,
-          outline: template.outline,
+          outline,
           status: existing.status === "draft" ? "open" : existing.status,
         });
         updated += 1;
       } else {
         await Course.create({
           ...template,
+          outline: normalizeOutline(template.outline as CourseOutline),
           status: "open",
         });
         created += 1;
@@ -293,7 +498,15 @@ export const elearningService = {
       .populate("teacherId", "firstName lastName")
       .sort({ startDate: 1, createdAt: -1 })
       .lean();
-    const ids = courses.map((c) => c._id);
+    const learnerIds = studentId ? (Array.isArray(studentId) ? studentId : [studentId]) : [];
+    const learnerTypes = learnerIds.length
+      ? await Student.find({ _id: { $in: learnerIds } }).select("_id learnerType").lean()
+      : [];
+    const audiences = new Set(learnerTypes.map((student) => student.learnerType === "external" ? "external" : "school"));
+    const visibleCourses = learnerIds.length
+      ? courses.filter((course) => audiences.has(course.audience === "external" ? "external" : "school") || course.audience === "both")
+      : courses;
+    const ids = visibleCourses.map((c) => c._id);
     const [seats, lectures, materials, mine] = await Promise.all([
       Enrollment.aggregate<{ _id: unknown; n: number }>([
         { $match: { courseId: { $in: ids }, status: { $in: ["pending", "active"] } } },
@@ -304,7 +517,7 @@ export const elearningService = {
       studentId ? Enrollment.find({ studentId: { $in: Array.isArray(studentId) ? studentId : [studentId] }, courseId: { $in: ids } }).select("courseId status").lean() : Promise.resolve([]),
     ]);
     const n = (list: { _id: unknown; n: number }[], id: unknown) => list.find((x) => String(x._id) === String(id))?.n || 0;
-    return courses.map((c) => {
+    return visibleCourses.map((c) => {
       const t = c.teacherId as unknown as { firstName?: string; lastName?: string } | null;
       return {
         _id: String(c._id),
@@ -330,9 +543,17 @@ export const elearningService = {
   /** A student joins a course: free courses start at once; paid ones wait for the office (fee). */
   async selfEnroll(studentId: string, courseId: string) {
     await dbConnect();
-    const course = await Course.findById(courseId).select("status fee title").lean();
+    const [course, student] = await Promise.all([
+      Course.findById(courseId).select("status fee title audience").lean(),
+      Student.findById(studentId).select("status learnerType").lean(),
+    ]);
     if (!course || !["open", "ongoing"].includes(course.status)) {
       throw new ServiceError("VALIDATION", "This course is not open for joining", 400);
+    }
+    if (!student || student.status !== "active") throw new ServiceError("FORBIDDEN", "An active learner profile is required to join this course", 403);
+    const learnerType = student.learnerType === "external" ? "external" : "school";
+    if (course.audience !== "both" && course.audience !== learnerType) {
+      throw new ServiceError("FORBIDDEN", "This course is not open to this learner type", 403);
     }
     const existing = await Enrollment.findOne({ studentId, courseId }).lean();
     if (existing && existing.status !== "dropped") {
@@ -474,16 +695,24 @@ export const elearningService = {
       filter.courseId = courseId || { $in: courseIds };
     }
     return Enrollment.find(filter)
-      .populate("courseId", "code title fee level mode branchCode")
-      .populate("studentId", "firstName lastName admissionNo")
+      .populate("courseId", "code title fee level mode branchCode thumbnail")
+      .populate("studentId", "firstName lastName admissionNo learnerType")
       .sort({ enrolledAt: -1 })
       .lean();
   },
 
   async enroll(data: EnrollmentInput) {
     await dbConnect();
-    const course = await Course.findById(data.courseId);
+    const [course, student] = await Promise.all([
+      Course.findById(data.courseId),
+      Student.findById(data.studentId).select("learnerType status"),
+    ]);
     if (!course) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+    if (!student || student.status !== "active") throw new ServiceError("VALIDATION", "Choose an active learner", 400);
+    const learnerType = student.learnerType === "external" ? "external" : "school";
+    if (course.audience !== "both" && course.audience !== learnerType) {
+      throw new ServiceError("VALIDATION", "This course is not open to the selected learner type", 400);
+    }
     const count = await Enrollment.countDocuments({
       courseId: data.courseId,
       status: { $in: ["pending", "active"] },
@@ -537,6 +766,11 @@ export const elearningService = {
     if (!enrollment) {
       throw new ServiceError("NOT_FOUND", "Enrollment not found", 404);
     }
+    const course = await Course.findById(enrollment.courseId).select("outline").lean();
+    const courseChapters = (course?.outline || []) as unknown as LearningChapter[];
+    if (courseChapters.some((chapter) => (chapter.topics || []).some((topic) => (topic.items || []).length))) {
+      throw new ServiceError("VALIDATION", "This course uses topic completion rules. Use the My Course player to update progress.", 400);
+    }
     const lecture = await Lecture.findOne({
       _id: lectureId,
       courseId: enrollment.courseId,
@@ -583,6 +817,122 @@ export const elearningService = {
     enrollment.status = progress === 100 ? "completed" : "active";
     await enrollment.save();
     return enrollment.populate("courseId", "code title fee level mode branchCode");
+  },
+
+  async getCourseProgress(enrollmentId: string, scope?: { teacherId?: string; studentIds?: string[] }) {
+    await dbConnect();
+    const enrollment = await Enrollment.findById(enrollmentId);
+    if (!enrollment || !["active", "completed"].includes(enrollment.status)) {
+      throw new ServiceError("NOT_FOUND", "Active course enrollment not found", 404);
+    }
+    if (scope?.studentIds && !scope.studentIds.includes(String(enrollment.studentId))) {
+      throw new ServiceError("NOT_FOUND", "Course enrollment not found", 404);
+    }
+    if (scope?.teacherId && !await Course.exists({ _id: enrollment.courseId, teacherId: scope.teacherId })) {
+      throw new ServiceError("FORBIDDEN", "This course is outside your assigned courses", 403);
+    }
+    return computeEnrollmentProgress(enrollment);
+  },
+
+  async listCourseProgress(courseId: string, scope?: { teacherId?: string }) {
+    await dbConnect();
+    const course = await Course.findById(courseId).select("teacherId").lean();
+    if (!course) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+    if (scope?.teacherId && String(course.teacherId || "") !== scope.teacherId) {
+      throw new ServiceError("FORBIDDEN", "This course is outside your assigned courses", 403);
+    }
+    const enrollments = await Enrollment.find({ courseId, status: { $in: ["active", "completed"] } })
+      .populate("studentId", "firstName lastName admissionNo learnerType")
+      .sort({ enrolledAt: 1 })
+      .exec();
+    return Promise.all(enrollments.map(async (enrollment) => {
+      const progress = await computeEnrollmentProgress(enrollment);
+      return {
+        ...progress,
+        learner: enrollment.studentId,
+        status: enrollment.status,
+        enrolledAt: enrollment.enrolledAt,
+      };
+    }));
+  },
+
+  async updateCourseProgress(
+    enrollmentId: string,
+    studentId: string,
+    action: "open" | "complete-reading" | "video-progress",
+    data: { topicId?: string; itemId?: string; positionSeconds?: number; durationSeconds?: number },
+  ) {
+    await dbConnect();
+    const enrollment = await Enrollment.findOne({
+      _id: enrollmentId,
+      studentId,
+      status: { $in: ["active", "completed"] },
+    });
+    if (!enrollment) throw new ServiceError("NOT_FOUND", "Active course enrollment not found", 404);
+    const course = await Course.findById(enrollment.courseId);
+    if (!course) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+    const chapters = (course.outline || []) as unknown as LearningChapter[];
+    const location = chapters.flatMap((chapter) => (chapter.topics || []).map((topic) => ({
+      topic,
+      items: topic.items || [],
+    }))).find(({ topic, items }) =>
+      (!data.topicId || topic.id === data.topicId) &&
+      (!data.itemId || items.some((item) => item.id === data.itemId))
+    );
+    if (data.topicId && !location) throw new ServiceError("NOT_FOUND", "Topic is not part of this course", 404);
+    const item = data.itemId ? location?.items.find((entry) => entry.id === data.itemId) : undefined;
+    if (data.itemId && !item) throw new ServiceError("NOT_FOUND", "Learning item is not part of this course", 404);
+    const now = new Date();
+    const progressRecord = await CourseProgress.findOneAndUpdate(
+      { enrollmentId: enrollment._id },
+      {
+        $setOnInsert: { courseId: enrollment.courseId, studentId: enrollment.studentId, completedItemIds: [], videos: [] },
+        $set: { lastActivityAt: now, ...(data.topicId ? { lastTopicId: data.topicId } : {}), ...(data.itemId ? { lastItemId: data.itemId } : {}) },
+      },
+      { new: true, upsert: true, setDefaultsOnInsert: true },
+    );
+    if (action === "complete-reading") {
+      if (!item || (item.type !== "pdf" && item.type !== "note")) {
+        throw new ServiceError("VALIDATION", "Only a PDF or note can be marked as read", 400);
+      }
+      await CourseProgress.updateOne(
+        { _id: progressRecord._id },
+        { $addToSet: { completedItemIds: item.id }, $set: { lastActivityAt: now } },
+      );
+    }
+    if (action === "video-progress") {
+      if (!item || item.type !== "video" || !item.videoDurationSeconds) {
+        throw new ServiceError("VALIDATION", "This item is not a trackable video", 400);
+      }
+      const expectedDuration = item.videoDurationSeconds;
+      const reportedDuration = data.durationSeconds || 0;
+      if (Math.abs(reportedDuration - expectedDuration) > Math.max(5, expectedDuration * 0.05)) {
+        throw new ServiceError("VALIDATION", "The video duration does not match the published course item", 400);
+      }
+      const currentVideos = progressRecord.videos as ICourseVideoProgress[];
+      const previous = currentVideos.find((video) => video.itemId === item.id);
+      const elapsed = previous?.lastSampleAt
+        ? (now.getTime() - new Date(previous.lastSampleAt).getTime()) / 1000
+        : 0;
+      const advanced = (data.positionSeconds || 0) - (previous?.positionSeconds || 0);
+      const watchedDelta = elapsed > 0 && elapsed <= 30 && advanced > 0 && advanced <= elapsed * 1.5 + 2
+        ? Math.min(elapsed, advanced)
+        : 0;
+      const nextVideo = {
+        itemId: item.id || "",
+        positionSeconds: Math.min(expectedDuration, data.positionSeconds || 0),
+        durationSeconds: expectedDuration,
+        watchedSeconds: Math.min(expectedDuration, (previous?.watchedSeconds || 0) + watchedDelta),
+        lastSampleAt: now,
+      };
+      progressRecord.videos = [
+        ...currentVideos.filter((video) => video.itemId !== item.id),
+        nextVideo,
+      ];
+      progressRecord.lastActivityAt = now;
+      await progressRecord.save();
+    }
+    return computeEnrollmentProgress(enrollment);
   },
 
   async removeEnrollment(id: string) {
@@ -667,29 +1017,73 @@ export const elearningService = {
    * A diploma certifies a finished course: the student must be enrolled in it and have
    * completed it, and a course earns one diploma per student.
    */
-  async issueDiploma(data: DiplomaInput) {
+  async issueDiploma(
+    data: DiplomaInput,
+    issuer: { issuerRole: string; teacherId?: string } = { issuerRole: "admin" },
+  ) {
     await dbConnect();
+    let enrollmentId: string | undefined;
+    let credentialType: "certificate" | "diploma" = data.credentialType || "diploma";
     if (data.status !== "revoked") {
-      const enrollment = await Enrollment.findOne({ courseId: data.courseId, studentId: data.studentId })
-        .select("status progress")
-        .lean<{ status?: string; progress?: number }>();
+      const enrollment = await Enrollment.findOne({ courseId: data.courseId, studentId: data.studentId });
       if (!enrollment) {
         throw new ServiceError("VALIDATION", "This student is not enrolled in the course, so a diploma cannot be issued", 400);
       }
-      if (enrollment.status !== "completed" && (enrollment.progress || 0) < 100) {
-        throw new ServiceError(
-          "VALIDATION",
-          `The course is not completed yet (${enrollment.progress || 0}% done). Mark the enrollment completed before issuing a diploma`,
-          400
-        );
+      if (!["active", "completed"].includes(enrollment.status)) {
+        throw new ServiceError("VALIDATION", "The learner's enrollment must be active before issuing a credential", 400);
       }
-      const already = await Diploma.exists({ courseId: data.courseId, studentId: data.studentId, status: "issued" });
-      if (already) throw new ServiceError("CONFLICT", "A diploma for this course has already been issued to this student", 409);
+      const course = await Course.findById(data.courseId);
+      if (!course) throw new ServiceError("NOT_FOUND", "Course not found", 404);
+      if (course.credentialType !== "none") {
+        credentialType = course.credentialType;
+        if (data.credentialType && data.credentialType !== credentialType) {
+          throw new ServiceError("VALIDATION", "The requested credential type does not match this course", 400);
+        }
+        if (!course.issuerRoles.includes(issuer.issuerRole as "admin" | "teacher")) {
+          throw new ServiceError("FORBIDDEN", "Your role is not permitted to issue this course credential", 403);
+        }
+        if (issuer.issuerRole === "teacher" && (!issuer.teacherId || String(course.teacherId || "") !== issuer.teacherId)) {
+          throw new ServiceError("FORBIDDEN", "Only the assigned course teacher can issue this credential", 403);
+        }
+        const progress = await computeEnrollmentProgress(enrollment);
+        if (!progress.credential.eligible) {
+          throw new ServiceError("VALIDATION", `Credential is not eligible: ${progress.credential.remaining.join(" ")}`, 400);
+        }
+        enrollmentId = String(enrollment._id);
+        const already = await Diploma.exists({ enrollmentId, credentialType, status: "issued" });
+        if (already) throw new ServiceError("CONFLICT", "This credential has already been issued for the enrollment", 409);
+      } else {
+        const courseChapters = (course.outline || []) as unknown as LearningChapter[];
+        const hasStructuredItems = courseChapters.some((chapter) =>
+          (chapter.topics || []).some((topic) => (topic.items || []).length > 0),
+        );
+        if (hasStructuredItems) {
+          throw new ServiceError("VALIDATION", "This course does not have a credential configured", 400);
+        }
+        if (enrollment.status !== "completed" && (enrollment.progress || 0) < 100) {
+          throw new ServiceError(
+            "VALIDATION",
+            `The course is not completed yet (${enrollment.progress || 0}% done). Mark the enrollment completed before issuing a diploma`,
+            400
+          );
+        }
+        const already = await Diploma.exists({ courseId: data.courseId, studentId: data.studentId, status: "issued" });
+        if (already) throw new ServiceError("CONFLICT", "A diploma for this course has already been issued to this student", 409);
+      }
     }
-    return Diploma.create({
-      ...data,
-      issueDate: parseOptionalDate(data.issueDate) ?? new Date(),
-    });
+    try {
+      return await Diploma.create({
+        ...data,
+        enrollmentId,
+        credentialType,
+        issueDate: parseOptionalDate(data.issueDate) ?? new Date(),
+      });
+    } catch (error) {
+      if ((error as { code?: number })?.code === 11000) {
+        throw new ServiceError("CONFLICT", "This credential has already been issued for the enrollment", 409);
+      }
+      throw error;
+    }
   },
 
   async removeDiploma(id: string) {
@@ -897,7 +1291,6 @@ type ClassLite = { _id: unknown; name: string; section?: string; stage?: string;
 type SubjectLite = { _id: unknown; name: string; code?: string };
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const label = (c: { name?: string; section?: string }) => `${c.name || ""}${c.section ? `-${c.section}` : ""}`;
 
 /** Small seeded random generator so the same seed gives the same paper. */
 function rng(seed: number) {
@@ -1096,7 +1489,7 @@ export const academicService = {
       classId: String(cls._id),
       subjectId: String(subject._id),
       academicYear: opts.year || academicYearNow(),
-      title: `${subject.name} — ${label(cls)}`,
+      title: `${subject.name} — ${formatAcademicClassLabel(cls)}`,
       totalWeeks: total,
       units: out,
       band,
@@ -1185,7 +1578,7 @@ export const academicService = {
       const units = s.units as ISyllabusUnit[];
       const done = units.filter((u) => u.status === "done").length;
       const due = units.filter((u) => u.weekTo <= weekNow).length;
-      return { id: String(s._id), className: label(s.classId as never), subject: (s.subjectId as { name?: string })?.name || "", done, total: units.length, due, behind: Math.max(0, due - done), current: units.find((u) => u.status !== "done")?.title || "Completed" };
+      return { id: String(s._id), className: formatAcademicClassLabel(s.classId), subject: (s.subjectId as { name?: string })?.name || "", done, total: units.length, due, behind: Math.max(0, due - done), current: units.find((u) => u.status !== "done")?.title || "Completed" };
     });
   },
 
@@ -1202,7 +1595,7 @@ export const academicService = {
     if (input.classId && input.subjectId) {
       const c = await load(input.classId, input.subjectId);
       ({ band, grade, family } = c);
-      className = label(c.cls);
+      className = formatAcademicClassLabel(c.cls);
       subjectName = c.subject.name;
     }
     const hit = searchKb(topic).find((h) => family === "general" || h.family === family) || searchKb(topic)[0];
@@ -1312,7 +1705,7 @@ export const academicService = {
     const realTotal = mcqs.length + shorts.length * shortMarks + longs.length * longMarks;
     return {
       school: s?.schoolName || "School",
-      className: label(cls),
+      className: formatAcademicClassLabel(cls),
       subject: subject.name,
       term: input.term || "Examination",
       minutes: input.minutes || (young ? 60 : band === "primary" ? 90 : 150),
@@ -1401,7 +1794,7 @@ export const academicService = {
       rows.push({ subjectId: String(s._id), subject: s.name, date: d.toISOString().slice(0, 10), day: d.toLocaleDateString("en-GB", { weekday: "long" }), startTime: input.startTime || "08:30", endTime: input.endTime || "11:00" });
       d.setDate(d.getDate() + gap);
     }
-    return { classId: String(cls._id), className: label(cls), rows };
+    return { classId: String(cls._id), className: formatAcademicClassLabel(cls), rows };
   },
 
   /** Put a drafted date sheet into the Exam Center (only fills subjects that have no date yet). */

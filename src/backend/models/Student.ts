@@ -11,7 +11,8 @@ export interface IStudent {
   gender?: "male" | "female" | "other";
   dateOfBirth?: Date;
   address?: string;
-  classId: Types.ObjectId;
+  classId?: Types.ObjectId;
+  learnerType: "school" | "external";
   rollNumber?: string;
   parentName?: string;
   parentPhone?: string;
@@ -65,7 +66,8 @@ const StudentSchema = new Schema<IStudent>(
     gender: { type: String, enum: ["male", "female", "other"] },
     dateOfBirth: Date,
     address: String,
-    classId: { type: Schema.Types.ObjectId, ref: "Class", required: true },
+    classId: { type: Schema.Types.ObjectId, ref: "Class" },
+    learnerType: { type: String, enum: ["school", "external"], default: "school", index: true },
     rollNumber: String,
     parentName: String,
     parentPhone: String,
@@ -101,6 +103,11 @@ const StudentSchema = new Schema<IStudent>(
     setupHistory: { type: [SetupRevisionSchema], select: false, default: undefined },
   },
   { timestamps: true }
+);
+
+StudentSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { learnerType: "external", email: { $type: "string" } }, name: "unique_external_learner_email" }
 );
 
 export const Student = models.Student || model<IStudent>("Student", StudentSchema);

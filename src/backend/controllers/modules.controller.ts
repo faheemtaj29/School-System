@@ -34,6 +34,8 @@ import {
   diplomaSchema,
   quizSchema,
   quizAttemptSchema,
+  externalLearnerSchema,
+  courseProgressActionSchema,
   siteContentSchema,
   admissionSchema,
   admissionStatusSchema,
@@ -859,7 +861,7 @@ export const reportsController = {
   },
 };
 
-type EKind = "course" | "catalogue" | "lecture" | "material" | "enrollment" | "diploma" | "quiz" | "quiz-attempt";
+type EKind = "course" | "catalogue" | "lecture" | "material" | "enrollment" | "diploma" | "quiz" | "quiz-attempt" | "progress" | "external-learner";
 
 function eKind(req: Request): EKind {
   const k = new URL(req.url).searchParams.get("kind") || "course";
@@ -870,7 +872,9 @@ function eKind(req: Request): EKind {
     k === "enrollment" ||
     k === "diploma" ||
     k === "quiz" ||
-    k === "quiz-attempt"
+    k === "quiz-attempt" ||
+    k === "progress" ||
+    k === "external-learner"
   )
     return k;
   return "course";
@@ -905,6 +909,7 @@ export const elearningController = {
       const kind = eKind(req);
       const courseId = new URL(req.url).searchParams.get("courseId");
       const quizId = new URL(req.url).searchParams.get("quizId");
+      const enrollmentId = new URL(req.url).searchParams.get("enrollmentId");
       const portal = await elearningService.scopeFor(session!);
       const scope =
         portal.role === "teacher" && portal.teacherId
@@ -937,6 +942,29 @@ export const elearningController = {
         });
       }
       const stats = await elearningService.stats(scope);
+      if (kind === "external-learner") {
+        if (session!.role !== "admin") return jsonError("Only admins can manage external learner profiles", 403);
+        return jsonOk({ learners: await elearningService.listExternalLearners() });
+      }
+      if (kind === "progress") {
+        if (enrollmentId) {
+          const progressScope = portal.role === "teacher" && portal.teacherId
+            ? { teacherId: portal.teacherId }
+            : portal.role === "student"
+              ? { studentIds: portal.studentIds }
+              : undefined;
+          return jsonOk({ progress: await elearningService.getCourseProgress(enrollmentId, progressScope) });
+        }
+        if (!courseId || (session!.role !== "admin" && session!.role !== "teacher")) {
+          return jsonError("Choose a course progress roster", 400);
+        }
+        return jsonOk({
+          roster: await elearningService.listCourseProgress(
+            courseId,
+            portal.role === "teacher" && portal.teacherId ? { teacherId: portal.teacherId } : undefined,
+          ),
+        });
+      }
       if (kind === "catalogue") {
         return jsonOk({ kind, stats, portal, catalogue: await elearningService.catalogue(portal.role === "student" ? portal.studentIds : null) });
       }
@@ -1010,6 +1038,28 @@ export const elearningController = {
       const kind = eKind(req);
       const body = await req.json();
       const portal = await elearningService.scopeFor(session!);
+      if (kind === "progress") {
+        if (session!.role !== "student" || !portal.studentId) {
+          return jsonError("Only a linked student can update their own course progress", 403);
+        }
+        const parsed = courseProgressActionSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        const { action, enrollmentId, ...progressInput } = parsed.data;
+        return jsonOk({
+          progress: await elearningService.updateCourseProgress(
+            enrollmentId,
+            portal.studentId,
+            action,
+            progressInput,
+          ),
+        });
+      }
+      if (kind === "external-learner") {
+        if (session!.role !== "admin") return jsonError("Only admins can create external learner profiles", 403);
+        const parsed = externalLearnerSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ learner: await elearningService.createExternalLearner(parsed.data) }, 201);
+      }
       if (kind === "quiz-attempt") {
         if (session!.role !== "student") return jsonError("Sign in as a student to submit a quiz", 403);
         const parsed = quizAttemptSchema.safeParse(body);
@@ -1059,12 +1109,17 @@ export const elearningController = {
         return jsonOk({ enrollment: await elearningService.enroll(parsed.data) }, 201);
       }
       if (kind === "diploma") {
-        if (session!.role !== "admin") {
-          return jsonError("Only admins can issue diplomas", 403);
+        if (session!.role !== "admin" && session!.role !== "teacher") {
+          return jsonError("Only an authorized course issuer can issue a credential", 403);
         }
         const parsed = diplomaSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
-        return jsonOk({ diploma: await elearningService.issueDiploma(parsed.data) }, 201);
+        return jsonOk({
+          diploma: await elearningService.issueDiploma(parsed.data, {
+            issuerRole: session!.role,
+            teacherId: portal.role === "teacher" ? portal.teacherId || undefined : undefined,
+          }),
+        }, 201);
       }
       if (kind === "quiz") {
         const parsed = quizSchema.safeParse(body);
@@ -1078,12 +1133,10 @@ export const elearningController = {
         }
         return jsonOk(await elearningService.seedProjectLibrary(), 201);
       }
+      if (session!.role !== "admin") return jsonError("Only admins can create and publish courses", 403);
       const parsed = courseSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
       const data = { ...parsed.data };
-      if (portal.role === "teacher" && portal.teacherId) {
-        data.teacherId = portal.teacherId;
-      }
       return jsonOk({ course: await elearningService.createCourse(data) }, 201);
     } catch (e) {
       return fromServiceError(e);
@@ -1119,6 +1172,9 @@ export const elearningController = {
           ),
         });
       }
+      if (kind === "course" && session!.role !== "admin") {
+        return jsonError("Only admins can edit and publish courses", 403);
+      }
       if (kind === "lecture") {
         const parsed = lectureSchema.safeParse(body);
         if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
@@ -1134,6 +1190,9 @@ export const elearningController = {
       }
       if (kind === "diploma") {
         return jsonError("Diplomas cannot be edited — revoke by deleting", 400);
+      }
+      if (kind === "course" && session!.role !== "admin") {
+        return jsonError("Only admins can edit and publish courses", 403);
       }
       const parsed = courseSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));

@@ -102,6 +102,20 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
       classId: new mongoose.Types.ObjectId(classId), subjectId: new mongoose.Types.ObjectId(subjectId),
       title: "Audit mathematics syllabus", units: [chapter], published: true, updatedAt: new Date(),
     };
+    const now = new Date();
+    const syllabusYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    const orphanSyllabusId = new mongoose.Types.ObjectId();
+    await syllabuses.insertOne({
+      ...syllabus,
+      _id: orphanSyllabusId,
+      classId: new mongoose.Types.ObjectId(),
+      academicYear: `${syllabusYear}-${String(syllabusYear + 1).slice(2)}`,
+    });
+    const coverage = await responseJson("/api/academics?kind=coverage", { headers: { cookie } }, 200,
+      "Read syllabus coverage with an orphaned class reference");
+    const orphanCoverage = coverage.coverage.find((item) => item.id === orphanSyllabusId.toString());
+    assert.ok(orphanCoverage, "Coverage must retain a syllabus whose class record is missing.");
+    assert.equal(orphanCoverage.className, "Unknown class");
     await syllabuses.insertOne({ ...syllabus, academicYear: "2025" });
     const topicsUrl = "/api/learning/topics";
     const readTopics = () => responseJson(`${topicsUrl}?classId=${classId}&subjectId=${subjectId}`,
@@ -275,6 +289,24 @@ export async function verifyFormWrites(request, cookie, uri, appRoot) {
     const teacherCookie = await login(teacher.email, teacherPassword, "teacher");
     const studentCookie = await login(learningStudent.email, studentPassword, "student");
     const parentCookie = await login(learningStudent.parentEmail, parentPassword, "parent");
+
+    const paidCourseInput = { code: "AUD-PAID", title: "Audit Paid Course", mode: "online", level: "short",
+      teacherId, durationWeeks: 2, fee: 2500, maxSeats: 10, status: "open" };
+    const { course: paidCourse } = await save("/api/elearning?kind=course", paidCourseInput);
+    const paidJoin = await responseJson("/api/elearning?kind=catalogue", {
+      method: "POST", headers: { cookie: studentCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: paidCourse._id }),
+    }, 201, "student requests a paid distance course");
+    assert.equal(paidJoin.status, "pending", "A paid course must await office fee confirmation.");
+    fields(await stored("enrollments", paidJoin.enrollment._id), {
+      courseId: new mongoose.Types.ObjectId(paidCourse._id), studentId: new mongoose.Types.ObjectId(learningStudentId),
+      status: "pending", feePaid: 0,
+    });
+    const unpaidCourseVoucher = await connection.db.collection("fees").findOne({ notes: `EL-${paidJoin.enrollment._id}` });
+    assert.ok(unpaidCourseVoucher, "A pending paid-course request must create a fee voucher for the office.");
+    fields(unpaidCourseVoucher, { studentId: new mongoose.Types.ObjectId(learningStudentId), title: "Distance: AUD-PAID — Audit Paid Course",
+      amount: 2500, status: "pending", paidAmount: 0, paymentDate: null, method: null });
+    assert.equal((unpaidCourseVoucher.payments || []).length, 0, "Joining a course must not record a payment.");
 
     const courseEnroll = await responseJson("/api/elearning?kind=enrollment", {
       method: "POST", headers: { cookie, "Content-Type": "application/json" },

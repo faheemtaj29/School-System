@@ -213,7 +213,7 @@ export const dashboardService = {
           .populate("classId", "name section")
           .populate("subjectId", "name code")
           .lean(),
-        Student.find()
+        Student.find({ learnerType: { $ne: "external" } })
           .sort({ createdAt: -1 })
           .limit(5)
           .populate("classId", "name section")

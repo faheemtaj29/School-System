@@ -20,13 +20,37 @@ export interface ICourse {
   liveLink?: string;
   thumbnail?: string;
   branchCode?: string;
-  /** Weekly course outline — lectures, labs, projects, assessments. */
+  audience: "school" | "external" | "both";
+  credentialType: "none" | "certificate" | "diploma";
+  minimumProgressPercent: number;
+  assignmentRule: "submission" | "grading";
+  issuerRoles: ("admin" | "teacher")[];
+  /** Weekly outline with stable chapter, topic, and learning-item IDs. */
   outline?: {
+    id?: string;
     week: number;
     title: string;
     type: "lecture" | "lab" | "project" | "assessment";
     description?: string;
     deliverable?: string;
+    topics?: {
+      id?: string;
+      title: string;
+      items?: {
+        id?: string;
+        type: "video" | "pdf" | "note" | "quiz" | "assignment" | "project";
+        title: string;
+        required: boolean;
+        url?: string;
+        content?: string;
+        lectureId?: Types.ObjectId;
+        materialId?: Types.ObjectId;
+        quizId?: Types.ObjectId;
+        homeworkId?: Types.ObjectId;
+        videoRequiredPercent?: number;
+        videoDurationSeconds?: number;
+      }[];
+    }[];
   }[];
   createdAt: Date;
   updatedAt: Date;
@@ -57,8 +81,14 @@ const CourseSchema = new Schema<ICourse>(
     liveLink: String,
     thumbnail: String,
     branchCode: { type: String, uppercase: true, trim: true },
+    audience: { type: String, enum: ["school", "external", "both"], default: "school" },
+    credentialType: { type: String, enum: ["none", "certificate", "diploma"], default: "none" },
+    minimumProgressPercent: { type: Number, min: 0, max: 100, default: 100 },
+    assignmentRule: { type: String, enum: ["submission", "grading"], default: "grading" },
+    issuerRoles: { type: [{ type: String, enum: ["admin", "teacher"] }], default: ["admin"] },
     outline: [
       {
+        id: { type: String, trim: true },
         week: { type: Number, required: true },
         title: { type: String, required: true },
         type: {
@@ -68,6 +98,26 @@ const CourseSchema = new Schema<ICourse>(
         },
         description: String,
         deliverable: String,
+        topics: [{
+          _id: false,
+          id: { type: String, trim: true },
+          title: { type: String, required: true, trim: true },
+          items: [{
+            _id: false,
+            id: { type: String, trim: true },
+            type: { type: String, enum: ["video", "pdf", "note", "quiz", "assignment", "project"], required: true },
+            title: { type: String, required: true, trim: true },
+            required: { type: Boolean, default: true },
+            url: { type: String, trim: true },
+            content: { type: String, maxlength: 12000 },
+            lectureId: { type: Schema.Types.ObjectId, ref: "Lecture" },
+            materialId: { type: Schema.Types.ObjectId, ref: "Material" },
+            quizId: { type: Schema.Types.ObjectId, ref: "Quiz" },
+            homeworkId: { type: Schema.Types.ObjectId, ref: "Homework" },
+            videoRequiredPercent: { type: Number, min: 1, max: 100, default: 90 },
+            videoDurationSeconds: { type: Number, min: 1 },
+          }],
+        }],
       },
     ],
   },
@@ -195,6 +245,8 @@ export const Enrollment =
 export interface IDiploma {
   studentId: Types.ObjectId;
   courseId: Types.ObjectId;
+  enrollmentId?: Types.ObjectId;
+  credentialType: "certificate" | "diploma";
   title: string;
   diplomaNo: string;
   issueDate: Date;
@@ -209,6 +261,8 @@ const DiplomaSchema = new Schema<IDiploma>(
   {
     studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
     courseId: { type: Schema.Types.ObjectId, ref: "Course", required: true },
+    enrollmentId: { type: Schema.Types.ObjectId, ref: "Enrollment" },
+    credentialType: { type: String, enum: ["certificate", "diploma"], default: "diploma" },
     title: { type: String, required: true },
     diplomaNo: { type: String, required: true, unique: true, trim: true },
     issueDate: { type: Date, default: Date.now },
@@ -218,8 +272,54 @@ const DiplomaSchema = new Schema<IDiploma>(
   },
   { timestamps: true }
 );
+DiplomaSchema.index(
+  { enrollmentId: 1, credentialType: 1 },
+  { unique: true, partialFilterExpression: { enrollmentId: { $type: "objectId" }, status: "issued" }, name: "one_credential_per_enrollment_type" }
+);
 
 export const Diploma = models.Diploma || model<IDiploma>("Diploma", DiplomaSchema);
+
+export interface ICourseVideoProgress {
+  itemId: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  watchedSeconds: number;
+  lastSampleAt?: Date;
+}
+
+export interface ICourseProgress {
+  enrollmentId: Types.ObjectId;
+  courseId: Types.ObjectId;
+  studentId: Types.ObjectId;
+  completedItemIds: string[];
+  videos: ICourseVideoProgress[];
+  lastTopicId?: string;
+  lastItemId?: string;
+  lastActivityAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const CourseProgressSchema = new Schema<ICourseProgress>({
+  enrollmentId: { type: Schema.Types.ObjectId, ref: "Enrollment", required: true },
+  courseId: { type: Schema.Types.ObjectId, ref: "Course", required: true, index: true },
+  studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true, index: true },
+  completedItemIds: { type: [String], default: [] },
+  videos: [{
+    _id: false,
+    itemId: { type: String, required: true },
+    positionSeconds: { type: Number, min: 0, default: 0 },
+    durationSeconds: { type: Number, min: 0, default: 0 },
+    watchedSeconds: { type: Number, min: 0, default: 0 },
+    lastSampleAt: Date,
+  }],
+  lastTopicId: String,
+  lastItemId: String,
+  lastActivityAt: { type: Date, default: Date.now },
+}, { timestamps: true });
+
+CourseProgressSchema.index({ enrollmentId: 1 }, { unique: true });
+export const CourseProgress = models.CourseProgress || model<ICourseProgress>("CourseProgress", CourseProgressSchema);
 
 export interface IQuizQuestion {
   prompt: string;

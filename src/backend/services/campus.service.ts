@@ -158,7 +158,7 @@ export const campusService = {
   async directory() {
     await dbConnect();
     const [students, teachers, staff] = await Promise.all([
-      Student.find({ status: "active" })
+      Student.find({ status: "active", learnerType: { $ne: "external" } })
         .select("admissionNo firstName lastName classId")
         .populate("classId", "name section")
         .sort({ firstName: 1 })

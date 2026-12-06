@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { EmptyState, Panel, StatusBadge } from "@/components/ui";
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentProfileView } from "@/components/students/StudentProfileView";
+import { MyCourses } from "@/components/elearning/MyCourses";
 import { prettyDate, toDateInput } from "@/lib/types";
 
 type Child = { _id: string; name: string; admissionNo: string; className: string; photoUrl: string | null };
@@ -77,7 +78,7 @@ export default function PortalPage() {
 
 type Learning = {
   className: string;
-  assignments: { _id: string; title: string; dueDate: string }[];
+  assignments: { _id: string; title: string; dueDate: string; overdue: boolean }[];
   subjects: {
     id: string; name: string;
     syllabus?: { title: string; notes?: string; units: { no: number; title: string; topics: string[] }[] };
@@ -96,8 +97,17 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
     void fetch("/api/portal/learning?child=" + encodeURIComponent(childId), { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error();
-        const result = await response.json();
-        if (!controller.signal.aborted) setData(result);
+        const result: Learning = await response.json();
+        const today = toDateInput(new Date());
+        if (!controller.signal.aborted) {
+          setData({
+            ...result,
+            assignments: result.assignments.map((assignment) => ({
+              ...assignment,
+              overdue: toDateInput(assignment.dueDate) < today,
+            })),
+          });
+        }
       })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
@@ -109,8 +119,8 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
     setData((current) => current ? { ...current, subjects: current.subjects.map((subject) => ({ ...subject, materials: subject.materials.map((item) => item._id === resourceId ? { ...item, completed } : item), visualLessons: subject.visualLessons.map((item) => item._id === resourceId ? { ...item, completed } : item) })) } : current);
   }
 
-  const today = toDateInput(new Date());
   return <Panel title={data?.className ? "My Learning · " + data.className : "My Learning"} exportable={false}>
+    <MyCourses key={childId} learnerId={childId} student={student} />
     {data ? <section aria-labelledby="learning-assignments">
       <div className="section-heading">
         <h3 id="learning-assignments">Due assignments and projects</h3>
@@ -122,7 +132,7 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
             <h4><Link href={"/homework?assignment=" + encodeURIComponent(assignment._id)}>{assignment.title}</Link></h4>
             <p className="nb-meta">Due {prettyDate(assignment.dueDate)}</p>
           </div>
-          {toDateInput(assignment.dueDate) < today ? <StatusBadge status="overdue" /> : null}
+          {assignment.overdue ? <StatusBadge status="overdue" /> : null}
         </div>
       )) : <p>No unsubmitted assignments with a due date.</p>}
     </section> : null}
@@ -173,7 +183,7 @@ function OnlinePapers() {
   const [papers, setPapers] = useState<OnlinePaper[]>();
   const [activePaperId, setActivePaperId] = useState("");
   const [activeStartedAt, setActiveStartedAt] = useState("");
-  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+  const [clockNow, setClockNow] = useState(0);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -188,12 +198,23 @@ function OnlinePapers() {
 
   useEffect(() => {
     const active = papers?.find((paper) => paper.id === activePaperId);
-    if (!active || !activeStartedAt) { setRemainingSeconds(null); return; }
-    const update = () => setRemainingSeconds(Math.max(0, Math.ceil((new Date(activeStartedAt).getTime() + (active.timeLimitMinutes || 60) * 60_000 - Date.now()) / 1000)));
-    update();
-    const timer = window.setInterval(update, 1000);
-    return () => window.clearInterval(timer);
+    if (!active || !activeStartedAt) return;
+    const update = () => setClockNow(Date.now());
+    let timer: number | undefined;
+    const initialUpdate = window.setTimeout(() => {
+      update();
+      timer = window.setInterval(update, 1000);
+    }, 0);
+    return () => {
+      window.clearTimeout(initialUpdate);
+      if (timer !== undefined) window.clearInterval(timer);
+    };
   }, [papers, activePaperId, activeStartedAt]);
+
+  const activePaper = papers?.find((paper) => paper.id === activePaperId);
+  const remainingSeconds = activePaper && activeStartedAt
+    ? Math.max(0, Math.ceil((new Date(activeStartedAt).getTime() + (activePaper.timeLimitMinutes || 60) * 60_000 - clockNow) / 1000))
+    : null;
 
   async function start(paper: OnlinePaper) {
     setBusy(true);
