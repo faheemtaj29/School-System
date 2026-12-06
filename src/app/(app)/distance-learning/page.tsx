@@ -4,6 +4,7 @@ import { useSchoolProfile } from "@/lib/useSchoolProfile";
 import { downloadCsv } from "@/lib/downloadCsv";
 import { MaterialsPanel, embedUrl } from "@/components/elearning/Materials";
 import { ContinueLearning, CourseCatalogue } from "@/components/elearning/Catalogue";
+import { ProgramPanel } from "@/components/elearning/ProgramPanel";
 import {
   EmptyState,
   Field,
@@ -146,7 +147,7 @@ type QuizAttemptView = {
   startedAt?: string;
 };
 
-type Tab = "catalogue" | "courses" | "lectures" | "materials" | "enrollments" | "diplomas" | "quizzes";
+type Tab = "catalogue" | "courses" | "lectures" | "materials" | "enrollments" | "programs" | "diplomas" | "quizzes";
 
 type CourseForm = {
   code: string;
@@ -883,6 +884,7 @@ export default function DistanceLearningPage() {
             ["lectures", "Live & Recorded"],
             ["materials", "Study Materials"],
             ["enrollments", "Enrollments"],
+            ["programs", "Programs"],
             ["diplomas", "Diplomas"],
             ["quizzes", "Quizzes"],
           ] as const
@@ -1336,6 +1338,10 @@ export default function DistanceLearningPage() {
           )}
           {!isStudent ? <StaffCourseRoster key={enrollmentCourse || "none"} courseId={enrollmentCourse} /> : null}
         </Panel>
+      ) : null}
+
+      {tab === "programs" ? (
+        <ProgramPanel canManage={canManage} isStudent={isStudent} learners={students} courses={courses} />
       ) : null}
 
       {tab === "diplomas" ? (

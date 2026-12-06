@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.4.2",
+    "publishedAt": "2026-12-06T07:40:45Z",
+    "feature": "Certificate programs connect several existing courses into one school or external-learner program with progress, eligibility and one program award after all courses are complete.",
+    "bugFixes": [
+      "Course catalogue now returns audience, credential type and thumbnail metadata so catalog and program cards show the correct course details.",
+      "Program award eligibility is calculated from completed course enrollments and blocks duplicate awards for the same learner."
+    ]
+  },
+  {
     "version": "0.4.1",
     "publishedAt": "2026-12-06T06:30:47Z",
     "feature": "Learner course progress with My Courses, Continue Learning, saved video position, optional and required items, credential eligibility, and admin chapter/topic/activity setup for school and external learners.",

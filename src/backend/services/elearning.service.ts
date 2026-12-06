@@ -4,7 +4,8 @@
 import { dbConnect } from "@/backend/config/database";
 import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
 import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
-import { Course, Lecture, Enrollment, Diploma, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type ISyllabusUnit } from "@/backend/models/ELearning";
+import { calculateProgramProgress, type ProgramCourseProgress } from "@/backend/lib/programProgress";
+import { Course, Lecture, Enrollment, Diploma, Program, ProgramAward, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type IProgram, type ISyllabusUnit } from "@/backend/models/ELearning";
 import { Student } from "@/backend/models/Student";
 import { Homework, HomeworkSubmission } from "@/backend/models/Homework";
 import { randomUUID } from "node:crypto";
@@ -24,6 +25,8 @@ import type {
   materialSchema,
   enrollmentSchema,
   diplomaSchema,
+  programSchema,
+  programAwardSchema,
   quizSchema,
   quizAttemptSchema,
 } from "@/backend/validators/modules.validator";
@@ -50,9 +53,27 @@ async function removeMaterialFile(url: string) {
 }
 type EnrollmentInput = z.infer<typeof enrollmentSchema>;
 type DiplomaInput = z.infer<typeof diplomaSchema>;
+type ProgramInput = z.infer<typeof programSchema>;
+type ProgramAwardInput = z.infer<typeof programAwardSchema>;
 type QuizInput = z.infer<typeof quizSchema>;
 type QuizAttemptInput = z.infer<typeof quizAttemptSchema>;
 type CourseOutline = NonNullable<CourseInput["outline"]>;
+type ProgramProgressResult = {
+  program: {
+    _id: string; code: string; title: string; description: string; status: string;
+    credentialType: "certificate" | "diploma"; issuerRoles: ("admin" | "teacher")[];
+    audience: string; level: string; thumbnail: string; branchCode: string;
+  };
+  courses: ProgramCourseProgress[];
+  studentId?: string | null;
+  selected?: boolean;
+  total: number;
+  completed: number;
+  percent: number;
+  eligible: boolean;
+  remaining: string[];
+  learners?: { studentId: string; completed: number; percent: number; eligible: boolean }[];
+};
 
 function stableId() {
   return randomUUID().replace(/-/g, "");
@@ -527,6 +548,9 @@ export const elearningService = {
         mode: c.mode,
         level: c.level,
         fee: c.fee || 0,
+        audience: c.audience || "school",
+        credentialType: c.credentialType || "none",
+        thumbnail: c.thumbnail || "",
         durationWeeks: c.durationWeeks,
         startDate: c.startDate || null,
         status: c.status,
@@ -945,6 +969,210 @@ export const elearningService = {
   },
 
   // —— Diplomas ——
+  // -- Programs and program awards --
+  async listPrograms(scope?: { teacherId?: string; studentIds?: string[] }) {
+    await dbConnect();
+    const filter: Record<string, unknown> = scope?.teacherId || scope?.studentIds ? { status: "open" } : {};
+    const programs = await Program.find(filter)
+      .populate("courseIds", "code title level mode fee audience branchCode")
+      .sort({ code: 1 })
+      .lean<Array<{ courseIds: { _id: unknown }[] } & Record<string, unknown>>>();
+    if (scope?.teacherId) {
+      const owned = (await Course.find({ teacherId: scope.teacherId }).select("_id").lean()).map((c) => String(c._id));
+      const visible = programs.filter((program) => program.courseIds.some((course) => owned.includes(String(course._id))));
+      return visible;
+    }
+    if (scope?.studentIds) {
+      const enrolled = await Enrollment.find({
+        studentId: { $in: scope.studentIds },
+        status: { $in: ["active", "completed"] },
+      }).select("courseId").lean();
+      const enrolledIds = new Set(enrolled.map((item) => String(item.courseId)));
+      return programs.filter((program) => program.courseIds.some((course) => enrolledIds.has(String(course._id))));
+    }
+    return programs;
+  },
+
+  async programProgress(programId: string, scope?: { teacherId?: string; studentIds?: string[] }): Promise<ProgramProgressResult> {
+    await dbConnect();
+    const program = await Program.findById(programId)
+      .populate("courseIds", "code title level mode audience branchCode")
+      .lean<{ _id: unknown; code: string; title: string; description?: string; status: string; credentialType: "certificate" | "diploma"; issuerRoles: ("admin" | "teacher")[]; audience: string; level: string; thumbnail?: string; branchCode?: string; courseIds: { _id: unknown; code: string; title: string }[] } | null>();
+    if (!program) throw new ServiceError("NOT_FOUND", "Program not found", 404);
+    if (scope?.teacherId) {
+      const owned = (await Course.find({ teacherId: scope.teacherId }).select("_id").lean()).map((c) => String(c._id));
+      if (!program.courseIds.some((course) => owned.includes(String(course._id)))) {
+        throw new ServiceError("FORBIDDEN", "This program is outside your assigned courses", 403);
+      }
+    }
+    const studentIds = scope?.studentIds || [];
+    if (studentIds.length > 1) {
+      const learners = await Promise.all(studentIds.map((studentId) =>
+        this.programProgress(programId, { ...scope, studentIds: [studentId] })
+      ));
+      const best = [...learners].sort((a, b) =>
+        Number(b.eligible) - Number(a.eligible) || b.completed - a.completed || b.percent - a.percent
+      )[0];
+      return { ...best, learners: learners.map((item, index) => ({ studentId: item.studentId || String(studentIds[index]), completed: item.completed, percent: item.percent, eligible: item.eligible })) };
+    }
+    if (!studentIds.length) {
+      const courses: ProgramCourseProgress[] = program.courseIds.map((course) => ({
+        courseId: String(course._id),
+        code: course.code,
+        title: course.title,
+        status: "not-selected",
+        percent: 0,
+        completed: false,
+      }));
+      return {
+        program: {
+          _id: String(program._id), code: program.code, title: program.title, description: program.description || "",
+          status: program.status, credentialType: program.credentialType, issuerRoles: program.issuerRoles,
+          audience: program.audience, level: program.level, thumbnail: program.thumbnail || "", branchCode: program.branchCode || "",
+        },
+        courses,
+        selected: false,
+        ...calculateProgramProgress(courses as ProgramCourseProgress[], 100),
+      };
+    }
+    const enrollments = studentIds.length
+      ? await Enrollment.find({ studentId: { $in: studentIds }, courseId: { $in: program.courseIds }, status: { $in: ["active", "completed"] } })
+        .select("courseId studentId status progress")
+        .lean()
+      : [];
+    const courses: ProgramCourseProgress[] = await Promise.all(program.courseIds.map(async (course): Promise<ProgramCourseProgress> => {
+      const ref = course as unknown as { _id: unknown; code: string; title: string };
+      const enrollment = enrollments.find((item) => String(item.courseId) === String(ref._id));
+      let percent = enrollment?.progress || 0;
+      if (enrollment && enrollment.status !== "completed") {
+        const fullEnrollment = await Enrollment.findById(enrollment._id);
+        if (!fullEnrollment) throw new ServiceError("NOT_FOUND", "Course enrollment not found", 404);
+        const detail = await computeEnrollmentProgress(fullEnrollment);
+        percent = detail.progress.percent;
+      }
+      return {
+        courseId: String(ref._id),
+        code: ref.code,
+        title: ref.title,
+        status: !enrollment ? "missing" : enrollment.status === "completed" || percent >= 100 ? "completed" : "active",
+        percent,
+        completed: enrollment ? enrollment.status === "completed" || percent >= 100 : false,
+      };
+    }));
+    return {
+      program: {
+        _id: String(program._id),
+        code: program.code,
+        title: program.title,
+        description: program.description || "",
+        status: program.status,
+        credentialType: program.credentialType,
+        issuerRoles: program.issuerRoles,
+        audience: program.audience,
+        level: program.level,
+        thumbnail: program.thumbnail || "",
+        branchCode: program.branchCode || "",
+      },
+      courses,
+      studentId: studentIds[0] || null,
+      selected: true,
+      ...calculateProgramProgress(courses as ProgramCourseProgress[], 100),
+    };
+  },
+
+  async createProgram(data: ProgramInput) {
+    await dbConnect();
+    const courseIds = [...new Set(data.courseIds.map((id) => String(id)))];
+    const found = await Course.countDocuments({ _id: { $in: courseIds } });
+    if (found !== courseIds.length) throw new ServiceError("VALIDATION", "Every program course must exist", 400);
+    try {
+      return await Program.create({ ...data, code: data.code.trim().toUpperCase(), courseIds });
+    } catch (error) {
+      if ((error as { code?: number })?.code === 11000) throw new ServiceError("CONFLICT", "Program code already exists", 409);
+      throw error;
+    }
+  },
+
+  async updateProgram(id: string, data: ProgramInput) {
+    await dbConnect();
+    const courseIds = [...new Set(data.courseIds.map((item) => String(item)))];
+    const found = await Course.countDocuments({ _id: { $in: courseIds } });
+    if (found !== courseIds.length) throw new ServiceError("VALIDATION", "Every program course must exist", 400);
+    const program = await Program.findByIdAndUpdate(
+      id,
+      { ...data, code: data.code.trim().toUpperCase(), courseIds },
+      { new: true, runValidators: true }
+    ).populate("courseIds", "code title level mode fee audience branchCode");
+    if (!program) throw new ServiceError("NOT_FOUND", "Program not found", 404);
+    return program;
+  },
+
+  async removeProgram(id: string) {
+    await dbConnect();
+    const awards = await ProgramAward.countDocuments({ programId: id, status: "issued" });
+    if (awards) throw new ServiceError("CONFLICT", "Revoke this program's awards before removing it", 409);
+    const program = await Program.findByIdAndDelete(id);
+    if (!program) throw new ServiceError("NOT_FOUND", "Program not found", 404);
+    return { ok: true };
+  },
+
+  async listProgramAwards(scope?: { studentIds?: string[] }) {
+    await dbConnect();
+    const filter: Record<string, unknown> = { status: "issued" };
+    if (scope?.studentIds) filter.studentId = { $in: scope.studentIds };
+    return ProgramAward.find(filter)
+      .populate("studentId", "firstName lastName admissionNo")
+      .populate("programId", "code title credentialType")
+      .sort({ issueDate: -1 })
+      .lean();
+  },
+
+  async issueProgramAward(data: ProgramAwardInput, issuer: { role: string; userId?: string } = { role: "admin" }) {
+    await dbConnect();
+    const program = await Program.findById(data.programId);
+    if (!program) throw new ServiceError("NOT_FOUND", "Program not found", 404);
+    if (program.status !== "open") throw new ServiceError("VALIDATION", "This program is not open for awards", 400);
+    if (!program.issuerRoles.includes(issuer.role as "admin" | "teacher")) {
+      throw new ServiceError("FORBIDDEN", "Your role cannot issue this program award", 403);
+    }
+    const student = await Student.findById(data.studentId).select("firstName lastName status learnerType");
+    if (!student || student.status !== "active") throw new ServiceError("VALIDATION", "Choose an active learner", 400);
+    const progress = await this.programProgress(String(program._id), { studentIds: [String(student._id)] });
+    if (!progress.eligible) {
+      throw new ServiceError("VALIDATION", `Program is not complete: ${progress.remaining.join(", ")}`, 400);
+    }
+    const credentialType = data.credentialType || program.credentialType;
+    if (credentialType !== program.credentialType) {
+      throw new ServiceError("VALIDATION", "Award type does not match this program", 400);
+    }
+    if (data.status !== "revoked" && await ProgramAward.exists({ programId: program._id, studentId: student._id, status: "issued" })) {
+      throw new ServiceError("CONFLICT", "This program award has already been issued", 409);
+    }
+    try {
+      return await ProgramAward.create({
+        ...data,
+        programId: program._id,
+        studentId: student._id,
+        credentialType,
+        awardNo: data.awardNo.trim().toUpperCase(),
+        issueDate: parseOptionalDate(data.issueDate) ?? new Date(),
+        issuedBy: issuer.userId ? new Types.ObjectId(issuer.userId) : undefined,
+      });
+    } catch (error) {
+      if ((error as { code?: number })?.code === 11000) {
+        throw new ServiceError("CONFLICT", "Program award number or learner award already exists", 409);
+      }
+      throw error;
+    }
+  },
+
+  async removeProgramAward(id: string) {
+    await dbConnect();
+    const item = await ProgramAward.findByIdAndDelete(id);
+    if (!item) throw new ServiceError("NOT_FOUND", "Program award not found", 404);
+    return { ok: true };
+  },
+
   async listDiplomas(scope?: { teacherId?: string; studentId?: string; studentIds?: string[] }) {
     await dbConnect();
     const filter: Record<string, unknown> = { status: "issued" };

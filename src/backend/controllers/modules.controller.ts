@@ -35,6 +35,8 @@ import {
   quizSchema,
   quizAttemptSchema,
   externalLearnerSchema,
+  programSchema,
+  programAwardSchema,
   courseProgressActionSchema,
   siteContentSchema,
   admissionSchema,
@@ -861,7 +863,7 @@ export const reportsController = {
   },
 };
 
-type EKind = "course" | "catalogue" | "lecture" | "material" | "enrollment" | "diploma" | "quiz" | "quiz-attempt" | "progress" | "external-learner";
+type EKind = "course" | "catalogue" | "lecture" | "material" | "enrollment" | "diploma" | "program" | "program-award" | "quiz" | "quiz-attempt" | "progress" | "external-learner";
 
 function eKind(req: Request): EKind {
   const k = new URL(req.url).searchParams.get("kind") || "course";
@@ -873,6 +875,8 @@ function eKind(req: Request): EKind {
     k === "diploma" ||
     k === "quiz" ||
     k === "quiz-attempt" ||
+    k === "program" ||
+    k === "program-award" ||
     k === "progress" ||
     k === "external-learner"
   )
@@ -910,6 +914,7 @@ export const elearningController = {
       const courseId = new URL(req.url).searchParams.get("courseId");
       const quizId = new URL(req.url).searchParams.get("quizId");
       const enrollmentId = new URL(req.url).searchParams.get("enrollmentId");
+      const programId = new URL(req.url).searchParams.get("programId");
       const portal = await elearningService.scopeFor(session!);
       const scope =
         portal.role === "teacher" && portal.teacherId
@@ -942,6 +947,28 @@ export const elearningController = {
         });
       }
       const stats = await elearningService.stats(scope);
+      if (kind === "program") {
+        if (programId) {
+          return jsonOk({
+            kind,
+            stats,
+            portal,
+            progress: await elearningService.programProgress(programId, scope),
+          });
+        }
+        return jsonOk({
+          kind,
+          stats,
+          portal,
+          programs: await elearningService.listPrograms(scope),
+        });
+      }
+      if (kind === "program-award") {
+        const awardScope = session!.role === "parent"
+          ? { studentIds: (await resolveChildren(session!)).map((student) => String(student._id)) }
+          : scope;
+        return jsonOk({ kind, stats, portal, awards: await elearningService.listProgramAwards(awardScope) });
+      }
       if (kind === "external-learner") {
         if (session!.role !== "admin") return jsonError("Only admins can manage external learner profiles", 403);
         return jsonOk({ learners: await elearningService.listExternalLearners() });
@@ -1053,6 +1080,25 @@ export const elearningController = {
             progressInput,
           ),
         });
+      }
+      if (kind === "program-award") {
+        if (session!.role !== "admin" && session!.role !== "teacher") {
+          return jsonError("Only an authorized issuer can issue a program award", 403);
+        }
+        const parsed = programAwardSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({
+          award: await elearningService.issueProgramAward(parsed.data, {
+            role: session!.role,
+            userId: session!.id,
+          }),
+        }, 201);
+      }
+      if (kind === "program") {
+        if (session!.role !== "admin") return jsonError("Only admins can create programs", 403);
+        const parsed = programSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ program: await elearningService.createProgram(parsed.data) }, 201);
       }
       if (kind === "external-learner") {
         if (session!.role !== "admin") return jsonError("Only admins can create external learner profiles", 403);
@@ -1172,6 +1218,12 @@ export const elearningController = {
           ),
         });
       }
+      if (kind === "program") {
+        if (session!.role !== "admin") return jsonError("Only admins can edit programs", 403);
+        const parsed = programSchema.safeParse(body);
+        if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));
+        return jsonOk({ program: await elearningService.updateProgram(id, parsed.data) });
+      }
       if (kind === "course" && session!.role !== "admin") {
         return jsonError("Only admins can edit and publish courses", 403);
       }
@@ -1219,6 +1271,14 @@ export const elearningController = {
       }
       if (kind === "enrollment") return jsonOk(await elearningService.removeEnrollment(id));
       if (kind === "diploma") return jsonOk(await elearningService.removeDiploma(id));
+      if (kind === "program-award") {
+        if (session!.role !== "admin") return jsonError("Only admins can revoke program awards", 403);
+        return jsonOk(await elearningService.removeProgramAward(id));
+      }
+      if (kind === "program") {
+        if (session!.role !== "admin") return jsonError("Only admins can remove programs", 403);
+        return jsonOk(await elearningService.removeProgram(id));
+      }
       if (kind === "quiz") {
         const portal = await elearningService.scopeFor(session!);
         const scope = portal.role === "teacher" ? { teacherId: portal.teacherId } : undefined;

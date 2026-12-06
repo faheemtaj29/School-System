@@ -131,7 +131,7 @@ try {
     "/api/settings", "/api/dashboard", "/api/students", "/api/teachers", "/api/staff",
     "/api/classes", "/api/subjects", "/api/fees", "/api/attendance?date=2026-12-03",
     "/api/notices", "/api/homework", "/api/inventory", "/api/exams", "/api/hr",
-    "/api/elearning", "/api/timetable", "/api/library/books", "/api/accounting?view=accounts", "/api/campus",
+    "/api/elearning", "/api/elearning?kind=program", "/api/elearning?kind=program-award", "/api/timetable", "/api/library/books", "/api/accounting?view=accounts", "/api/campus",
     "/api/academics", "/api/access-roles", "/api/chat", "/api/assistant/analytics", "/api/frontdesk", "/api/history",
     "/api/parties", "/api/programs", "/api/sessions", "/api/student-leaves", "/api/taxes",
   ];

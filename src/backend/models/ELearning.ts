@@ -279,6 +279,75 @@ DiplomaSchema.index(
 
 export const Diploma = models.Diploma || model<IDiploma>("Diploma", DiplomaSchema);
 
+export interface IProgram {
+  code: string;
+  title: string;
+  description?: string;
+  courseIds: Types.ObjectId[];
+  level: "certificate" | "diploma" | "short" | "degree";
+  audience: "school" | "external" | "both";
+  credentialType: "certificate" | "diploma";
+  issuerRoles: ("admin" | "teacher")[];
+  status: "draft" | "open" | "closed";
+  thumbnail?: string;
+  branchCode?: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const ProgramSchema = new Schema<IProgram>(
+  {
+    code: { type: String, required: true, unique: true, uppercase: true, trim: true },
+    title: { type: String, required: true, trim: true },
+    description: String,
+    courseIds: [{ type: Schema.Types.ObjectId, ref: "Course", required: true }],
+    level: { type: String, enum: ["certificate", "diploma", "short", "degree"], default: "certificate" },
+    audience: { type: String, enum: ["school", "external", "both"], default: "both" },
+    credentialType: { type: String, enum: ["certificate", "diploma"], default: "certificate" },
+    issuerRoles: { type: [{ type: String, enum: ["admin", "teacher"] }], default: ["admin"] },
+    status: { type: String, enum: ["draft", "open", "closed"], default: "open" },
+    thumbnail: String,
+    branchCode: { type: String, uppercase: true, trim: true },
+  },
+  { timestamps: true }
+);
+ProgramSchema.index({ status: 1, code: 1 });
+export const Program = models.Program || model<IProgram>("Program", ProgramSchema);
+
+export interface IProgramAward {
+  programId: Types.ObjectId;
+  studentId: Types.ObjectId;
+  credentialType: "certificate" | "diploma";
+  title: string;
+  awardNo: string;
+  issueDate: Date;
+  status: "issued" | "revoked";
+  notes?: string;
+  issuedBy?: Types.ObjectId;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const ProgramAwardSchema = new Schema<IProgramAward>(
+  {
+    programId: { type: Schema.Types.ObjectId, ref: "Program", required: true },
+    studentId: { type: Schema.Types.ObjectId, ref: "Student", required: true },
+    credentialType: { type: String, enum: ["certificate", "diploma"], default: "certificate" },
+    title: { type: String, required: true },
+    awardNo: { type: String, required: true, unique: true, trim: true },
+    issueDate: { type: Date, default: Date.now },
+    status: { type: String, enum: ["issued", "revoked"], default: "issued" },
+    notes: String,
+    issuedBy: { type: Schema.Types.ObjectId, ref: "User" },
+  },
+  { timestamps: true }
+);
+ProgramAwardSchema.index(
+  { programId: 1, studentId: 1 },
+  { unique: true, partialFilterExpression: { status: "issued" }, name: "one_program_award_per_learner" }
+);
+export const ProgramAward = models.ProgramAward || model<IProgramAward>("ProgramAward", ProgramAwardSchema);
+
 export interface ICourseVideoProgress {
   itemId: string;
   positionSeconds: number;

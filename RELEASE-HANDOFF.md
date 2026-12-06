@@ -1,5 +1,14 @@
 # Sabaq School combined release handoff
 
+## v0.4.2 candidate status — 6 December 2026
+
+- Added additive certificate programs: admin-created programs group existing courses; learner progress uses the same course-progress records; program awards issue only when every course is complete and only once per learner; issuer roles are checked.
+- Added Programs tab to the existing Distance Learning page — no duplicate portal or lesson/quiz system.
+- Added `20261206_002_program_certificates.cjs` with unique program code, award number and one issued award per learner.
+- Catalogue metadata bug fixed: audience, credential type and thumbnail now reach the course cards.
+- Checks: typecheck passed, 72 tests passed, lint 0 errors, migration check passed for 7 files, source gate passed for 0.4.2, production build passed, isolated local program flow passed (ineligible blocked, completion reached, award issued, duplicate blocked), student portal Programs tab passed at 1366px and 390px with no page errors.
+- Remaining limits unchanged: owner-approved curriculum matrix, live configured Email/WhatsApp delivery, elevated installed Windows service/health verification and disposable clean-install/rollback test.
+
 ## Current state — next-release preparation, 5 December 2026
 
 - Current stable release is [v0.4.0](https://github.com/faheemtaj29/School-System/releases/tag/v0.4.0), tagged at `dcfe59d52f6bf0c90ebd997822d869ccfbfc22f6`. GitHub reports it as published; the installed Settings page and `C:\ProgramData\SabaqSchoolServer\version\active.txt` report `0.4.0`.

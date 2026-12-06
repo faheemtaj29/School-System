@@ -508,6 +508,32 @@ export const diplomaSchema = z.object({
   notes: z.string().optional(),
 });
 
+/** Certificate programs: a named set of courses with one program-level award. */
+export const programSchema = z.object({
+  code: z.string().trim().min(1).max(40),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(2000).optional(),
+  courseIds: z.array(z.string().regex(/^[a-f\d]{24}$/i)).min(1).max(12).refine((ids) => new Set(ids).size === ids.length, "A course can appear only once in a program"),
+  level: z.enum(["certificate", "diploma", "short", "degree"]).default("certificate"),
+  audience: z.enum(["school", "external", "both"]).default("both"),
+  credentialType: z.enum(["certificate", "diploma"]).default("certificate"),
+  issuerRoles: z.array(z.enum(["admin", "teacher"])).min(1).default(["admin"]),
+  status: z.enum(["draft", "open", "closed"]).default("open"),
+  thumbnail: z.string().max(2000).optional(),
+  branchCode: z.string().trim().max(20).optional(),
+});
+
+export const programAwardSchema = z.object({
+  studentId: z.string().min(1),
+  programId: z.string().min(1),
+  credentialType: z.enum(["certificate", "diploma"]).optional(),
+  title: z.string().trim().min(1).max(200),
+  awardNo: z.string().trim().min(1).max(80),
+  issueDate: z.string().optional(),
+  status: z.enum(["issued", "revoked"]).default("issued"),
+  notes: z.string().optional(),
+});
+
 export const quizSchema = z.object({
   courseId: z.string().min(1),
   title: z.string().min(1),
