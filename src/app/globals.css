@@ -5185,7 +5185,7 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .cert-title-row { margin: 1mm 0 5mm; flex-direction: column; gap: 2mm; min-height: 24mm; }
 .cert-title { font-size: 25px; text-transform: uppercase; letter-spacing: 2.4px; border-bottom: 0; padding: 0; position: relative; }
 .cert-title::after { content: ""; display: block; width: 46mm; height: 2px; margin: 3mm auto 0; background: linear-gradient(90deg, transparent, var(--saffron), transparent); }
-.cert-photo { border: 0.4mm solid var(--jade-dark); padding: 0.8mm; background: #fff; }
+.cert-photo { position: static; border: 0.4mm solid var(--jade-dark); padding: 0.8mm; background: #fff; align-self: center; }
 .cert-id { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1.2fr; gap: 0; margin: 0 0 6mm; border: 1px solid #cfd9d3; border-radius: 2mm; overflow: hidden; background: color-mix(in srgb, var(--jade) 6%, #fff); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 .cert-id div { padding: 2.2mm 3mm; border-left: 1px solid #cfd9d3; display: flex; flex-direction: column; gap: 0.6mm; }
 .cert-id div:first-child { border-left: 0; }
