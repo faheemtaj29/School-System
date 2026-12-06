@@ -1225,7 +1225,11 @@ export const elearningController = {
         return jsonOk({ program: await elearningService.updateProgram(id, parsed.data) });
       }
       if (kind === "course" && session!.role !== "admin") {
-        return jsonError("Only admins can edit and publish courses", 403);
+        const portal = await elearningService.scopeFor(session!);
+        const owns = portal.role === "teacher" && portal.teacherId
+          ? await elearningService.teacherOwnsCourse(id, portal.teacherId)
+          : false;
+        if (!owns) return jsonError("You can only edit a course assigned to you", 403);
       }
       if (kind === "lecture") {
         const parsed = lectureSchema.safeParse(body);
@@ -1244,7 +1248,11 @@ export const elearningController = {
         return jsonError("Diplomas cannot be edited — revoke by deleting", 400);
       }
       if (kind === "course" && session!.role !== "admin") {
-        return jsonError("Only admins can edit and publish courses", 403);
+        const portal = await elearningService.scopeFor(session!);
+        const owns = portal.role === "teacher" && portal.teacherId
+          ? await elearningService.teacherOwnsCourse(id, portal.teacherId)
+          : false;
+        if (!owns) return jsonError("You can only edit a course assigned to you", 403);
       }
       const parsed = courseSchema.safeParse(body);
       if (!parsed.success) return jsonError(firstZodError(parsed.error.issues));

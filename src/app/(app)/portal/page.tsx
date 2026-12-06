@@ -7,9 +7,17 @@ import { EmptyState, Panel, StatusBadge } from "@/components/ui";
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentProfileView } from "@/components/students/StudentProfileView";
 import { MyCourses } from "@/components/elearning/MyCourses";
+import { IdentityBar } from "@/components/elearning/IdentityBar";
 import { prettyDate, toDateInput } from "@/lib/types";
 
-type Child = { _id: string; name: string; admissionNo: string; className: string; photoUrl: string | null };
+type Child = {
+  _id: string;
+  name: string;
+  admissionNo: string;
+  className: string;
+  photoUrl: string | null;
+  learnerType?: "school" | "external";
+};
 
 /** Parent / student portal: pick a child (parents with several), then their full record, read-only. */
 export default function PortalPage() {
@@ -69,9 +77,25 @@ export default function PortalPage() {
           ))}
         </div>
       ) : null}
+      {active ? (
+        <IdentityBar
+          role={role === "parent" ? "parent" : "student"}
+          name={children.find((child) => child._id === active)?.name}
+          learnerType={children.find((child) => child._id === active)?.learnerType ?? null}
+          admissionNo={children.find((child) => child._id === active)?.admissionNo}
+          verb={role === "parent" ? "Parent view of" : "Signed in as"}
+        />
+      ) : null}
       {active ? <StudentProfileView key={active} id={active} portal /> : null}
       {active && role === "student" ? <OnlinePapers key={active} /> : null}
-      {active ? <ClassLearning key={active} childId={active} student={role === "student"} /> : null}
+      {active ? (
+        <ClassLearning
+          key={active}
+          childId={active}
+          student={role === "student"}
+          external={children.find((child) => child._id === active)?.learnerType === "external"}
+        />
+      ) : null}
     </>
   );
 }
@@ -87,7 +111,7 @@ type Learning = {
   }[];
 };
 
-function ClassLearning({ childId, student }: { childId: string; student: boolean }) {
+function ClassLearning({ childId, student, external = false }: { childId: string; student: boolean; external?: boolean }) {
   const [data, setData] = useState<Learning>();
   const [error, setError] = useState(false);
   const mounted = useRef(true);
@@ -120,7 +144,7 @@ function ClassLearning({ childId, student }: { childId: string; student: boolean
   }
 
   return <Panel title={data?.className ? "My Learning · " + data.className : "My Learning"} exportable={false}>
-    <MyCourses key={childId} learnerId={childId} student={student} />
+    <MyCourses key={childId} learnerId={childId} student={student} external={external} />
     {data ? <section aria-labelledby="learning-assignments">
       <div className="section-heading">
         <h3 id="learning-assignments">Due assignments and projects</h3>

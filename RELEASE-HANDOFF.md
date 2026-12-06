@@ -1,5 +1,11 @@
 # Sabaq School combined release handoff
 
+## v0.4.3 candidate status — 6 December 2026
+
+- Added additive Distance Learning role-aware UX: school-student, external-learner, parent, teacher and admin views; shared signed-in identity bar; learner certificate/diploma eligibility cards; easier teacher/admin content upload for courses, lectures and outline activities.
+- Added teacher ownership check so teachers can edit only courses assigned to them; portal children now expose `learnerType`.
+- Added `src/backend/lib/credentialStatus.ts` with the shared clamped credential status helper and `scripts/credential-status.test.mjs` (credential state rules).
+
 ## v0.4.2 candidate status — 6 December 2026
 
 - Added additive certificate programs: admin-created programs group existing courses; learner progress uses the same course-progress records; program awards issue only when every course is complete and only once per learner; issuer roles are checked.

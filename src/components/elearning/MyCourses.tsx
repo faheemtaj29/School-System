@@ -6,9 +6,20 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, StatusBadge } from "@/components/ui";
 import { formatNumber } from "@/lib/types";
 import { CourseProgressPanel } from "@/components/elearning/CourseProgressPanel";
+import { credentialStatus } from "@/backend/lib/credentialStatus";
 
 type Person = { _id: string; firstName: string; lastName: string; admissionNo?: string; learnerType?: "school" | "external" };
-type CourseRef = { _id: string; code: string; title: string; fee?: number; level?: string; mode?: string; thumbnail?: string } | string;
+type CourseRef = {
+  _id: string;
+  code: string;
+  title: string;
+  fee?: number;
+  level?: string;
+  mode?: string;
+  thumbnail?: string;
+  credentialType?: "none" | "certificate" | "diploma";
+  minimumProgressPercent?: number;
+} | string;
 type Enrollment = {
   _id: string;
   courseId: CourseRef;
@@ -27,7 +38,17 @@ function courseOf(enrollment: Enrollment) {
   return typeof enrollment.courseId === "string" ? null : enrollment.courseId;
 }
 
-export function MyCourses({ learnerId, student }: { learnerId: string; student: boolean }) {
+export function MyCourses({
+  learnerId,
+  student,
+  showBrowse = true,
+  external = false,
+}: {
+  learnerId: string;
+  student: boolean;
+  showBrowse?: boolean;
+  external?: boolean;
+}) {
   const router = useRouter();
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -68,22 +89,33 @@ export function MyCourses({ learnerId, student }: { learnerId: string; student: 
     <section className="portal-course-section" aria-labelledby="portal-course-heading">
       <div className="section-heading">
         <div>
-          <h3 id="portal-course-heading">{student ? "My Courses" : "Courses for selected learner"}</h3>
-          <p className="sub">Continue from your saved place. Required activities and completion status are saved to the enrollment.</p>
+          <h3 id="portal-course-heading">{external ? "My Course" : student ? "My Courses" : "Courses for selected learner"}</h3>
+          <p className="sub">
+            {external
+              ? "Your short course or diploma — lessons, progress and certificate in one place."
+              : "Continue from your saved place. Required activities and completion status are saved to the enrollment."}
+          </p>
         </div>
         <span className="nb-meta">{activeCount} ENROLLED</span>
       </div>
       {error ? <div role="alert" className="alert err">{error}</div> : null}
       {loading ? <p role="status">Loading enrolled courses…</p> : !enrollments.length ? (
-        <EmptyState message="No course enrollments yet. Browse the course catalogue to join an available course." />
+        <EmptyState
+          message={
+            external
+              ? "Your course will appear here once the office enrolls you. Contact the school if you have already paid."
+              : "No course enrollments yet. Browse the course catalogue to join an available course."
+          }
+        />
       ) : (
         <div className="my-course-grid">
           {enrollments.map((enrollment) => {
             const course = courseOf(enrollment);
             const due = Math.max(0, (course?.fee || 0) - enrollment.feePaid);
             const isOpen = selectedId === enrollment._id;
+            const cred = course ? credentialStatus(course, enrollment) : null;
             return (
-              <article className={`my-course-card${isOpen ? " selected" : ""}`} key={enrollment._id}>
+              <article className={`my-course-card${isOpen ? " selected" : ""}${external ? " my-course-card-focus" : ""}`} key={enrollment._id}>
                 <div className="my-course-cover" aria-hidden="true">
                   {course?.thumbnail ? <span style={{ backgroundImage: `linear-gradient(180deg, transparent, rgba(10,31,49,.55)), url("${course.thumbnail}")` }} /> : <span className="my-course-cover-placeholder">S</span>}
                 </div>
@@ -92,6 +124,10 @@ export function MyCourses({ learnerId, student }: { learnerId: string; student: 
                     <div>
                       <div className="my-course-code">{course?.code || "DISTANCE COURSE"}</div>
                       <h3>{course?.title || "Course"}</h3>
+                      <div className="my-course-tags">
+                        {course?.level ? <span className="my-course-tag">{course.level}</span> : null}
+                        {cred && cred.type !== "none" ? <span className="my-course-tag my-course-tag-cred">{cred.type}</span> : null}
+                      </div>
                     </div>
                     <StatusBadge status={enrollment.status === "pending" ? "pending" : enrollment.status === "completed" ? "completed" : "active"} />
                   </div>
@@ -105,6 +141,15 @@ export function MyCourses({ learnerId, student }: { learnerId: string; student: 
                     <>
                       <div className="my-course-progress-label"><span>{enrollment.progress || 0}% complete</span><span>{course?.level || ""}</span></div>
                       <div className="progress"><i style={{ width: `${Math.min(100, enrollment.progress || 0)}%` }} /></div>
+                      {cred && cred.type !== "none" ? (
+                        <p className={`my-course-cred ${cred.state}`}>
+                          {cred.issued
+                            ? `${cred.type === "diploma" ? "Diploma" : "Certificate"} issued`
+                            : cred.eligible
+                              ? `${cred.type === "diploma" ? "Diploma" : "Certificate"} requirements complete`
+                              : `${cred.remainingPercent}% more to reach the ${cred.minimum}% ${cred.type} requirement`}
+                        </p>
+                      ) : null}
                     </>
                   )}
                   <div className="my-course-card-actions">
@@ -113,7 +158,8 @@ export function MyCourses({ learnerId, student }: { learnerId: string; student: 
                         {isOpen ? "Close course" : enrollment.progress ? "Continue" : "Start course"}
                       </button>
                     ) : null}
-                    {student ? <Link className="link-btn" href="/distance-learning">Browse courses</Link> : null}
+                    {student && showBrowse ? <Link className="link-btn" href="/distance-learning?tab=catalogue">Browse courses</Link> : null}
+                    {student ? <Link className="link-btn" href="/distance-learning?tab=diplomas">My certificate</Link> : null}
                   </div>
                 </div>
               </article>

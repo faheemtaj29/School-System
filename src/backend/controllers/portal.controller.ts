@@ -27,6 +27,7 @@ export const portalController = {
             admissionNo: k.admissionNo,
             className: c ? `${c.name}${c.section ? ` – ${c.section}` : ""}` : "",
             photoUrl: photoUrl("student", k._id, k.photoUpdatedAt),
+            learnerType: k.learnerType === "external" ? "external" : "school",
           };
         }),
       });

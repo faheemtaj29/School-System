@@ -4,9 +4,9 @@ Generated from the local checkout, including current work. Production status and
 
 Regenerate with `node scripts/update-system-map.mjs`. Check for additions, removals or changed route mappings with `node scripts/update-system-map.mjs --check`.
 
-**Coverage:** 76 page entry files · 170 HTTP handler files · 4 route scaffolding files · 54 services · 39 controllers · 42 model/schema files · 106 literal model registrations · 12 validators · 68 UI components.
+**Coverage:** 76 page entry files · 170 HTTP handler files · 4 route scaffolding files · 54 services · 39 controllers · 42 model/schema files · 109 literal model registrations · 12 validators · 73 UI components.
 
-Every file under src is listed (544 total). Deployment scripts, runtime, migrations, tests, workflows and public assets also have their own lists below.
+Every file under src is listed (553 total). Deployment scripts, runtime, migrations, tests, workflows and public assets also have their own lists below.
 
 Routes below are derived from App Router filenames. A handler marked “inspect source” uses an export shape the index does not infer. Model references are literal schema refs; dynamic references and app-side joins are explained in the system graph. The index includes source paths for both.
 
@@ -289,7 +289,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 | [src/backend/models/CampusModules.ts](<src/backend/models/CampusModules.ts>) | AiJob, Asset, CafeItem, CafeSale, HostelAllocation, HostelRoom, LibraryBook, LibraryLoan, ManagedDocument, MedicalVisit, TimetableSlot, TransportRider, TransportVehicle | [CafeItem](<src/backend/models/CampusModules.ts>), [Class](<src/backend/models/Class.ts>), [HostelRoom](<src/backend/models/CampusModules.ts>), [LibraryBook](<src/backend/models/CampusModules.ts>), [Student](<src/backend/models/Student.ts>), [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>), [TransportVehicle](<src/backend/models/CampusModules.ts>), [User](<src/backend/models/User.ts>) |
 | [src/backend/models/Chat.ts](<src/backend/models/Chat.ts>) | AssistantAction, AssistantChat, AssistantConversation, AssistantLog, AssistantMemory, ChatThread, KnowledgeChunk, KnowledgeDoc | [Class](<src/backend/models/Class.ts>), [KnowledgeDoc](<src/backend/models/Chat.ts>), [Subject](<src/backend/models/Subject.ts>), [User](<src/backend/models/User.ts>) |
 | [src/backend/models/Class.ts](<src/backend/models/Class.ts>) | Class | [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>) |
-| [src/backend/models/ELearning.ts](<src/backend/models/ELearning.ts>) | ContentPackRelease, Course, Diploma, Enrollment, Lecture, Material, Question, Quiz, QuizAttempt, Syllabus, VisualLesson | [Class](<src/backend/models/Class.ts>), [Course](<src/backend/models/ELearning.ts>), [Lecture](<src/backend/models/ELearning.ts>), [Quiz](<src/backend/models/ELearning.ts>), [Student](<src/backend/models/Student.ts>), [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>), [User](<src/backend/models/User.ts>) |
+| [src/backend/models/ELearning.ts](<src/backend/models/ELearning.ts>) | ContentPackRelease, Course, CourseProgress, Diploma, Enrollment, Lecture, Material, Program, ProgramAward, Question, Quiz, QuizAttempt, Syllabus, VisualLesson | [Class](<src/backend/models/Class.ts>), [Course](<src/backend/models/ELearning.ts>), [Enrollment](<src/backend/models/ELearning.ts>), [Homework](<src/backend/models/Homework.ts>), [Lecture](<src/backend/models/ELearning.ts>), [Material](<src/backend/models/ELearning.ts>), [Program](<src/backend/models/ELearning.ts>), [Quiz](<src/backend/models/ELearning.ts>), [Student](<src/backend/models/Student.ts>), [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>), [User](<src/backend/models/User.ts>) |
 | [src/backend/models/Exam.ts](<src/backend/models/Exam.ts>) | Exam | [Class](<src/backend/models/Class.ts>), [Student](<src/backend/models/Student.ts>), [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>) |
 | [src/backend/models/ExamWorkflow.ts](<src/backend/models/ExamWorkflow.ts>) | ExamMark, ExamSchedule, ExamTerm, ExamTypeMaster | [Class](<src/backend/models/Class.ts>), [ExamSchedule](<src/backend/models/ExamWorkflow.ts>), [ExamTerm](<src/backend/models/ExamWorkflow.ts>), [ExamTypeMaster](<src/backend/models/ExamWorkflow.ts>), [Student](<src/backend/models/Student.ts>), [Subject](<src/backend/models/Subject.ts>), [Teacher](<src/backend/models/Teacher.ts>), [User](<src/backend/models/User.ts>) |
 | [src/backend/models/Fee.ts](<src/backend/models/Fee.ts>) | Fee | [Admission](<src/backend/models/Site.ts>), [Student](<src/backend/models/Student.ts>) |
@@ -436,10 +436,13 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 
 ## Backend shared logic
 
+- [src/backend/lib/academicClassLabel.ts](<src/backend/lib/academicClassLabel.ts>)
 - [src/backend/lib/audit.ts](<src/backend/lib/audit.ts>)
 - [src/backend/lib/branch.ts](<src/backend/lib/branch.ts>)
 - [src/backend/lib/challanLink.ts](<src/backend/lib/challanLink.ts>)
 - [src/backend/lib/cookies.ts](<src/backend/lib/cookies.ts>)
+- [src/backend/lib/courseProgress.ts](<src/backend/lib/courseProgress.ts>)
+- [src/backend/lib/credentialStatus.ts](<src/backend/lib/credentialStatus.ts>)
 - [src/backend/lib/customFields.ts](<src/backend/lib/customFields.ts>)
 - [src/backend/lib/examMath.ts](<src/backend/lib/examMath.ts>)
 - [src/backend/lib/feeMath.ts](<src/backend/lib/feeMath.ts>)
@@ -453,6 +456,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [src/backend/lib/password.ts](<src/backend/lib/password.ts>)
 - [src/backend/lib/pdf.ts](<src/backend/lib/pdf.ts>)
 - [src/backend/lib/portal.ts](<src/backend/lib/portal.ts>)
+- [src/backend/lib/programProgress.ts](<src/backend/lib/programProgress.ts>)
 - [src/backend/lib/rateLimit.ts](<src/backend/lib/rateLimit.ts>)
 - [src/backend/lib/session.ts](<src/backend/lib/session.ts>)
 - [src/backend/lib/setupHistory.ts](<src/backend/lib/setupHistory.ts>)
@@ -495,7 +499,12 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [src/components/AssistantPanel.tsx](<src/components/AssistantPanel.tsx>)
 - [src/components/EarlyLessonPlayer.tsx](<src/components/EarlyLessonPlayer.tsx>)
 - [src/components/elearning/Catalogue.tsx](<src/components/elearning/Catalogue.tsx>)
+- [src/components/elearning/CourseProgressPanel.tsx](<src/components/elearning/CourseProgressPanel.tsx>)
+- [src/components/elearning/IdentityBar.tsx](<src/components/elearning/IdentityBar.tsx>)
+- [src/components/elearning/LearnerCredentials.tsx](<src/components/elearning/LearnerCredentials.tsx>)
 - [src/components/elearning/Materials.tsx](<src/components/elearning/Materials.tsx>)
+- [src/components/elearning/MyCourses.tsx](<src/components/elearning/MyCourses.tsx>)
+- [src/components/elearning/ProgramPanel.tsx](<src/components/elearning/ProgramPanel.tsx>)
 - [src/components/exams/ExamCenter.tsx](<src/components/exams/ExamCenter.tsx>)
 - [src/components/exams/FinalResult.tsx](<src/components/exams/FinalResult.tsx>)
 - [src/components/exams/ResultRegister.tsx](<src/components/exams/ResultRegister.tsx>)
@@ -600,6 +609,8 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [migrations/20261204_002_homework_submissions.cjs](<migrations/20261204_002_homework_submissions.cjs>)
 - [migrations/20261205_001_unique_exam_result_sources.cjs](<migrations/20261205_001_unique_exam_result_sources.cjs>)
 - [migrations/20261205_002_fixed_bill_drafts.cjs](<migrations/20261205_002_fixed_bill_drafts.cjs>)
+- [migrations/20261206_001_course_progress_indexes.cjs](<migrations/20261206_001_course_progress_indexes.cjs>)
+- [migrations/20261206_002_program_certificates.cjs](<migrations/20261206_002_program_certificates.cjs>)
 
 ## Deployment source
 
@@ -645,11 +656,14 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 
 ## Development scripts and tests
 
+- [scripts/academic-class-label.test.mjs](<scripts/academic-class-label.test.mjs>)
 - [scripts/attendance-validator.test.mjs](<scripts/attendance-validator.test.mjs>)
 - [scripts/auth-lib.test.mjs](<scripts/auth-lib.test.mjs>)
 - [scripts/backup-school.bat](<scripts/backup-school.bat>)
 - [scripts/backup-school.ps1](<scripts/backup-school.ps1>)
+- [scripts/course-progress.test.mjs](<scripts/course-progress.test.mjs>)
 - [scripts/create-school-launcher.ps1](<scripts/create-school-launcher.ps1>)
+- [scripts/credential-status.test.mjs](<scripts/credential-status.test.mjs>)
 - [scripts/db/backup.js](<scripts/db/backup.js>)
 - [scripts/db/normalization-preflight.js](<scripts/db/normalization-preflight.js>)
 - [scripts/db/normalization-preflight.test.js](<scripts/db/normalization-preflight.test.js>)
@@ -673,6 +687,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [scripts/mongo/README.md](<scripts/mongo/README.md>)
 - [scripts/mongo/seed_coa.js](<scripts/mongo/seed_coa.js>)
 - [scripts/mongo/seed_workflows.js](<scripts/mongo/seed_workflows.js>)
+- [scripts/program-progress.test.mjs](<scripts/program-progress.test.mjs>)
 - [scripts/quiz-attempt-guards.test.js](<scripts/quiz-attempt-guards.test.js>)
 - [scripts/quiz-validation.test.js](<scripts/quiz-validation.test.js>)
 - [scripts/release/auto-notes.mjs](<scripts/release/auto-notes.mjs>)

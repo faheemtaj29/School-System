@@ -1,10 +1,13 @@
 "use client";
-import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
 import { downloadCsv } from "@/lib/downloadCsv";
 import { MaterialsPanel, embedUrl } from "@/components/elearning/Materials";
 import { ContinueLearning, CourseCatalogue } from "@/components/elearning/Catalogue";
 import { ProgramPanel } from "@/components/elearning/ProgramPanel";
+import { IdentityBar, type LearnerType } from "@/components/elearning/IdentityBar";
+import { LearnerCredentials } from "@/components/elearning/LearnerCredentials";
+import { MyCourses } from "@/components/elearning/MyCourses";
 import {
   EmptyState,
   Field,
@@ -300,11 +303,31 @@ export default function DistanceLearningPage() {
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(true);
   const [role, setRole] = useState("admin");
+  const [meName, setMeName] = useState("");
+  const [portal, setPortal] = useState<{
+    studentId?: string | null;
+    studentIds?: string[];
+    learnerType?: LearnerType;
+    studentName?: string;
+    admissionNo?: string;
+    children?: { id: string; name: string; admissionNo?: string; learnerType?: "school" | "external" }[];
+  } | null>(null);
+  const [outlineUploading, setOutlineUploading] = useState("");
   const [uploading, setUploading] = useState(false);
   const [watching, setWatching] = useState<Lecture | null>(null);
   const [lessonCourse, setLessonCourse] = useState("");
   const canManage = role === "admin" || role === "teacher";
   const isStudent = role === "student" || role === "parent";
+  const canCreateForTab =
+    role === "admin" ||
+    (role === "teacher" && (tab === "lectures" || tab === "quizzes"));
+  const learnerType: LearnerType = role === "student"
+    ? portal?.learnerType ?? null
+    : role === "parent"
+      ? portal?.children?.length && portal.children.every((child) => child.learnerType === "external")
+        ? "external"
+        : "school"
+      : null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -315,6 +338,7 @@ export default function DistanceLearningPage() {
       const me = await meResponse.json();
       const myRole = me.user?.role || "admin";
       setRole(myRole);
+      setMeName(me.user?.name || "");
       const responses = await Promise.all([
         fetch("/api/elearning?kind=course"), fetch("/api/elearning?kind=lecture"),
         fetch("/api/elearning?kind=enrollment"), fetch("/api/elearning?kind=diploma"),
@@ -323,6 +347,7 @@ export default function DistanceLearningPage() {
       const failed = responses.find((response) => !response.ok);
       if (failed) throw new Error("Some Distance Learning data could not be loaded. Refresh and try again.");
       const [c, l, e, d, q] = await Promise.all(responses.map((response) => response.json()));
+      setPortal(e.portal || c.portal || null);
       setStats(c.stats || l.stats || { courses: 0, lectures: 0, enrollments: 0, diplomas: 0, liveNow: 0 });
       setCourses(c.courses || []);
       setLectures(l.lectures || []);
@@ -368,6 +393,35 @@ export default function DistanceLearningPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  const visibleTabs = useMemo<[Tab, string][]>(() => {
+    const all: [Tab, string][] = [
+      ["courses", "Courses"],
+      ["catalogue", "Course Catalogue"],
+      ["lectures", "Live & Recorded"],
+      ["materials", "Study Materials"],
+      ["enrollments", "Enrollments"],
+      ["programs", "Programs"],
+      ["diplomas", "Diplomas"],
+      ["quizzes", "Quizzes"],
+    ];
+    if (role === "admin" || role === "teacher") {
+      return all.map(([key, label]) => [
+        key,
+        key === "courses" && role === "teacher" ? "My Courses" : key === "enrollments" && role === "teacher" ? "My Enrollments" : label,
+      ]);
+    }
+    const learning: [Tab, string][] = [
+      ["courses", role === "parent" ? "Linked Courses" : learnerType === "external" ? "My Course" : "My Courses"],
+      ["lectures", "Live & Recorded"],
+      ["materials", "Study Materials"],
+      ["programs", "Programs"],
+      ["diplomas", "My Certificates"],
+      ["quizzes", "Quizzes"],
+    ];
+    if (role === "parent" || learnerType === "external") return learning;
+    return [learning[0], ["catalogue", "Course Catalogue"], ...learning.slice(1)];
+  }, [role, learnerType]);
 
   const startQuiz = useCallback(async (quiz: QuizItem) => {
     setQuizActionError("");
@@ -811,6 +865,32 @@ export default function DistanceLearningPage() {
     }
   }
 
+  /** Upload an outline video/PDF straight into the course editor field. */
+  async function uploadOutlineFile(chapterIndex: number, topicIndex: number, itemIndex: number, file: File) {
+    const key = `${chapterIndex}-${topicIndex}-${itemIndex}`;
+    setOutlineUploading(key);
+    setErr("");
+    try {
+      const body = new FormData();
+      body.append("file", file);
+      body.append("kind", "material");
+      const res = await fetch("/api/uploads/lecture", { method: "POST", body });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Upload failed");
+      const current = courseForm.outline[chapterIndex]?.topics[topicIndex]?.items[itemIndex];
+      patchOutlineItem(chapterIndex, topicIndex, itemIndex, {
+        url: data.url,
+        title: current?.title?.trim()
+          ? current.title
+          : data.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "),
+      });
+    } catch (cause) {
+      setErr(cause instanceof Error ? cause.message : "Upload failed");
+    } finally {
+      setOutlineUploading("");
+    }
+  }
+
   async function importProjectLibrary() {
     if (!confirm("Import default project courses (robotics, IoT, Python, web, design thinking, STEM)?")) {
       return;
@@ -842,14 +922,32 @@ export default function DistanceLearningPage() {
         title="Distance Learning"
         subtitle={
           isStudent
-            ? "Your enrolled courses, live classes and recorded lectures"
+            ? learnerType === "external"
+              ? "Your short course / diploma — course, progress and certificate"
+              : "Your enrolled courses, live classes and recorded lectures"
             : role === "teacher"
               ? "Your courses — schedule live sessions and upload recorded lectures"
               : "Online classes, live & recorded lectures, enrollments and diplomas"
         }
-        actionLabel={canManage && tab !== "materials" && tab !== "catalogue" ? actionLabel : undefined}
-        onAction={canManage && tab !== "materials" && tab !== "catalogue" ? openCreate : undefined}
+        actionLabel={canCreateForTab && tab !== "materials" && tab !== "catalogue" ? actionLabel : undefined}
+        onAction={canCreateForTab && tab !== "materials" && tab !== "catalogue" ? openCreate : undefined}
       />
+
+      {!loading ? (
+        <IdentityBar
+          role={role}
+          name={role === "student" ? portal?.studentName : meName}
+          learnerType={learnerType}
+          admissionNo={role === "student" ? portal?.admissionNo : undefined}
+          detail={
+            role === "parent" && portal?.children?.length
+              ? portal.children.map((child) => child.name).join(", ")
+              : role === "teacher"
+                ? `${courses.length} assigned course${courses.length === 1 ? "" : "s"}`
+                : undefined
+          }
+        />
+      ) : null}
 
       {loading ? <p role="status" className="mk-muted">Loading Distance Learning data…</p> : null}
 
@@ -877,18 +975,7 @@ export default function DistanceLearningPage() {
       </div>
 
       <div className="tabs">
-        {(
-          [
-            ["courses", isStudent ? "My Courses" : "Courses"],
-            ["catalogue", "Course Catalogue"],
-            ["lectures", "Live & Recorded"],
-            ["materials", "Study Materials"],
-            ["enrollments", "Enrollments"],
-            ["programs", "Programs"],
-            ["diplomas", "Diplomas"],
-            ["quizzes", "Quizzes"],
-          ] as const
-        ).map(([key, label]) => (
+        {visibleTabs.map(([key, label]) => (
           <button
             key={key}
             type="button"
@@ -901,6 +988,14 @@ export default function DistanceLearningPage() {
       </div>
 
       {tab === "courses" ? (
+        role === "student" && portal?.studentId ? (
+          <MyCourses
+            learnerId={portal.studentId}
+            student
+            showBrowse={learnerType !== "external"}
+            external={learnerType === "external"}
+          />
+        ) : (
         <Panel title="Online / Distance Courses" meta={`${courses.length} PROGRAMS`}>
           {role === "admin" ? (
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 14, padding: "10px 14px", background: "var(--surface)", borderRadius: 8, border: "1px solid var(--line)" }}>
@@ -994,9 +1089,10 @@ export default function DistanceLearningPage() {
             </div>
           )}
         </Panel>
+        )
       ) : null}
 
-      {isStudent ? (
+      {isStudent && role === "parent" ? (
         <ContinueLearning
           courses={enrollments.map((e) => ({
             _id: e._id,
@@ -1345,8 +1441,23 @@ export default function DistanceLearningPage() {
       ) : null}
 
       {tab === "diplomas" ? (
+        isStudent ? (
+          <LearnerCredentials
+            courses={courses.map((course) => ({
+              _id: course._id,
+              code: course.code,
+              title: course.title,
+              level: course.level,
+              credentialType: course.credentialType,
+              minimumProgressPercent: course.minimumProgressPercent,
+            }))}
+            enrollments={enrollments}
+            diplomas={diplomas}
+            showStudent={role === "parent"}
+          />
+        ) : (
         <Panel
-          title={isStudent ? "My Certificates" : "Certificates & Diplomas"}
+          title="Certificates & Diplomas"
           meta={`${diplomas.length} ISSUED`}
         >
           {!diplomas.length ? (
@@ -1415,6 +1526,7 @@ export default function DistanceLearningPage() {
             </div>
           )}
         </Panel>
+        )
       ) : null}
 
       {tab === "quizzes" ? (
@@ -1870,9 +1982,31 @@ export default function DistanceLearningPage() {
                                   </label>
                                 </Field>
                                 {item.type === "video" || item.type === "pdf" ? (
-                                  <Field label={item.type === "video" ? "Video URL" : "PDF URL"}>
-                                    <input className={inputClass} value={item.url || ""} placeholder="https://… or /uploads/…" onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { url: e.target.value })} />
-                                  </Field>
+                                  <>
+                                    <Field label={item.type === "video" ? "Video URL" : "PDF URL"}>
+                                      <input className={inputClass} value={item.url || ""} placeholder="https://… or /uploads/…" onChange={(e) => patchOutlineItem(chapterIndex, topicIndex, itemIndex, { url: e.target.value })} />
+                                    </Field>
+                                    <Field label={item.type === "video" ? "Or upload a video file" : "Or upload a PDF / document"}>
+                                      <input
+                                        type="file"
+                                        className={inputClass}
+                                        accept={item.type === "video" ? "video/*" : ".pdf,.doc,.docx,.ppt,.pptx,.txt,.png,.jpg,.jpeg"}
+                                        disabled={outlineUploading === `${chapterIndex}-${topicIndex}-${itemIndex}`}
+                                        onChange={(e) => {
+                                          const file = e.target.files?.[0];
+                                          e.target.value = "";
+                                          if (file) void uploadOutlineFile(chapterIndex, topicIndex, itemIndex, file);
+                                        }}
+                                      />
+                                      <small>
+                                        {outlineUploading === `${chapterIndex}-${topicIndex}-${itemIndex}`
+                                          ? "Uploading…"
+                                          : item.url
+                                            ? "File or link attached to this activity"
+                                            : "Skip this if you already pasted a URL above."}
+                                      </small>
+                                    </Field>
+                                  </>
                                 ) : null}
                                 {item.type === "video" ? (
                                   <>

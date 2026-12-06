@@ -20,6 +20,8 @@ type CatalogueCourse = {
   lectures: number;
   materials: number;
   weeks: number;
+  credentialType?: "none" | "certificate" | "diploma";
+  audience?: "school" | "external" | "both";
   myStatus: string | null;
 };
 
@@ -133,6 +135,10 @@ export function CourseCatalogue({ isStudent, canJoin = isStudent, currency, onJo
                   {c.teacher ? <li>👤 {c.teacher}</li> : null}
                   <li>🗓 {c.durationWeeks} weeks{c.startDate ? ` · starts ${new Date(c.startDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short" })}` : ""}</li>
                   <li>▶ {c.lectures} lectures · 📄 {c.materials} materials</li>
+                  <li>
+                    {c.level ? c.level.charAt(0).toUpperCase() + c.level.slice(1) : "Course"}
+                    {c.credentialType && c.credentialType !== "none" ? ` · ${c.credentialType} on completion` : ""}
+                  </li>
                   <li>{full ? "No seats left" : `${c.seatsLeft} seats left`}</li>
                 </ul>
                 <div className="cat-foot">

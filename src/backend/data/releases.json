@@ -1,5 +1,14 @@
 [
   {
+    "version": "0.4.3",
+    "publishedAt": "2026-12-06T14:06:41Z",
+    "feature": "Distance Learning now separates the school-student, external-learner, parent, teacher and admin views with a signed-in identity bar, a single learner credential eligibility model, and easier teacher/admin content upload for courses, lectures and outline activities.",
+    "bugFixes": [
+      "Teacher course edit and publish permissions now check the teacher ownership assigned by the office instead of rejecting every teacher.",
+      "Learner credential status is shared, clamped and reports in-progress, ready and issued states consistently across My Courses and certificates."
+    ]
+  },
+  {
     "version": "0.4.2",
     "publishedAt": "2026-12-06T07:40:45Z",
     "feature": "Certificate programs connect several existing courses into one school or external-learner program with progress, eligibility and one program award after all courses are complete.",

@@ -343,18 +343,52 @@ export const elearningService = {
   async scopeFor(session: SessionUser) {
     if (session.role === "teacher") {
       const teacher = await resolveTeacher(session);
-      return { role: "teacher" as const, teacherId: teacher ? String(teacher._id) : null };
+      return {
+        role: "teacher" as const,
+        teacherId: teacher ? String(teacher._id) : null,
+        name: session.name,
+        learnerType: null,
+      };
     }
     if (session.role === "student") {
       const student = await resolveStudent(session);
       const studentId = student ? String(student._id) : null;
-      return { role: "student" as const, studentId, studentIds: studentId ? [studentId] : [] };
+      return {
+        role: "student" as const,
+        studentId,
+        studentIds: studentId ? [studentId] : [],
+        learnerType: student?.learnerType === "external" ? ("external" as const) : ("school" as const),
+        studentName: student ? `${student.firstName} ${student.lastName || ""}`.trim() : session.name,
+        admissionNo: student?.admissionNo || "",
+        name: session.name,
+        children: [],
+      };
     }
     if (session.role === "parent") {
       const students = await resolveChildren(session);
-      return { role: "student" as const, studentId: null, studentIds: students.map((student) => String(student._id)) };
+      return {
+        role: "student" as const,
+        studentId: null,
+        studentIds: students.map((student) => String(student._id)),
+        learnerType: null,
+        studentName: session.name,
+        admissionNo: "",
+        name: session.name,
+        children: students.map((student) => ({
+          id: String(student._id),
+          name: `${student.firstName} ${student.lastName || ""}`.trim(),
+          admissionNo: student.admissionNo || "",
+          learnerType: student.learnerType === "external" ? "external" : "school",
+        })),
+      };
     }
-    return { role: "admin" as const };
+    return { role: "admin" as const, teacherId: null, name: session.name, learnerType: null, children: [] };
+  },
+
+  /** A teacher may only change the course the office assigned to them. */
+  async teacherOwnsCourse(courseId: string, teacherId: string) {
+    await dbConnect();
+    return Boolean(await Course.exists({ _id: courseId, teacherId }));
   },
 
   // —— Courses ——
@@ -719,7 +753,7 @@ export const elearningService = {
       filter.courseId = courseId || { $in: courseIds };
     }
     return Enrollment.find(filter)
-      .populate("courseId", "code title fee level mode branchCode thumbnail")
+      .populate("courseId", "code title fee level mode branchCode thumbnail credentialType minimumProgressPercent audience")
       .populate("studentId", "firstName lastName admissionNo learnerType")
       .sort({ enrolledAt: -1 })
       .lean();
