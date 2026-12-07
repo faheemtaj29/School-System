@@ -1773,7 +1773,7 @@ export const academicService = {
     };
   },
 
-  async saveSyllabus(input: { classId: string; subjectId: string; academicYear?: string; title?: string; totalWeeks?: number; units: ISyllabusUnit[]; notes?: string; published?: boolean }, session: SessionUser) {
+  async saveSyllabus(input: { classId: string; subjectId: string; academicYear?: string; title?: string; totalWeeks?: number; units: ISyllabusUnit[]; notes?: string; board?: string; textbook?: string; published?: boolean }, session: SessionUser) {
     await dbConnect();
     if (!isValidObjectId(input.classId) || !isValidObjectId(input.subjectId)) throw new ServiceError("VALIDATION", "Choose the class and the subject", 400);
     if (!await ClassModel.exists({ _id: input.classId, subjects: input.subjectId })) throw new ServiceError("VALIDATION", "Choose a subject assigned to this class", 400);
@@ -1812,6 +1812,8 @@ export const academicService = {
           totalWeeks: input.totalWeeks || 36,
           units,
           notes: typeof input.notes === "string" ? input.notes.slice(0, 20000) : undefined,
+          ...(typeof input.board === "string" ? { board: input.board.trim().slice(0, 120) } : {}),
+          ...(typeof input.textbook === "string" ? { textbook: input.textbook.trim().slice(0, 200) } : {}),
           ...(typeof input.published === "boolean" ? { published: input.published } : {}),
           createdBy: session.id,
           revisions: revisions as ISyllabusRevision[],

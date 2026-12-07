@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.4.9",
+    "publishedAt": "2026-12-08T14:00:00Z",
+    "feature": "Students and parents now see a colourful My Learning overview with progress for every subject and quick links to Homework & Diary and published results; Distance Learning courses can be started from Play/Nursery, School class, Certificate, Diploma or Degree quick-setup chips; and syllabuses can record an optional board and textbook that students see.",
+    "bugFixes": [
+      "External learners without a class no longer see the misleading message that no subjects are assigned to their class; they now see only their courses."
+    ]
+  },
+  {
     "version": "0.4.8",
     "publishedAt": "2026-12-08T12:00:00Z",
     "feature": "Interactive lessons now support English and Urdu typing practice with an on-screen keyboard, letter tracing, page-by-page book reading and rhymes, and each student's typing speed, accuracy and reading progress is saved.",

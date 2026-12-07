@@ -7,6 +7,7 @@ import { EmptyState, Panel, StatusBadge } from "@/components/ui";
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentProfileView } from "@/components/students/StudentProfileView";
 import { MyCourses } from "@/components/elearning/MyCourses";
+import { LearningSummary } from "@/components/LearningSummary";
 import { IdentityBar } from "@/components/elearning/IdentityBar";
 import { prettyDate, toDateInput } from "@/lib/types";
 
@@ -105,7 +106,7 @@ type Learning = {
   assignments: { _id: string; title: string; dueDate: string; overdue: boolean }[];
   subjects: {
     id: string; name: string;
-    syllabus?: { title: string; notes?: string; units: { no: number; title: string; topics: string[] }[] };
+    syllabus?: { title: string; notes?: string; board?: string; textbook?: string; units: { no: number; title: string; topics: string[] }[] };
     visualLessons: { _id: string; unit?: string; topic: string; ageBand: string; language: string; summary: string; videoUrl?: string; visualUrl?: string; audioUrl?: string; transcript?: string; practice: { prompt: string; answer?: string }[]; completed?: boolean; interactive?: InteractiveContent }[];
     materials: { _id: string; title: string; pages: number; completed?: boolean }[];
   }[];
@@ -160,14 +161,16 @@ function ClassLearning({ childId, student, external = false }: { childId: string
         </div>
       )) : <p>No unsubmitted assignments with a due date.</p>}
     </section> : null}
+    {data?.subjects.length ? <LearningSummary student={student} assignmentsDue={data.assignments.length} subjects={data.subjects.map(subject => ({ id: subject.id, name: subject.name, lessons: subject.visualLessons ?? [], materials: subject.materials }))} /> : null}
     {error ? <p role="alert">Could not load class learning materials.</p> : !data ? <p>Loading class subjects…</p>
-      : !data.subjects.length ? <EmptyState message="No subjects are assigned to this class yet." />
-      : data.subjects.map((subject) => <details key={subject.id}>
+      : !data.subjects.length ? (external ? null : <EmptyState message="No subjects are assigned to this class yet." />)
+      : data.subjects.map((subject) => <details key={subject.id} id={"learn-subject-" + subject.id}>
         <summary>{subject.name}</summary>
         <h4>Syllabus</h4>
         {subject.syllabus ? <ol>{subject.syllabus.units.map((unit) =>
           <li key={unit.no}><strong>{unit.title}</strong><p>{unit.topics.join(", ")}</p></li>
         )}</ol> : <p>No syllabus is available for this subject yet.</p>}
+        {subject.syllabus?.board || subject.syllabus?.textbook ? <p className="nb-meta">{[subject.syllabus.board, subject.syllabus.textbook && "Textbook: " + subject.syllabus.textbook].filter(Boolean).join(" · ")}</p> : null}
         {subject.syllabus?.notes && <><h4>Teacher notes</h4><p style={{ whiteSpace: "pre-wrap" }}>{subject.syllabus.notes}</p></>}
         <h4>Visual lessons</h4>
         {subject.visualLessons?.length ? <div className="student-lesson-grid">{subject.visualLessons.map((lesson) => <details key={lesson._id} className={`student-lesson ${lesson.completed ? "done" : ""}`}>

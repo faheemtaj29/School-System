@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSchoolProfile } from "@/lib/useSchoolProfile";
 import { downloadCsv } from "@/lib/downloadCsv";
@@ -174,6 +175,14 @@ type CourseForm = {
   issuerRoles: ("admin" | "teacher")[];
   outline: CourseChapter[];
 };
+
+const COURSE_TEMPLATES: { label: string; accent: string; description: string; values: Partial<CourseForm> }[] = [
+  { label: "Play / Nursery", accent: "saffron", description: "Rhymes, flashcards, sounds, tracing and simple games.", values: { level: "short", mode: "hybrid", audience: "school", durationWeeks: 36, credentialType: "none" } },
+  { label: "School class", accent: "jade", description: "Class syllabus with lessons, reading, typing practice and quizzes.", values: { level: "short", mode: "hybrid", audience: "both", durationWeeks: 36, credentialType: "none" } },
+  { label: "Certificate", accent: "indigo", description: "Short certificate course with quizzes and a final certificate.", values: { level: "certificate", mode: "online", durationWeeks: 8, credentialType: "certificate", minimumProgressPercent: 80 } },
+  { label: "Diploma", accent: "red", description: "Diploma programme with modules, assignments and a diploma on completion.", values: { level: "diploma", mode: "hybrid", durationWeeks: 24, credentialType: "diploma", minimumProgressPercent: 80 } },
+  { label: "Degree / University", accent: "indigo", description: "Semester-based degree course with credit hours and assessments.", values: { level: "degree", mode: "hybrid", durationWeeks: 16, credentialType: "none" } },
+];
 
 const courseBlank: CourseForm = {
   code: "",
@@ -1696,6 +1705,11 @@ export default function DistanceLearningPage() {
 
         {tab === "courses" ? (
           <>
+            <div className="quick-setup" role="group" aria-label="Quick setup by level">
+              <b>Quick setup:</b>
+              {COURSE_TEMPLATES.map((template) => <button key={template.label} type="button" className={`quick-chip ${template.accent}`} onClick={() => setCourseForm({ ...courseForm, ...template.values, description: courseForm.description || template.description })}>{template.label}</button>)}
+              <small>Fills level, duration and certificate settings. You can still change everything. Add rhymes, flashcards, typing and games in <Link href="/visual-lessons">Interactive Lessons</Link>.</small>
+            </div>
             <div className="form-grid">
               <Field label="Code" required>
                 <input

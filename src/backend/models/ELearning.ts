@@ -577,6 +577,9 @@ export interface ISyllabus {
   totalWeeks: number;
   units: ISyllabusUnit[];
   notes?: string;
+  /** Optional: exam board / curriculum and the textbook this syllabus follows. */
+  board?: string;
+  textbook?: string;
   /** Previous versions of this syllabus, newest last. Optional for old rows. */
   revisions?: ISyllabusRevision[];
   createdBy?: Types.ObjectId;
@@ -625,6 +628,8 @@ const SyllabusSchema = new Schema<ISyllabus>(
     totalWeeks: { type: Number, default: 36 },
     units: { type: [UnitSchema], default: [] },
     notes: String,
+    board: { type: String, trim: true, maxlength: 120 },
+    textbook: { type: String, trim: true, maxlength: 200 },
     revisions: { type: [SyllabusRevisionSchema], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },

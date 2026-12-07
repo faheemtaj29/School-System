@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     if (!cls) return jsonOk({ className: "", assignments, subjects: [] });
     const scope = { classId: cls._id, subjectId: { $in: cls.subjects.map((subject) => subject._id) } };
     const [syllabuses, materials, visualLessons, progress] = await Promise.all([
-      Syllabus.find({ ...scope, published: true, academicYear: academicYearNow() }).select("subjectId title units notes").lean(),
+      Syllabus.find({ ...scope, published: true, academicYear: academicYearNow() }).select("subjectId title units notes board textbook").lean(),
       KnowledgeDoc.find({ ...scope, published: true }).select("subjectId title pages").sort({ title: 1 }).lean(),
       VisualLesson.find({ ...scope, status: "published" }).select("subjectId unit topic ageBand language summary videoUrl visualUrl audioUrl transcript practice interactive").sort({ updatedAt: -1 }).lean(),
       LearningProgress.find({ studentId: child._id, classId: cls._id }).select("resourceId status").lean(),

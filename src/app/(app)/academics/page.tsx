@@ -6,7 +6,7 @@ import { EmptyState, Field, Hero, Panel, inputClass } from "@/components/ui";
 type Sub = { _id: string; name: string; code?: string };
 type Cls = { _id: string; name: string; section: string; subjects?: Sub[] };
 type Unit = { no: number; title: string; idea?: string; topics: string[]; term: "first" | "second"; weekFrom: number; weekTo: number; status: "pending" | "teaching" | "done" };
-type Syl = { _id?: string; classId: string; subjectId: string; academicYear: string; title: string; totalWeeks: number; units: Unit[]; notes?: string; published?: boolean; note?: string };
+type Syl = { _id?: string; classId: string; subjectId: string; academicYear: string; title: string; totalWeeks: number; units: Unit[]; notes?: string; board?: string; textbook?: string; published?: boolean; note?: string };
 type PaperQ = { text: string; options?: string[]; answer?: string; marks: number; source: string };
 type Paper = { school: string; className: string; subject: string; term: string; minutes: number; totalMarks: number; seed: number; fromBank: number; generated: number; sections: { title: string; instructions: string; questions: PaperQ[] }[] };
 type Plan = { topic: string; className: string; subject: string; minutes: number; unit: string; objectives: string[]; materials: string[]; steps: { min: number; title: string; detail: string }[]; assessment: string[]; answers: string[]; homework: string; differentiation: string };
@@ -312,6 +312,10 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
       </Panel>
       {syl ? (
         <Panel title={syl.title} meta={`${syl.units.filter((u) => u.status === "done").length}/${syl.units.length} DONE · ${syl.academicYear}${saved ? "" : " · NOT SAVED"}`}>
+          <div className="form-grid">
+            <Field label="Board / curriculum (optional)"><input className={inputClass} maxLength={120} placeholder="e.g. Punjab Board, Oxford, Cambridge" value={syl.board || ""} onChange={(e) => setSyl({ ...syl, board: e.target.value })} /></Field>
+            <Field label="Textbook (optional)"><input className={inputClass} maxLength={200} placeholder="Book name and edition" value={syl.textbook || ""} onChange={(e) => setSyl({ ...syl, textbook: e.target.value })} /></Field>
+          </div>
           <Field label="Teacher notes"><textarea className={inputClass} rows={4} value={syl.notes || ""} onChange={(e) => setSyl({ ...syl, notes: e.target.value })} /></Field>
           <div className="row-actions" style={{ marginTop: 10 }}>
             <button type="button" className="btn-ghost" disabled={busy} onClick={() => save()}>Save draft</button>
