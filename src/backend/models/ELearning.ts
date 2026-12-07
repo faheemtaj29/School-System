@@ -483,7 +483,7 @@ export interface IVisualLesson {
   visualUrl?: string;
   audioUrl?: string;
   transcript?: string;
-  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[]; flashcards?: { front: string; back: string }[]; matching?: { left: string; right: string }[] };
+  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[]; flashcards?: { front: string; back: string }[]; matching?: { left: string; right: string }[]; typing?: { target: string; hint?: string }[]; reading?: string[]; rhyme?: { title: string; lines: string[] }; tracing?: boolean };
   practice: { prompt: string; answer?: string }[];
   status: "draft" | "published";
   revisions?: { changedAt: Date; changedBy?: Types.ObjectId; snapshot: Record<string, unknown> }[];
@@ -509,6 +509,10 @@ const VisualLessonSchema = new Schema<IVisualLesson>({
     additionalQuestions: { type: [{ _id: false, prompt: String, choices: [String], correctChoice: String }], default: undefined },
     flashcards: { type: [{ _id: false, front: { type: String, maxlength: 300 }, back: { type: String, maxlength: 1000 } }], default: undefined },
     matching: { type: [{ _id: false, left: { type: String, maxlength: 300 }, right: { type: String, maxlength: 300 } }], default: undefined },
+    typing: { type: [{ _id: false, target: { type: String, maxlength: 200 }, hint: { type: String, maxlength: 120 } }], default: undefined },
+    reading: { type: [{ type: String, maxlength: 2000 }], default: undefined },
+    rhyme: { type: { _id: false, title: { type: String, maxlength: 120 }, lines: [{ type: String, maxlength: 200 }] }, default: undefined },
+    tracing: { type: Boolean, default: undefined },
   },
   practice: [{ prompt: { type: String, required: true, maxlength: 1000 }, answer: { type: String, maxlength: 1000 } }],
   status: { type: String, enum: ["draft", "published"], default: "draft", index: true },

@@ -181,6 +181,11 @@ function ClassLearning({ childId, student, external = false }: { childId: string
             const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error("Quiz attempt was not saved");
             return { correct: Array.isArray(result.correct) ? result.correct as boolean[] : undefined };
+          } : undefined} onActivity={student ? async activity => {
+            await fetch("/api/portal/learning/progress", {
+              method: "POST", headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ resourceId: lesson._id, activity }),
+            }).catch(() => undefined);
           } : undefined} /> : null}
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noreferrer">Watch lesson video</a></p> : null}
           {lesson.visualUrl ? <p><a href={lesson.visualUrl} target="_blank" rel="noreferrer">Open chart / visual</a></p> : null}

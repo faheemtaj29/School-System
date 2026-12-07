@@ -1,6 +1,9 @@
 export type LessonQuestion = { prompt: string; choices: string[]; correctChoice?: string };
 export type Flashcard = { front: string; back: string };
 export type MatchPair = { left: string; right: string };
+/** A word or sentence a child practises typing. Language is detected from the text, so one list can mix English and Urdu. */
+export type TypingItem = { target: string; hint?: string };
+export type Rhyme = { title: string; lines: string[] };
 
 /** A visual lesson's interactive block. New activities are additive so older lessons keep working. */
 export type InteractiveContent = {
@@ -17,6 +20,10 @@ export type InteractiveContent = {
   additionalQuestions?: LessonQuestion[];
   flashcards?: Flashcard[];
   matching?: MatchPair[];
+  typing?: TypingItem[];
+  reading?: string[];
+  rhyme?: Rhyme;
+  tracing?: boolean;
 };
 
 export function lessonQuestions(content?: (Partial<LessonQuestion> & { additionalQuestions?: LessonQuestion[] }) | null) {
@@ -103,4 +110,62 @@ export function mediaKind(url?: string): "image" | "audio" | "video" | "file" | 
   if (/\.(mp3|m4a|wav|ogg|aac)$/.test(path)) return "audio";
   if (/\.(mp4|webm|mov|ogv)$/.test(path)) return "video";
   return "file";
+}
+
+/** Trim typing items, drop empty or duplicate targets and keep the payload bounded. */
+export function normalizeTyping(items?: TypingItem[] | null, max = 10): TypingItem[] {
+  const seen = new Set<string>();
+  const result: TypingItem[] = [];
+  for (const item of items ?? []) {
+    const target = String(item?.target ?? "").trim().replace(/\s+/g, " ");
+    const hint = String(item?.hint ?? "").trim();
+    if (!target || target.length > 200 || seen.has(target)) continue;
+    seen.add(target);
+    result.push(hint ? { target, hint } : { target });
+    if (result.length === max) break;
+  }
+  return result;
+}
+
+/** Trim reading pages (one string per page) and drop empty ones. */
+export function normalizeReading(pages?: string[] | null, max = 20): string[] {
+  return (pages ?? []).map((page) => String(page ?? "").trim()).filter(Boolean).slice(0, max).map((page) => page.slice(0, 2000));
+}
+
+/** A rhyme needs a title and at least one line. */
+export function normalizeRhyme(rhyme?: Rhyme | null): Rhyme | undefined {
+  const title = String(rhyme?.title ?? "").trim().slice(0, 120);
+  const lines = (rhyme?.lines ?? []).map((line) => String(line ?? "").trim().slice(0, 200)).filter(Boolean).slice(0, 40);
+  return title && lines.length ? { title, lines } : undefined;
+}
+
+/** Which keyboard to show for a piece of text. */
+export function scriptOf(text: string): "urdu" | "english" {
+  return /\p{Script=Arabic}/u.test(text) ? "urdu" : "english";
+}
+
+export const KEYBOARD_ROWS: Record<"english" | "urdu", string[][]> = {
+  english: [
+    "qwertyuiop".split(""),
+    "asdfghjkl".split(""),
+    "zxcvbnm".split(""),
+  ],
+  urdu: [
+    ["ا", "آ", "ب", "پ", "ت", "ٹ", "ث", "ج", "چ", "ح", "خ"],
+    ["د", "ڈ", "ذ", "ر", "ڑ", "ز", "ژ", "س", "ش", "ص", "ض"],
+    ["ط", "ظ", "ع", "غ", "ف", "ق", "ک", "گ", "ل", "م", "ن", "ں"],
+    ["و", "ہ", "ھ", "ء", "ی", "ے", "ئ", "ؤ", "۔", "،", "؟"],
+  ],
+};
+
+/** Typing result: accuracy is the share of target characters typed correctly in place; wpm uses 5 characters per word. */
+export function typingScore(target: string, typed: string, seconds: number): { accuracy: number; wpm: number } {
+  const goal = Array.from(target);
+  const entered = Array.from(typed);
+  if (!goal.length) return { accuracy: 0, wpm: 0 };
+  const right = goal.reduce((total, char, index) => total + (entered[index] === char ? 1 : 0), 0);
+  const accuracy = Math.max(0, Math.round((right / Math.max(goal.length, entered.length)) * 100));
+  const minutes = Math.max(seconds, 1) / 60;
+  const wpm = Math.round((entered.length / 5) / minutes);
+  return { accuracy, wpm };
 }

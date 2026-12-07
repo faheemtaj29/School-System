@@ -33,6 +33,10 @@ const bodySchema = z.object({
     symbol: z.string().max(40), word: z.string().max(120), sentence: z.string().max(500).optional(), spelling: z.string().max(200).optional(), prompt: z.string().max(500).optional(), choices: z.array(z.string().max(120)).max(6).optional(), correctChoice: z.string().max(120).optional(), additionalQuestions: z.array(question).max(9).optional(),
     flashcards: z.array(flashcard).max(20).refine(cards => new Set(cards.map((card) => card.front.toLowerCase())).size === cards.length, "Use each flashcard front once").optional(),
     matching: z.array(matchPair).max(12).refine(pairs => new Set(pairs.map((pair) => pair.left.toLowerCase())).size === pairs.length && new Set(pairs.map((pair) => pair.right.toLowerCase())).size === pairs.length, "Use each matching item once").optional(),
+    typing: z.array(z.object({ target: z.string().trim().min(1).max(200), hint: z.string().trim().max(120).optional() })).max(10).optional(),
+    reading: z.array(z.string().trim().min(1).max(2000)).max(20).optional(),
+    rhyme: z.object({ title: z.string().trim().min(1).max(120), lines: z.array(z.string().trim().min(1).max(200)).min(1).max(40) }).optional(),
+    tracing: z.boolean().optional(),
   }).optional(),
 });
 async function allowed(session: NonNullable<Awaited<ReturnType<typeof requireAuth>>["session"]>, classId: string, subjectId: string) {

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { LessonTyping } from "@/components/LessonTyping";
 import {
   lessonQuestions,
   matchingCorrect,
@@ -13,11 +14,17 @@ import {
 
 export type { InteractiveContent } from "@/lib/lessonQuiz";
 export type QuizOutcome = { correct?: boolean[] };
+/** Practice results reported by the typing, reading and tracing activities. */
+export type LessonActivity =
+  | { kind: "typing"; accuracy: number; wpm: number }
+  | { kind: "reading"; pagesRead: number }
+  | { kind: "tracing" };
 
-export function EarlyLessonPlayer({ item, language, onQuizFinished }: {
+export function EarlyLessonPlayer({ item, language, onQuizFinished, onActivity }: {
   item: InteractiveContent;
   language?: string;
   onQuizFinished?: (answers: string[]) => Promise<QuizOutcome | void>;
+  onActivity?: (activity: LessonActivity) => Promise<void> | void;
 }) {
   const [answer, setAnswer] = useState("");
   const [answers, setAnswers] = useState<string[]>([]);
@@ -126,6 +133,16 @@ export function EarlyLessonPlayer({ item, language, onQuizFinished }: {
         <video className="early-media-player" controls preload="metadata" src={item.audioUrl}>Your browser cannot play this recording.</video>
       ) : null}
 
+      {item.rhyme?.title && item.rhyme.lines?.length ? (
+        <section className="early-rhyme" aria-label="Rhyme">
+          <h4>{item.rhyme.title}</h4>
+          <ol>{item.rhyme.lines.map((line, index) => <li key={index}>{line}</li>)}</ol>
+          <button type="button" className="btn-ghost" onClick={() => speak(item.rhyme!.lines.join(". "))}>🔊 Read the rhyme aloud</button>
+        </section>
+      ) : null}
+
+      {item.tracing && symbol ? <TracingPad symbol={symbol} onDone={() => void onActivity?.({ kind: "tracing" })} /> : null}
+
       {flashcards.length ? (
         <section className="early-flashcards" aria-label="Flashcards">
           <h4>Flashcards</h4>
@@ -188,6 +205,10 @@ export function EarlyLessonPlayer({ item, language, onQuizFinished }: {
         </section>
       ) : null}
 
+      {item.reading?.length ? <ReadingPages pages={item.reading} speak={speak} onFinish={(pagesRead) => void onActivity?.({ kind: "reading", pagesRead })} /> : null}
+
+      {item.typing?.length ? <LessonTyping items={item.typing} onDone={(result) => void onActivity?.({ kind: "typing", ...result })} /> : null}
+
       {questions.length ? (
         <section className="early-quiz" aria-label="Lesson quiz">
           {complete ? (
@@ -215,5 +236,92 @@ export function EarlyLessonPlayer({ item, language, onQuizFinished }: {
         </section>
       ) : null}
     </div>
+  );
+}
+
+/** Trace the lesson symbol with a finger or mouse. */
+function TracingPad({ symbol, onDone }: { symbol: string; onDone?: () => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drawing = useRef(false);
+  const [done, setDone] = useState(false);
+  const paintGuide = useCallback(() => {
+    const el = canvas.current;
+    const ctx = el?.getContext("2d");
+    if (!el || !ctx) return;
+    ctx.clearRect(0, 0, el.width, el.height);
+    ctx.fillStyle = "#d0d5dd";
+    ctx.font = "bold 150px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(symbol, el.width / 2, el.height / 2);
+  }, [symbol]);
+  useEffect(() => paintGuide(), [paintGuide]);
+
+  function point(event: React.PointerEvent<HTMLCanvasElement>) {
+    const el = canvas.current!;
+    const rect = el.getBoundingClientRect();
+    return { x: ((event.clientX - rect.left) * el.width) / rect.width, y: ((event.clientY - rect.top) * el.height) / rect.height };
+  }
+  function start(event: React.PointerEvent<HTMLCanvasElement>) {
+    const ctx = canvas.current?.getContext("2d");
+    if (!ctx) return;
+    drawing.current = true;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const { x, y } = point(event);
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+  }
+  function move(event: React.PointerEvent<HTMLCanvasElement>) {
+    const ctx = canvas.current?.getContext("2d");
+    if (!drawing.current || !ctx) return;
+    const { x, y } = point(event);
+    ctx.strokeStyle = "#157a5c";
+    ctx.lineWidth = 10;
+    ctx.lineCap = "round";
+    ctx.lineTo(x, y);
+    ctx.stroke();
+  }
+
+  return (
+    <section className="early-tracing" aria-label="Letter tracing">
+      <h4>Trace it</h4>
+      <p className="early-hint">Draw over the grey letter with your finger or mouse.</p>
+      <canvas
+        ref={canvas}
+        width={320}
+        height={220}
+        role="img"
+        aria-label={`Tracing pad for ${symbol}`}
+        style={{ touchAction: "none", maxWidth: "100%", border: "2px dashed #98a2b3", borderRadius: 12, background: "#fff" }}
+        onPointerDown={start}
+        onPointerMove={move}
+        onPointerUp={() => { drawing.current = false; }}
+        onPointerCancel={() => { drawing.current = false; }}
+      />
+      <div className="early-actions">
+        <button type="button" className="btn-ghost" onClick={() => { paintGuide(); setDone(false); }}>Clear</button>
+        <button type="button" className="btn-ghost" disabled={done} onClick={() => { setDone(true); onDone?.(); }}>{done ? "Done ✓" : "I traced it"}</button>
+      </div>
+    </section>
+  );
+}
+
+/** Page-by-page reading with read-aloud. */
+function ReadingPages({ pages, speak, onFinish }: { pages: string[]; speak: (text: string) => void; onFinish?: (pagesRead: number) => void }) {
+  const [page, setPage] = useState(0);
+  const [finished, setFinished] = useState(false);
+  const last = page === pages.length - 1;
+  return (
+    <section className="early-reading" aria-label="Reading">
+      <h4>Read</h4>
+      <p className="early-hint">Page {page + 1} of {pages.length}</p>
+      <p className="early-reading-page">{pages[page]}</p>
+      <div className="early-actions">
+        <button type="button" className="btn-ghost" onClick={() => speak(pages[page])}>🔊 Read this page to me</button>
+        <button type="button" className="btn-ghost" disabled={page === 0} onClick={() => setPage(page - 1)}>Back</button>
+        {!last ? <button type="button" className="btn-ghost" onClick={() => setPage(page + 1)}>Next page</button> : null}
+        {last ? <button type="button" className="btn-ghost" disabled={finished} onClick={() => { setFinished(true); onFinish?.(pages.length); }}>{finished ? "Finished ✓" : "I finished reading"}</button> : null}
+      </div>
+    </section>
   );
 }

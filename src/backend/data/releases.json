@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.4.8",
+    "publishedAt": "2026-12-08T12:00:00Z",
+    "feature": "Interactive lessons now support English and Urdu typing practice with an on-screen keyboard, letter tracing, page-by-page book reading and rhymes, and each student's typing speed, accuracy and reading progress is saved.",
+    "bugFixes": [
+      "Un-marking a lesson as completed now clears its old completion date instead of leaving a stale date on the student's progress record."
+    ]
+  },
+  {
     "version": "0.4.7",
     "publishedAt": "2026-12-07T18:40:00Z",
     "feature": "Interactive lessons now support flashcards and matching-pair activities, and the existing lesson editor can upload images, narration audio and video files directly instead of only accepting links.",

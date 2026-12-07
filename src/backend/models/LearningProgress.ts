@@ -10,6 +10,12 @@ const LearningProgressSchema = new Schema({
   startedAt: { type: Date, default: Date.now },
   completedAt: Date,
   quiz: { lessonUpdatedAt: Date, correct: { type: [Boolean], default: undefined } },
+  /** Optional practice results from typing, reading and tracing activities. Older records simply have no activity. */
+  activity: {
+    typing: { accuracy: Number, wpm: Number, bestAccuracy: Number, bestWpm: Number, attempts: Number, at: Date },
+    reading: { pagesRead: Number, at: Date },
+    tracingAt: Date,
+  },
 }, { timestamps: true });
 LearningProgressSchema.index({ studentId: 1, resourceId: 1 }, { unique: true });
 export const LearningProgress = models.LearningProgress || model("LearningProgress", LearningProgressSchema);

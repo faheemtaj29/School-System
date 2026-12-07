@@ -8,6 +8,12 @@ import {
   normalizeMatching,
   shuffledIndexes,
   withoutAnswers,
+  normalizeTyping,
+  normalizeReading,
+  normalizeRhyme,
+  scriptOf,
+  typingScore,
+  KEYBOARD_ROWS,
 } from "../src/lib/lessonQuiz.ts";
 
 test("lesson questions combine the main question with additional ones", () => {
@@ -99,4 +105,31 @@ test("media kind is inferred from the file extension", () => {
   assert.equal(mediaKind("https://example.test/video.webm#t=10"), "video");
   assert.equal(mediaKind("https://example.test/worksheet.pdf"), "file");
   assert.equal(mediaKind(undefined), null);
+});
+
+test("typing items are trimmed, de-duplicated and bounded", () => {
+  const items = normalizeTyping([{ target: "  Apple " }, { target: "Apple" }, { target: "" }, { target: "آم", hint: "mango" }]);
+  assert.deepEqual(items, [{ target: "Apple" }, { target: "آم", hint: "mango" }]);
+  assert.equal(normalizeTyping(Array.from({ length: 30 }, (_, i) => ({ target: "w" + i }))).length, 10);
+});
+
+test("typing score counts characters typed correctly in place", () => {
+  assert.deepEqual(typingScore("cat", "cat", 6), { accuracy: 100, wpm: 6 });
+  assert.equal(typingScore("cat", "cut", 6).accuracy, 67);
+  assert.equal(typingScore("cat", "", 6).accuracy, 0);
+  assert.equal(typingScore("cat", "catalog", 6).accuracy, 43);
+  assert.deepEqual(typingScore("", "x", 5), { accuracy: 0, wpm: 0 });
+});
+
+test("urdu text gets the urdu keyboard and english text the english one", () => {
+  assert.equal(scriptOf("آم"), "urdu");
+  assert.equal(scriptOf("Apple"), "english");
+  assert.ok(KEYBOARD_ROWS.urdu.flat().includes("ٹ"));
+  assert.equal(KEYBOARD_ROWS.english.flat().length, 26);
+});
+
+test("reading pages and rhymes ignore empty content", () => {
+  assert.deepEqual(normalizeReading(["  one ", "", "two"]), ["one", "two"]);
+  assert.equal(normalizeRhyme({ title: "Ducks", lines: ["", " "] }), undefined);
+  assert.deepEqual(normalizeRhyme({ title: " Ducks ", lines: ["line a", "", "line b"] }), { title: "Ducks", lines: ["line a", "line b"] });
 });
