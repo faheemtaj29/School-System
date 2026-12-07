@@ -1,4 +1,4 @@
-# Enhancement Audit — v0.4.5 baseline, proposed v0.4.6
+# Enhancement Audit — v0.4.5 baseline, delivered v0.4.6
 
 **Batch 1 deliverable** — existing-implementation audit, feature comparison matrix, gap register.
 No application code was changed in this batch. This document is the before-state record.
@@ -236,8 +236,12 @@ Batch 1 changed no application code and touched no production data. Batch 2 chan
 
 ## 9. Batch 2 completion report — v0.4.6
 
-**Status:** implemented, locally verified, ready for the signed release pipeline.
-**Release:** `0.4.6` is the top entry in `src/backend/data/releases.json`.
+**Status:** **published and installed.** The signed release is live on GitHub and active on the
+installed server. The first activation attempt hit an unrelated port conflict on the host; it rolled
+back safely and the retry succeeded (see §9.8).
+**Release:** [`v0.4.6`](https://github.com/faheemtaj29/School-System/releases/tag/v0.4.6) — tag
+`v0.4.6` at commit `3c4c4be63324993532986434b4e2f6e3d340e296`; `0.4.6` is the top entry in
+`src/backend/data/releases.json`.
 
 ### 9.1 Scope delivered
 
@@ -282,7 +286,10 @@ Batch 1 changed no application code and touched no production data. Batch 2 chan
 - `revisions` is optional with a default of `[]`; existing syllabus documents load unchanged.
 - **No migration is required** and none was added.
 - No collection, page, API route or navigation item was duplicated or removed.
-- No production database was read or written during verification.
+- The source-tree checks did not touch production data. On the installed server every update takes a
+  pre-update database backup; the failed first attempt (§9.8) restored that backup during its
+  automatic rollback, and the successful retry took a fresh backup before switching. No school
+  record was lost or edited by the upgrade or the repair.
 
 ### 9.5 Verification evidence
 
@@ -293,7 +300,11 @@ Batch 1 changed no application code and touched no production data. Batch 2 chan
 | `npm test` | **PASS** — 85/85, including 7 new syllabus-history tests |
 | `node scripts/release/verify-package.mjs --source . --version 0.4.6` | **PASS** |
 | `node scripts/migrations/run.js check` | **PASS** — 7 migration files |
-| Production build / packaged smoke / isolated upgrade | Run by the signed publisher (see release handoff) |
+| `npm audit --audit-level=high` | **PASS** — no high/critical advisories (7 low/moderate only) |
+| Signed publisher (`deploy\windows\Publish-Release.ps1`) | **PASS** — stable/latest release with three assets; D: artifacts refreshed |
+| Production build, packaged login smoke, 32 module reads, field readback/marks/payroll smoke | **PASS** |
+| Isolated `0.4.5` → `0.4.6` upgrade with data preserved | **PASS**, no pending migrations |
+| Installed-server activation | **PASS** after the port-conflict retry (§9.8) |
 
 ### 9.6 Known limits
 
@@ -307,6 +318,45 @@ Batch 1 changed no application code and touched no production data. Batch 2 chan
 - The signed updater keeps the previous installed version available for rollback.
 - Since no migration was added, rollback has no schema step.
 - Older application code simply ignores the optional `revisions` field.
+- The failed first activation exercised this path: it restored `0.4.5` and the pre-update database
+  backup automatically, then quarantined the candidate (§9.8).
 
-No production data was touched. No schema was migrated. No unrelated module was modified.
+No production data was lost. No schema was migrated. No unrelated module was modified.
+
+### 9.8 Post-publish installation and incident record
+
+The release itself was correct. The first activation on the installed server was blocked by a
+pre-existing host problem, rolled back safely, and succeeded on retry.
+
+- **Symptom.** The automatic update stopped at “Restarting and checking the server” with
+  `Application 0.4.6 did not pass its MongoDB and database migration health check on port 3002`,
+  restored `0.4.5`, and quarantined `0.4.6` in `rejected.txt`.
+- **Root cause.** Since the 22:45 (local) boot, a legacy scheduled task `\Sabaq School Server` had
+  been running `runtime\run-app.ps1` directly, outside the Windows service. Its node process
+  (SYSTEM, PID 5428) kept serving `0.4.5` on port 3002 after the task wrapper exited. Every WinSW
+  service child then failed with `EADDRINUSE` and exited 1, so the updater’s health check always
+  reached the old `0.4.5` process. A duplicate pm2-managed `school` app from the source checkout was
+  retrying the same port as well.
+- **Remediation.** Deleted the pm2 `school` entry and saved an empty process list; disabled the
+  legacy scheduled task; terminated the orphan node; restarted and verified the service on `0.4.5`;
+  cleared the stale `rejected.txt`; the signed maintenance task then downloaded and installed `0.4.6`
+  normally (`downloading` 18:22:55Z → `installed` 18:23:36Z).
+- **Result (2026-12-07T18:23:36Z).** `active.txt` = `0.4.6`; authenticated health check passed with
+  `migrationsPending = 0`; update phase `installed`; service `SabaqSchoolApp` Running with port 3002
+  owned by its own child (`node` ← `powershell` ← `SabaqSchoolApp.exe`); root page HTTP 200; no
+  service terminations after activation; `versions\0.4.5` retained for rollback.
+- **Data safety.** The failed attempt’s rollback restored
+  `backups\20261207T180803Z-0.4.5-…`; the retry took `backups\20261207T182326Z-0.4.5-…` before
+  switching. No school record was dropped or edited by the repair.
+- **Follow-up for other installs.** Port 3002 must have exactly one owner: the `SabaqSchoolApp`
+  service. Before diagnosing an update failure, check for a legacy `\Sabaq School Server` scheduled
+  task and for a second pm2 / `local-server` copy.
+
+**Signed assets (SHA-256):**
+
+| Asset | SHA-256 |
+|---|---|
+| `school-update.zip` (49,047,271 bytes) | `1e0b0a3239edd2b2f133061a44f70d2936b3d74a8c12abc23dd71f7ffc1509ee` |
+| `Sabaq-School-Server-Setup-0.4.6-x64.exe` | `88da24b8f2bd0987befacc333a74f3528c3ad003a92d1c8985692f61fc08deae` |
+| `Sabaq-School-Server-Source-0.4.6.zip` | `6bc59486f8f453d297942d7ec1c2b576b8247da71c6a5f86725ce62ac9a58e76` |
 
