@@ -364,8 +364,8 @@ pre-existing host problem, rolled back safely, and succeeded on retry.
 
 ## 10. Batch 3 completion report — v0.4.7
 
-**Status:** implemented, verified locally, ready for the signed publication step. Publication and
-installed-server evidence are added after the pipeline completes (§10.6).
+**Status:** implemented, verified locally, published as **v0.4.7** and installed on the school server
+(§10.6).
 **Release:** `0.4.7` is the top entry in `src/backend/data/releases.json`.
 
 ### 10.1 Scope delivered
@@ -451,8 +451,37 @@ uses the existing class, subject, syllabus and progress relationships.
 
 ### 10.6 Publication and installation
 
-Pending the signed publisher run. This section will record the tag, commit, asset hashes, D:
-refresh, isolated upgrade result and installed-server health.
+**Published:** 2026-12-07T18:50Z through the signed publisher
+(`deploy\windows\Publish-Release.ps1`). Source tag `v0.4.7` points to commit
+`d0496fc4c578ee90b9e55aa095fd4e376e72e1cc`; the source tag was pushed and verified against the
+packaged commit before the draft release was uploaded.
+
+| Asset | SHA-256 |
+|---|---|
+| `school-update.zip` | `6c54cf1930aea121077688335999441ae2cf7ff53f7a7ae8627672e69df8cfdd` |
+| `Sabaq-School-Server-Setup-0.4.7-x64.exe` | `1afbbe5d3c56a8847407971be6ff3274da7752fbbcbefb4cccc226a234b62ed8` |
+| `Sabaq-School-Server-Source-0.4.7.zip` | `c9feb95e76014401bb03577d94f51232e91a539b2a2c232a6147d8c61ddaf19e` |
+
+**Publisher verification:** source gate, typecheck, lint, production build (181 routes), packaged
+login/manifest/asset smoke, isolated-database admin journey, 32 module reads, field readback for
+timetable/lessons/distance courses/exams/payroll, isolated `0.4.6 → 0.4.7` upgrade with data
+preserved, and installer compile all passed. The signed assets were mirrored and hash-verified in
+`D:\Sabaq-v0.1.9`.
+
+**Installed server:** the automatic updater detected 0.4.7 at `2026-12-07T18:53Z`, downloaded and
+verified the signed package, and installed it at `2026-12-07T19:08:13Z` after the standard
+10-minute admin window. `active.txt` now reads `0.4.7`; the update journal reports phase
+`installed` (written only after the version-specific health check and zero pending migrations).
+Verification after activation:
+
+- `SabaqSchoolApp` service **Running**; the app listener on port 3002 belongs to its child Node
+  process (`pid 6656`), not a second copy. pm2 has no managed apps.
+- Root page returns **HTTP 200**; no service crash or error events were logged in the surrounding
+  25 minutes.
+- Maintenance log shows `No pending migrations.` and `Installed release 0.4.7.`.
+- `versions\0.4.6` is retained (plus the retired copy) for rollback; the pre-update database backup
+  `20261207T190801Z-0.4.6-…` was written by the updater.
+
 
 ### 10.7 Known limits
 
