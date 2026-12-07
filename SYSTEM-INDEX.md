@@ -6,7 +6,7 @@ Regenerate with `node scripts/update-system-map.mjs`. Check for additions, remov
 
 **Coverage:** 76 page entry files · 170 HTTP handler files · 4 route scaffolding files · 54 services · 39 controllers · 42 model/schema files · 109 literal model registrations · 12 validators · 73 UI components.
 
-Every file under src is listed (553 total). Deployment scripts, runtime, migrations, tests, workflows and public assets also have their own lists below.
+Every file under src is listed (554 total). Deployment scripts, runtime, migrations, tests, workflows and public assets also have their own lists below.
 
 Routes below are derived from App Router filenames. A handler marked “inspect source” uses an export shape the index does not infer. Model references are literal schema refs; dynamic references and app-side joins are explained in the system graph. The index includes source paths for both.
 
@@ -460,6 +460,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [src/backend/lib/rateLimit.ts](<src/backend/lib/rateLimit.ts>)
 - [src/backend/lib/session.ts](<src/backend/lib/session.ts>)
 - [src/backend/lib/setupHistory.ts](<src/backend/lib/setupHistory.ts>)
+- [src/backend/lib/syllabusHistory.ts](<src/backend/lib/syllabusHistory.ts>)
 - [src/backend/lib/workflowEngine.ts](<src/backend/lib/workflowEngine.ts>)
 
 ## Shared application logic
@@ -705,6 +706,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [scripts/setup-google-drive-backup.ps1](<scripts/setup-google-drive-backup.ps1>)
 - [scripts/setup-local-ai.bat](<scripts/setup-local-ai.bat>)
 - [scripts/student-status-audit.cjs](<scripts/student-status-audit.cjs>)
+- [scripts/syllabus-history.test.mjs](<scripts/syllabus-history.test.mjs>)
 - [scripts/test-payroll-ledger.test.js](<scripts/test-payroll-ledger.test.js>)
 - [scripts/update-system-map.mjs](<scripts/update-system-map.mjs>)
 - [scripts/visual-lesson-content.test.js](<scripts/visual-lesson-content.test.js>)

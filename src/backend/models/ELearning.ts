@@ -547,6 +547,19 @@ export interface ISyllabusUnit {
   doneOn?: Date;
 }
 
+export interface ISyllabusRevision {
+  changedAt: Date;
+  changedBy?: Types.ObjectId;
+  action: "save" | "publish" | "restore";
+  snapshot: {
+    title?: string;
+    totalWeeks?: number;
+    units?: ISyllabusUnit[];
+    notes?: string;
+    published?: boolean;
+  };
+}
+
 export interface ISyllabus {
   published?: boolean;
   classId: Types.ObjectId;
@@ -556,6 +569,8 @@ export interface ISyllabus {
   totalWeeks: number;
   units: ISyllabusUnit[];
   notes?: string;
+  /** Previous versions of this syllabus, newest last. Optional for old rows. */
+  revisions?: ISyllabusRevision[];
   createdBy?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
@@ -576,6 +591,22 @@ const UnitSchema = new Schema<ISyllabusUnit>(
   { _id: false }
 );
 
+const SyllabusRevisionSchema = new Schema<ISyllabusRevision>(
+  {
+    changedAt: { type: Date, default: Date.now },
+    changedBy: { type: Schema.Types.ObjectId, ref: "User" },
+    action: { type: String, enum: ["save", "publish", "restore"], default: "save" },
+    snapshot: {
+      title: { type: String, maxlength: 200 },
+      totalWeeks: Number,
+      units: { type: [UnitSchema], default: [] },
+      notes: String,
+      published: Boolean,
+    },
+  },
+  { _id: false }
+);
+
 const SyllabusSchema = new Schema<ISyllabus>(
   {
     classId: { type: Schema.Types.ObjectId, ref: "Class", required: true },
@@ -586,6 +617,7 @@ const SyllabusSchema = new Schema<ISyllabus>(
     totalWeeks: { type: Number, default: 36 },
     units: { type: [UnitSchema], default: [] },
     notes: String,
+    revisions: { type: [SyllabusRevisionSchema], default: [] },
     createdBy: { type: Schema.Types.ObjectId, ref: "User" },
   },
   { timestamps: true }

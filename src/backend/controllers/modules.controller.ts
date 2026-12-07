@@ -1410,6 +1410,8 @@ export const academicController = {
       assertAcademicScope(scope, classId, subjectId);
       if (kind === "questions") return jsonOk({ questions: await academicService.listQuestions({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, type: q.get("type") || undefined }) });
       if (kind === "coverage") return jsonOk({ coverage: await academicService.coverage(scope?.classIds) });
+      if (kind === "syllabus-years") return jsonOk({ years: await academicService.syllabusYears({ classIds: scope?.classIds, subjectIds: scope?.subjectIds }) });
+      if (kind === "syllabus-history") return jsonOk(await academicService.syllabusRevisions(q.get("id") || "", session!));
       return jsonOk({ syllabi: await academicService.listSyllabi({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, year: q.get("year") || undefined }) });
     } catch (e) {
       return fromServiceError(e);
@@ -1442,6 +1444,8 @@ export const academicController = {
         case "remove-syllabus":
           if (session!.role !== "admin") return jsonError("Only the administrator can delete a syllabus", 403);
           return jsonOk(await academicService.removeSyllabus(str("id"), session!));
+        case "restore-syllabus":
+          return jsonOk(await academicService.restoreSyllabusRevision(str("id"), num("revisionIndex") || 0, session!));
         case "lesson":
           return jsonOk(await academicService.lessonPlan({ topic: str("topic"), classId: str("classId") || undefined, subjectId: str("subjectId") || undefined, minutes: num("minutes") }));
         case "paper":

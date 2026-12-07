@@ -140,10 +140,26 @@ export default function AcademicsPage() {
 
 type Common = { picker: (needSubject?: boolean) => React.ReactNode; run: <T>(fn: () => Promise<T>) => Promise<T | undefined>; busy: boolean };
 
+/** Matches the server's session year (April–March). */
+function currentAcademicYear() {
+  const d = new Date();
+  const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1;
+  return `${y}-${String(y + 1).slice(2)}`;
+}
+
+type HistoryRow = { index: number; changedAt: string; action: string; title: string; units: number; totalWeeks: number; published: boolean };
+type HistoryState = { updatedAt: string; current: { title: string; academicYear: string; totalWeeks: number; units: number; notes: boolean; published: boolean }; revisions: HistoryRow[] };
+
 function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & { classId: string; subjectId: string; setOk: (s: string) => void }) {
+  const [year, setYear] = useState(currentAcademicYear);
+  const [years, setYears] = useState<string[]>(() => [currentAcademicYear()]);
   const [syl, setSyl] = useState<Syl | null>(null);
   const [saved, setSaved] = useState(false);
   const [cov, setCov] = useState<Cov[]>([]);
+  const [expanded, setExpanded] = useState<number[]>([]);
+  const [history, setHistory] = useState<HistoryState | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [loadingHistory, setLoadingHistory] = useState(false);
 
   const loadCov = useCallback(() => {
     fetch("/api/academics?kind=coverage").then((r) => r.json()).then((d) => setCov(d.coverage || [])).catch(() => setCov([]));
@@ -151,37 +167,100 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
   useEffect(loadCov, [loadCov]);
 
   useEffect(() => {
-    if (!classId || !subjectId) {
+    let live = true;
+    fetch("/api/academics?kind=syllabus-years").then((r) => r.json()).then((d) => {
+      if (!live) return;
+      const list: string[] = Array.isArray(d.years) ? d.years : [];
+      setYears((current) => {
+        const merged = [...current];
+        for (const value of list) if (value && !merged.includes(value)) merged.push(value);
+        return merged.sort((a, b) => b.localeCompare(a));
+      });
+    }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!classId || !subjectId || !year) {
       setSyl(null);
+      setSaved(false);
+      setHistory(null);
       return;
     }
-    fetch(`/api/academics?kind=syllabi&classId=${classId}&subjectId=${subjectId}`).then((r) => r.json()).then((d) => {
+    let live = true;
+    fetch(`/api/academics?kind=syllabi&classId=${classId}&subjectId=${subjectId}&year=${encodeURIComponent(year)}`).then((r) => r.json()).then((d) => {
+      if (!live) return;
       const s = d.syllabi?.[0];
       if (s) {
         setSyl({ ...s, classId, subjectId });
         setSaved(true);
+        setExpanded(s.units?.length ? [s.units[0].no] : []);
       } else {
+        setSyl(null);
+        setSaved(false);
+        setHistory(null);
+      }
+    }).catch(() => {
+      if (live) {
         setSyl(null);
         setSaved(false);
       }
     });
-  }, [classId, subjectId]);
+    return () => { live = false; };
+  }, [classId, subjectId, year]);
+
+  const loadHistory = useCallback(async (id?: string) => {
+    if (!id) {
+      setHistory(null);
+      return;
+    }
+    setLoadingHistory(true);
+    try {
+      const response = await fetch(`/api/academics?kind=syllabus-history&id=${id}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not load version history.");
+      setHistory(data as HistoryState);
+    } catch {
+      setHistory(null);
+    } finally {
+      setLoadingHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (historyOpen && syl?._id && saved) void loadHistory(syl._id);
+  }, [historyOpen, syl?._id, saved, loadHistory]);
 
   async function draft() {
-    const d = await run(() => api<Syl>({ action: "draft-syllabus", classId, subjectId }));
+    const d = await run(() => api<Syl>({ action: "draft-syllabus", classId, subjectId, academicYear: year }));
     if (d) {
-      setSyl(d);
+      setSyl({ ...d, classId, subjectId });
+      setYear(d.academicYear || year);
       setSaved(false);
+      setHistory(null);
+      setExpanded(d.units?.length ? [d.units[0].no] : []);
     }
   }
   async function save(published = false) {
     if (!syl) return;
-    const d = await run(() => api<{ syllabus: Syl }>({ action: "save-syllabus", ...syl, classId, subjectId, published }));
+    const d = await run(() => api<{ syllabus: Syl }>({ action: "save-syllabus", ...syl, classId, subjectId, academicYear: syl.academicYear || year, published }));
     if (d) {
       setSyl({ ...d.syllabus, classId, subjectId });
       setSaved(true);
       setOk(published ? "Syllabus and notes published to this class." : "Syllabus draft saved.");
       loadCov();
+      if (historyOpen) void loadHistory(d.syllabus._id);
+    }
+  }
+  async function restore(revisionIndex: number) {
+    if (!syl?._id) return;
+    const d = await run(() => api<{ restored: boolean; syllabus: Syl }>({ action: "restore-syllabus", id: syl._id, revisionIndex }));
+    if (d?.syllabus) {
+      setSyl({ ...d.syllabus, classId, subjectId });
+      setSaved(true);
+      setOk("Previous syllabus version restored and saved as the current draft.");
+      loadCov();
+      void loadHistory(d.syllabus._id);
     }
   }
   async function setStatus(no: number, status: Unit["status"]) {
@@ -190,6 +269,19 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
     if (saved && syl._id) await run(() => api({ action: "unit-status", id: syl._id, no, status })).then(loadCov);
   }
   const edit = (i: number, patch: Partial<Unit>) => syl && setSyl({ ...syl, units: syl.units.map((u, j) => (j === i ? { ...u, ...patch } : u)) });
+  const editTopic = (i: number, topicIndex: number, value: string) => syl && setSyl({
+    ...syl,
+    units: syl.units.map((u, j) => (j === i ? { ...u, topics: u.topics.map((topic, k) => (k === topicIndex ? value : topic)) } : u)),
+  });
+  const addTopic = (i: number) => syl && setSyl({
+    ...syl,
+    units: syl.units.map((u, j) => (j === i ? { ...u, topics: [...u.topics, ""] } : u)),
+  });
+  const removeTopic = (i: number, topicIndex: number) => syl && setSyl({
+    ...syl,
+    units: syl.units.map((u, j) => (j === i ? { ...u, topics: u.topics.filter((_, k) => k !== topicIndex) } : u)),
+  });
+  const toggleUnit = (no: number) => setExpanded((current) => (current.includes(no) ? current.filter((value) => value !== no) : [...current, no]));
 
   function print() {
     if (!syl) return;
@@ -200,43 +292,128 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
   return (
     <>
       <Panel title="Class & subject" exportable={false}>
-        <div className="form-grid">{picker()}</div>
+        <div className="form-grid">
+          {picker()}
+          <Field label="Academic session">
+            <select className={inputClass} value={year} onChange={(e) => setYear(e.target.value)}>
+              {years.map((value) => <option key={value} value={value}>{value}{value === currentAcademicYear() ? " (current)" : ""}</option>)}
+            </select>
+          </Field>
+        </div>
         <div className="row-actions" style={{ marginTop: 12 }}>
           <button type="button" className="btn-primary" disabled={!classId || !subjectId || busy} onClick={draft}>{syl ? "Re-draft from curriculum" : "Draft syllabus"}</button>
           {syl ? <button type="button" className="btn-ghost" disabled={busy} onClick={() => save()}>Save draft</button> : null}
           {syl ? <button type="button" className="btn-ghost" onClick={print}>Print</button> : null}
+          {syl?._id ? <button type="button" className="btn-ghost" aria-expanded={historyOpen} onClick={() => setHistoryOpen((value) => !value)}>{historyOpen ? "Hide version history" : "Version history"}</button> : null}
         </div>
+        <p style={{ margin: "10px 0 0", fontSize: 12, color: "var(--text-dim)" }}>
+          Choose an earlier session to read or edit its saved syllabus. Starting a new year does not change existing sessions.
+        </p>
       </Panel>
       {syl ? (
-        <Panel title={syl.title} meta={`${syl.units.filter((u) => u.status === "done").length}/${syl.units.length} DONE${saved ? "" : " · NOT SAVED"}`}>
-          <Field label="Teacher notes"><textarea className={inputClass} rows={5} value={syl.notes || ""} onChange={(e) => setSyl({ ...syl, notes: e.target.value })} /></Field>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => save(true)}>Publish syllabus and notes</button>
-          {syl.published && <p>Published to this class.</p>}
-          {syl.note && !saved ? <div className="alert warn">{syl.note}</div> : null}
-          <div style={{ overflowX: "auto" }}>
-            <table className="reg">
-              <thead><tr><th>#</th><th>Unit</th><th>Topics (comma separated)</th><th>Term</th><th>Weeks</th><th>Status</th><th /></tr></thead>
-              <tbody>
-                {syl.units.map((u, i) => (
-                  <tr key={i}>
-                    <td>{i + 1}</td>
-                    <td><input className={inputClass} value={u.title} onChange={(e) => edit(i, { title: e.target.value })} /></td>
-                    <td><textarea className={inputClass} rows={2} value={u.topics.join(", ")} onChange={(e) => edit(i, { topics: e.target.value.split(",").map((t) => t.trim()) })} /></td>
-                    <td><select className={inputClass} value={u.term} onChange={(e) => edit(i, { term: e.target.value as Unit["term"] })}><option value="first">First</option><option value="second">Second</option></select></td>
-                    <td style={{ whiteSpace: "nowrap" }}>
-                      <input className={inputClass} style={{ width: 54 }} type="number" value={u.weekFrom} onChange={(e) => edit(i, { weekFrom: Number(e.target.value) })} />–
-                      <input className={inputClass} style={{ width: 54 }} type="number" value={u.weekTo} onChange={(e) => edit(i, { weekTo: Number(e.target.value) })} />
-                    </td>
-                    <td><select className={inputClass} value={u.status} onChange={(e) => setStatus(u.no, e.target.value as Unit["status"])}><option value="pending">Pending</option><option value="teaching">Teaching</option><option value="done">Done</option></select></td>
-                    <td><button type="button" className="link-btn danger" onClick={() => setSyl({ ...syl, units: syl.units.filter((_, j) => j !== i) })}>Remove</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <Panel title={syl.title} meta={`${syl.units.filter((u) => u.status === "done").length}/${syl.units.length} DONE · ${syl.academicYear}${saved ? "" : " · NOT SAVED"}`}>
+          <Field label="Teacher notes"><textarea className={inputClass} rows={4} value={syl.notes || ""} onChange={(e) => setSyl({ ...syl, notes: e.target.value })} /></Field>
+          <div className="row-actions" style={{ marginTop: 10 }}>
+            <button type="button" className="btn-ghost" disabled={busy} onClick={() => save()}>Save draft</button>
+            <button type="button" className="btn-primary" disabled={busy} onClick={() => save(true)}>{syl.published ? "Republish syllabus" : "Publish syllabus and notes"}</button>
+            <button type="button" className="link-btn" onClick={() => setExpanded(syl.units.map((u) => u.no))}>Expand all</button>
+            <button type="button" className="link-btn" onClick={() => setExpanded([])}>Collapse all</button>
           </div>
-          <button type="button" className="link-btn" style={{ marginTop: 8 }} onClick={() => setSyl({ ...syl, units: [...syl.units, { no: syl.units.length + 1, title: "New unit", topics: [], term: "second", weekFrom: syl.totalWeeks - 4, weekTo: syl.totalWeeks - 3, status: "pending" }] })}>+ Add unit</button>
+          {syl.published && <p style={{ marginTop: 8 }}>Published to this class.</p>}
+          {syl.note && !saved ? <div className="alert warn">{syl.note}</div> : null}
+          <div className="syllabus-tree">
+            {syl.units.map((u, i) => {
+              const open = expanded.includes(u.no);
+              return (
+                <div className="syllabus-unit" key={`${u.no}-${i}`}>
+                  <button type="button" className="syllabus-unit-head" aria-expanded={open} aria-controls={`syllabus-unit-${i}`} onClick={() => toggleUnit(u.no)}>
+                    <span className="syllabus-unit-no">{String(i + 1).padStart(2, "0")}</span>
+                    <span className="syllabus-unit-title">{u.title || "Untitled unit"}</span>
+                    <span className="syllabus-unit-meta">
+                      <span className={`badge${u.status === "done" ? " present" : u.status === "teaching" ? " warn" : ""}`}>{u.status}</span>
+                      <span className="badge info">{u.term === "first" ? "Term 1" : "Term 2"}</span>
+                      <span className="badge">{u.weekFrom}–{u.weekTo} wk</span>
+                      <span className="badge">{u.topics.length} topics</span>
+                    </span>
+                    <span className="syllabus-caret" aria-hidden="true">{open ? "▾" : "▸"}</span>
+                  </button>
+                  {open ? (
+                    <div className="syllabus-unit-body" id={`syllabus-unit-${i}`}>
+                      <div className="form-grid">
+                        <Field label="Unit title"><input className={inputClass} value={u.title} onChange={(e) => edit(i, { title: e.target.value })} /></Field>
+                        <Field label="Big idea"><textarea className={inputClass} rows={2} value={u.idea || ""} onChange={(e) => edit(i, { idea: e.target.value })} /></Field>
+                        <Field label="Term"><select className={inputClass} value={u.term} onChange={(e) => edit(i, { term: e.target.value as Unit["term"] })}><option value="first">First</option><option value="second">Second</option></select></Field>
+                        <Field label="Weeks">
+                          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                            <input className={inputClass} style={{ width: 72 }} type="number" min={1} aria-label="First week" value={u.weekFrom} onChange={(e) => edit(i, { weekFrom: Number(e.target.value) })} />
+                            <span>to</span>
+                            <input className={inputClass} style={{ width: 72 }} type="number" min={1} aria-label="Last week" value={u.weekTo} onChange={(e) => edit(i, { weekTo: Number(e.target.value) })} />
+                          </div>
+                        </Field>
+                        <Field label="Status"><select className={inputClass} value={u.status} onChange={(e) => setStatus(u.no, e.target.value as Unit["status"])}><option value="pending">Pending</option><option value="teaching">Teaching</option><option value="done">Done</option></select></Field>
+                      </div>
+                      <div className="syllabus-topics">
+                        <div className="syllabus-topics-head"><span>Topics</span><span className="badge">{u.topics.length}</span></div>
+                        {u.topics.length ? u.topics.map((topic, topicIndex) => (
+                          <div className="syllabus-topic" key={topicIndex}>
+                            <span className="syllabus-topic-no">{topicIndex + 1}</span>
+                            <input className={inputClass} value={topic} aria-label={`Unit ${i + 1} topic ${topicIndex + 1}`} onChange={(e) => editTopic(i, topicIndex, e.target.value)} />
+                            <button type="button" className="link-btn danger" onClick={() => removeTopic(i, topicIndex)}>Remove</button>
+                          </div>
+                        )) : <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--text-dim)" }}>No topics yet — add the lessons for this unit.</p>}
+                        <button type="button" className="link-btn" onClick={() => addTopic(i)}>+ Add topic</button>
+                      </div>
+                      <div className="row-actions" style={{ marginTop: 12 }}>
+                        <button type="button" className="link-btn danger" onClick={() => setSyl({ ...syl, units: syl.units.filter((_, j) => j !== i) })}>Remove unit</button>
+                      </div>
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+          <button type="button" className="link-btn" style={{ marginTop: 12 }} onClick={() => setSyl({ ...syl, units: [...syl.units, { no: syl.units.length + 1, title: "New unit", idea: "", topics: [], term: "second", weekFrom: Math.max(1, syl.totalWeeks - 4), weekTo: Math.max(2, syl.totalWeeks - 3), status: "pending" }] })}>+ Add unit</button>
         </Panel>
-      ) : classId && subjectId ? <Panel exportable={false}><EmptyState message="No syllabus saved for this class and subject. Press Draft syllabus." /></Panel> : null}
+      ) : classId && subjectId ? <Panel exportable={false}><EmptyState message={`No syllabus saved for ${year}. Press Draft syllabus to build one for this session.`} /></Panel> : null}
+      {historyOpen ? (
+        <Panel title="Version history" meta={loadingHistory ? "LOADING" : `${history?.revisions.length || 0} EARLIER VERSIONS`} exportable={false}>
+          {loadingHistory ? <p>Loading version history…</p> : !history ? (
+            <EmptyState message="Save the syllabus once to start keeping versions." />
+          ) : (
+            <>
+              <div className="syllabus-current">
+                <div>
+                  <strong>Current version</strong>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
+                    {history.current.title} · {history.current.units} units · {history.current.academicYear}
+                    {history.updatedAt ? ` · updated ${new Date(history.updatedAt).toLocaleString()}` : ""}
+                  </div>
+                </div>
+                <span className={`badge${history.current.published ? " present" : ""}`}>{history.current.published ? "published" : "draft"}</span>
+              </div>
+              {history.revisions.length ? (
+                <div className="table-scroll">
+                  <table className="reg">
+                    <thead><tr><th>Saved</th><th>Action</th><th>Title</th><th>Units</th><th>State</th><th /></tr></thead>
+                    <tbody>
+                      {history.revisions.map((row) => (
+                        <tr key={row.index}>
+                          <td style={{ whiteSpace: "nowrap" }}>{row.changedAt ? new Date(row.changedAt).toLocaleString() : "—"}</td>
+                          <td><span className="badge info">{row.action}</span></td>
+                          <td>{row.title}</td>
+                          <td>{row.units}</td>
+                          <td>{row.published ? "Published" : "Draft"}</td>
+                          <td><button type="button" className="link-btn" disabled={busy} onClick={() => restore(row.index)}>Restore</button></td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <EmptyState message="No earlier version yet. The next save will keep this version." />}
+            </>
+          )}
+        </Panel>
+      ) : null}
       <Panel title="Syllabus progress (this year)" meta={`${cov.length} SAVED`}>
         {!cov.length ? <EmptyState message="No syllabus saved yet." /> : (
           <table className="reg">

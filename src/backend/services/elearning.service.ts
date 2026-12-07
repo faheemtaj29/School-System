@@ -3,9 +3,10 @@
  */
 import { dbConnect } from "@/backend/config/database";
 import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
+import { appendSyllabusRevision, normaliseAcademicYear, restorableSyllabusFields, summariseSyllabusRevision } from "@/backend/lib/syllabusHistory";
 import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
 import { calculateProgramProgress, type ProgramCourseProgress } from "@/backend/lib/programProgress";
-import { Course, Lecture, Enrollment, Diploma, Program, ProgramAward, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type IProgram, type ISyllabusUnit } from "@/backend/models/ELearning";
+import { Course, Lecture, Enrollment, Diploma, Program, ProgramAward, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type IProgram, type ISyllabusRevision, type ISyllabusUnit } from "@/backend/models/ELearning";
 import { Student } from "@/backend/models/Student";
 import { Homework, HomeworkSubmission } from "@/backend/models/Homework";
 import { randomUUID } from "node:crypto";
@@ -1666,6 +1667,16 @@ export type Paper = {
   generated: number;
 };
 
+/** A teacher may only change a syllabus for a class and subject assigned to them. */
+async function assertSyllabusEditor(session: SessionUser, classId: unknown, subjectId: unknown) {
+  if (session.role !== "teacher") return;
+  const teacher = await resolveTeacher(session);
+  if (!teacher?.classes?.some((id: unknown) => String(id) === String(classId)) ||
+      !teacher.subjects?.some((id: unknown) => String(id) === String(subjectId))) {
+    throw new ServiceError("FORBIDDEN", "This syllabus is not assigned to you", 403);
+  }
+}
+
 export const academicService = {
   /** Draft a syllabus (not saved) for a class and subject. */
   async seedClassSyllabi() {
@@ -1750,7 +1761,7 @@ export const academicService = {
     return {
       classId: String(cls._id),
       subjectId: String(subject._id),
-      academicYear: opts.year || academicYearNow(),
+      academicYear: normaliseAcademicYear(opts.year, academicYearNow()),
       title: `${subject.name} — ${formatAcademicClassLabel(cls)}`,
       totalWeeks: total,
       units: out,
@@ -1766,15 +1777,9 @@ export const academicService = {
     await dbConnect();
     if (!isValidObjectId(input.classId) || !isValidObjectId(input.subjectId)) throw new ServiceError("VALIDATION", "Choose the class and the subject", 400);
     if (!await ClassModel.exists({ _id: input.classId, subjects: input.subjectId })) throw new ServiceError("VALIDATION", "Choose a subject assigned to this class", 400);
-    if (session.role === "teacher") {
-      const teacher = await resolveTeacher(session);
-      if (!teacher?.classes?.some((id: unknown) => String(id) === input.classId) ||
-          !teacher.subjects?.some((id: unknown) => String(id) === input.subjectId)) {
-        throw new ServiceError("FORBIDDEN", "This class and subject must be assigned to you", 403);
-      }
-    }
+    await assertSyllabusEditor(session, input.classId, input.subjectId);
     if (!Array.isArray(input.units) || !input.units.length) throw new ServiceError("VALIDATION", "Add at least one unit", 400);
-    const year = input.academicYear || academicYearNow();
+    const year = normaliseAcademicYear(input.academicYear, academicYearNow());
     const units = input.units.slice(0, 60).map((u, i) => ({
       no: i + 1,
       title: String(u.title || `Unit ${i + 1}`).slice(0, 200),
@@ -1786,36 +1791,121 @@ export const academicService = {
       status: ["teaching", "done"].includes(u.status) ? u.status : "pending",
       doneOn: u.status === "done" ? u.doneOn || new Date() : undefined,
     }));
+    const existing = await Syllabus.findOne({ classId: input.classId, subjectId: input.subjectId, academicYear: year })
+      .select("title totalWeeks units notes published revisions")
+      .lean<{ title: string; totalWeeks: number; units: ISyllabusUnit[]; notes?: string; published?: boolean; revisions?: ISyllabusRevision[] } | null>();
+    // Keep the version that is about to be replaced so a teacher can compare or restore it.
+    const revisions = existing
+      ? appendSyllabusRevision(existing.revisions, {
+        title: existing.title,
+        totalWeeks: existing.totalWeeks,
+        units: existing.units,
+        notes: existing.notes,
+        published: existing.published,
+      }, { action: input.published ? "publish" : "save", changedBy: session.id })
+      : [];
     return Syllabus.findOneAndUpdate(
       { classId: input.classId, subjectId: input.subjectId, academicYear: year },
-      { $set: { title: input.title || "Syllabus", totalWeeks: input.totalWeeks || 36, units, notes: typeof input.notes === "string" ? input.notes.slice(0, 20000) : undefined, ...(typeof input.published === "boolean" ? { published: input.published } : {}), createdBy: session.id } },
+      {
+        $set: {
+          title: input.title || "Syllabus",
+          totalWeeks: input.totalWeeks || 36,
+          units,
+          notes: typeof input.notes === "string" ? input.notes.slice(0, 20000) : undefined,
+          ...(typeof input.published === "boolean" ? { published: input.published } : {}),
+          createdBy: session.id,
+          revisions: revisions as ISyllabusRevision[],
+        },
+        $setOnInsert: { classId: input.classId, subjectId: input.subjectId, academicYear: year },
+      },
       { upsert: true, new: true }
-    ).lean();
+    ).select("-revisions").lean();
+  },
+
+  /** Version list for a saved syllabus, newest first. Full unit bodies stay on the server. */
+  async syllabusRevisions(id: string, session: SessionUser) {
+    if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad syllabus id", 400);
+    await dbConnect();
+    const syllabus = await Syllabus.findById(id)
+      .select("classId subjectId academicYear title totalWeeks units notes published revisions updatedAt")
+      .lean<{ classId: unknown; subjectId: unknown; academicYear: string; title: string; totalWeeks: number; units: ISyllabusUnit[]; notes?: string; published?: boolean; revisions?: ISyllabusRevision[]; updatedAt: Date } | null>();
+    if (!syllabus) throw new ServiceError("NOT_FOUND", "Syllabus not found", 404);
+    await assertSyllabusEditor(session, syllabus.classId, syllabus.subjectId);
+    return {
+      updatedAt: syllabus.updatedAt,
+      current: {
+        title: syllabus.title,
+        academicYear: syllabus.academicYear,
+        totalWeeks: syllabus.totalWeeks,
+        units: (syllabus.units || []).length,
+        notes: Boolean(syllabus.notes),
+        published: Boolean(syllabus.published),
+      },
+      revisions: (syllabus.revisions || []).map((revision, index) => summariseSyllabusRevision(revision, index)).reverse(),
+    };
+  },
+
+  /** Restore an earlier version; the version being replaced is kept in history. */
+  async restoreSyllabusRevision(id: string, revisionIndex: number, session: SessionUser) {
+    if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad syllabus id", 400);
+    await dbConnect();
+    const syllabus = await Syllabus.findById(id);
+    if (!syllabus) throw new ServiceError("NOT_FOUND", "Syllabus not found", 404);
+    await assertSyllabusEditor(session, syllabus.classId, syllabus.subjectId);
+    const restored = restorableSyllabusFields(syllabus.revisions?.[revisionIndex]?.snapshot);
+    if (!restored) throw new ServiceError("NOT_FOUND", "Previous version not found", 404);
+    const currentSnapshot = {
+      title: syllabus.title,
+      totalWeeks: syllabus.totalWeeks,
+      units: syllabus.units,
+      notes: syllabus.notes,
+      published: syllabus.published,
+    };
+    syllabus.revisions = appendSyllabusRevision(syllabus.revisions, currentSnapshot, {
+      action: "restore",
+      changedBy: session.id,
+    }) as unknown as ISyllabusRevision[];
+    if (restored.title) syllabus.title = String(restored.title).slice(0, 200);
+    syllabus.totalWeeks = Number(restored.totalWeeks) || syllabus.totalWeeks;
+    syllabus.units = (restored.units || []) as ISyllabusUnit[];
+    syllabus.notes = restored.notes;
+    syllabus.published = Boolean(restored.published);
+    await syllabus.save();
+    const saved = syllabus.toObject() as Record<string, unknown>;
+    delete saved.revisions;
+    return { restored: true, syllabus: saved };
+  },
+
+  /** Academic years that already have syllabus rows, plus the running year. */
+  async syllabusYears(filter: { classIds?: unknown[]; subjectIds?: unknown[] } = {}) {
+    await dbConnect();
+    const q: Record<string, unknown> = {};
+    if (filter.classIds) q.classId = { $in: filter.classIds };
+    if (filter.subjectIds) q.subjectId = { $in: filter.subjectIds };
+    const values = (await Syllabus.distinct("academicYear", q)) as unknown[];
+    const current = academicYearNow();
+    const years = values.filter((value): value is string => typeof value === "string" && /^\d{4}-\d{2}$/.test(value));
+    if (!years.includes(current)) years.push(current);
+    return years.sort((a, b) => b.localeCompare(a));
   },
 
   async listSyllabi(filter: { classId?: string; subjectId?: string; classIds?: unknown[]; subjectIds?: unknown[]; year?: string } = {}) {
     await dbConnect();
-    const q: Record<string, unknown> = { academicYear: filter.year || academicYearNow() };
+    const q: Record<string, unknown> = { academicYear: normaliseAcademicYear(filter.year, academicYearNow()) };
     if (filter.classId && isValidObjectId(filter.classId)) q.classId = filter.classId;
     if (filter.subjectId && isValidObjectId(filter.subjectId)) q.subjectId = filter.subjectId;
     if (!filter.classId && filter.classIds) q.classId = { $in: filter.classIds };
     if (!filter.subjectId && filter.subjectIds) q.subjectId = { $in: filter.subjectIds };
-    return Syllabus.find(q).populate("classId", "name section").populate("subjectId", "name code").sort({ updatedAt: -1 }).lean();
+    return Syllabus.find(q).select("-revisions").populate("classId", "name section").populate("subjectId", "name code").sort({ updatedAt: -1 }).lean();
   },
 
   async setUnitStatus(id: string, no: number, status: "pending" | "teaching" | "done", session: SessionUser) {
     if (!isValidObjectId(id)) throw new ServiceError("VALIDATION", "Bad syllabus id", 400);
     await dbConnect();
     if (session.role === "teacher") {
-      const [teacher, syllabus] = await Promise.all([
-        resolveTeacher(session),
-        Syllabus.findById(id).select("classId subjectId").lean(),
-      ]);
+      const syllabus = await Syllabus.findById(id).select("classId subjectId").lean<{ classId: unknown; subjectId: unknown } | null>();
       if (!syllabus) throw new ServiceError("NOT_FOUND", "Syllabus not found", 404);
-      if (!teacher?.classes?.some((classId: unknown) => String(classId) === String(syllabus.classId)) ||
-          !teacher.subjects?.some((subjectId: unknown) => String(subjectId) === String(syllabus.subjectId))) {
-        throw new ServiceError("FORBIDDEN", "This syllabus is not assigned to you", 403);
-      }
+      await assertSyllabusEditor(session, syllabus.classId, syllabus.subjectId);
     }
     const res = await Syllabus.updateOne({ _id: id, "units.no": no }, { $set: { "units.$.status": status, "units.$.doneOn": status === "done" ? new Date() : null } });
     if (!res.matchedCount) throw new ServiceError("NOT_FOUND", "Unit not found", 404);
@@ -1833,7 +1923,7 @@ export const academicService = {
   /** How far each saved syllabus has been taught, versus where it should be by today. */
   async coverage(classIds?: unknown[]) {
     await dbConnect();
-    const list = await Syllabus.find({ academicYear: academicYearNow(), ...(classIds ? { classId: { $in: classIds } } : {}) }).populate("classId", "name section").populate("subjectId", "name").lean();
+    const list = await Syllabus.find({ academicYear: academicYearNow(), ...(classIds ? { classId: { $in: classIds } } : {}) }).select("-revisions").populate("classId", "name section").populate("subjectId", "name").lean();
     const start = new Date(Number(academicYearNow().slice(0, 4)), 3, 1);
     const weekNow = Math.max(1, Math.ceil((Date.now() - start.getTime()) / (7 * 864e5)));
     return list.map((s) => {
