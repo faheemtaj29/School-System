@@ -7,7 +7,7 @@ import { requireAuth } from "@/backend/lib/http";
 import { homeworkService } from "@/backend/services/homework.service";
 import { resolveChildren, resolveStudent, resolveTeacher } from "@/backend/lib/portal";
 import { dbConnect } from "@/backend/config/database";
-import { Course, Enrollment, Lecture, Material } from "@/backend/models/ELearning";
+import { Course, Enrollment, Lecture, Material, VisualLesson } from "@/backend/models/ELearning";
 import type { SessionUser } from "@/backend/types";
 
 export const runtime = "nodejs";
@@ -78,6 +78,30 @@ async function canReadCourseFile(parts: string[], session: SessionUser) {
   }));
 }
 
+async function canReadVisualLessonFile(parts: string[], session: SessionUser) {
+  if (parts[0] !== "visual-lessons" || parts.length !== 2) return false;
+  await dbConnect();
+  const url = `/api/uploads/files/${parts.join("/")}`;
+  const lesson = await VisualLesson.findOne({ $or: [{ videoUrl: url }, { visualUrl: url }, { audioUrl: url }] })
+    .select("classId subjectId status").lean<{ classId: unknown; subjectId: unknown; status: string } | null>();
+  if (!lesson) return false;
+  if (session.role === "admin") return true;
+  if (session.role === "teacher") {
+    const teacher = await resolveTeacher(session);
+    return Boolean(
+      teacher?.classes?.some((item: unknown) => String(item) === String(lesson.classId)) &&
+      teacher.subjects?.some((item: unknown) => String(item) === String(lesson.subjectId)),
+    );
+  }
+  if (lesson.status !== "published") return false;
+  const students = session.role === "student"
+    ? [await resolveStudent(session)].filter(Boolean)
+    : session.role === "parent"
+      ? await resolveChildren(session)
+      : [];
+  return students.some((student) => student && String(student.classId) === String(lesson.classId));
+}
+
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
   const { session, error } = await requireAuth();
   if (error) return error;
@@ -89,6 +113,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ pat
     if (!(await homeworkService.canReadSubmissionFile(url, session!))) return NextResponse.json({ message: "Not found" }, { status: 404 });
   } else if (["materials", "lectures"].includes(parts[0])) {
     if (!(await canReadCourseFile(parts, session!))) return NextResponse.json({ message: "Not found" }, { status: 404 });
+  } else if (parts[0] === "visual-lessons") {
+    if (!(await canReadVisualLessonFile(parts, session!))) return NextResponse.json({ message: "Not found" }, { status: 404 });
   } else {
     return NextResponse.json({ message: "Not found" }, { status: 404 });
   }

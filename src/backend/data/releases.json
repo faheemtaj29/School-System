@@ -1,5 +1,15 @@
 [
   {
+    "version": "0.4.7",
+    "publishedAt": "2026-12-07T18:40:00Z",
+    "feature": "Interactive lessons now support flashcards and matching-pair activities, and the existing lesson editor can upload images, narration audio and video files directly instead of only accepting links.",
+    "bugFixes": [
+      "Student lesson pages no longer send quiz answer keys to the browser; attempts are graded on the server and the score returns after submission.",
+      "Uploaded lesson media is served only to assigned teachers, admins and the published lesson's own class, so private images and recordings do not become public files.",
+      "Single-question lessons now save the student's attempt instead of only showing local feedback."
+    ]
+  },
+  {
     "version": "0.4.6",
     "publishedAt": "2026-12-07T08:05:17Z",
     "feature": "Academics syllabus now has an expandable curriculum tree with per-topic editing, an academic-session selector that opens the current or an earlier year, and version history with one-click restore.",

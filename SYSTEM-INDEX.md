@@ -677,6 +677,7 @@ Routes below are derived from App Router filenames. A handler marked “inspect 
 - [scripts/homework-submission-migration.test.js](<scripts/homework-submission-migration.test.js>)
 - [scripts/install-production.ps1](<scripts/install-production.ps1>)
 - [scripts/install-school.bat](<scripts/install-school.bat>)
+- [scripts/lesson-activities.test.mjs](<scripts/lesson-activities.test.mjs>)
 - [scripts/local-server.mjs](<scripts/local-server.mjs>)
 - [scripts/mastery.test.js](<scripts/mastery.test.js>)
 - [scripts/material-validation.test.js](<scripts/material-validation.test.js>)

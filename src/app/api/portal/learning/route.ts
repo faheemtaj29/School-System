@@ -7,6 +7,7 @@ import { Syllabus, VisualLesson } from "@/backend/models/ELearning";
 import { LearningProgress } from "@/backend/models/LearningProgress";
 import { academicYearNow } from "@/backend/services/elearning.service";
 import { homeworkService } from "@/backend/services/homework.service";
+import { withoutAnswers, type InteractiveContent } from "@/lib/lessonQuiz";
 
 export async function GET(req: Request) {
   const { session, error } = await requireAuth(["student", "parent"]);
@@ -28,7 +29,7 @@ export async function GET(req: Request) {
     const [syllabuses, materials, visualLessons, progress] = await Promise.all([
       Syllabus.find({ ...scope, published: true, academicYear: academicYearNow() }).select("subjectId title units notes").lean(),
       KnowledgeDoc.find({ ...scope, published: true }).select("subjectId title pages").sort({ title: 1 }).lean(),
-      VisualLesson.find({ ...scope, status: "published" }).select("subjectId unit topic ageBand language summary videoUrl visualUrl transcript practice interactive").sort({ updatedAt: -1 }).lean(),
+      VisualLesson.find({ ...scope, status: "published" }).select("subjectId unit topic ageBand language summary videoUrl visualUrl audioUrl transcript practice interactive").sort({ updatedAt: -1 }).lean(),
       LearningProgress.find({ studentId: child._id, classId: cls._id }).select("resourceId status").lean(),
     ]);
     const complete = new Set(progress.filter((item) => item.status === "completed").map((item) => String(item.resourceId)));
@@ -38,7 +39,13 @@ export async function GET(req: Request) {
       subjects: cls.subjects.map((subject) => ({
         id: String(subject._id), name: subject.name,
         syllabus: syllabuses.find((item) => String(item.subjectId) === String(subject._id)),
-        visualLessons: visualLessons.filter((item) => String(item.subjectId) === String(subject._id)).map((item) => ({ ...item, completed: complete.has(String(item._id)) })),
+        visualLessons: visualLessons.filter((item) => String(item.subjectId) === String(subject._id)).map((item) => ({
+          ...item,
+          interactive: item.interactive
+            ? (session!.role === "student" ? withoutAnswers(item.interactive as InteractiveContent) : item.interactive)
+            : item.interactive,
+          completed: complete.has(String(item._id)),
+        })),
         materials: materials.filter((item) => String(item.subjectId) === String(subject._id)).map((item) => ({ ...item, completed: complete.has(String(item._id)) })),
       })),
     });

@@ -37,7 +37,7 @@ export async function POST(req: Request) {
         { $set: { classId: student.classId, subjectId: lesson.subjectId, quiz: { lessonUpdatedAt: lesson.updatedAt, correct } } },
         { upsert: true },
       );
-      return jsonOk({ saved: true });
+      return jsonOk({ saved: true, correct });
     }
     const resource = await KnowledgeDoc.findOne({ _id: input.data.resourceId, classId: student.classId, published: true }).select("subjectId").lean<{ subjectId?: unknown } | null>()
       || await VisualLesson.findOne({ _id: input.data.resourceId, classId: student.classId, status: "published" }).select("subjectId").lean<{ subjectId?: unknown } | null>();

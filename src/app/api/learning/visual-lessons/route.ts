@@ -18,12 +18,22 @@ const question = z.object({
   ({ choices, correctChoice }) => new Set(choices).size === choices.length && choices.includes(correctChoice),
   "Use distinct choices and select a correct answer from the list",
 );
+const mediaUrl = z.string().trim().max(2000).refine(
+  (value) => value === "" || /^https?:\/\//i.test(value) || value.startsWith("/api/uploads/files/"),
+  "Use an http(s) link or an uploaded file",
+);
+const flashcard = z.object({ front: z.string().trim().min(1).max(300), back: z.string().trim().min(1).max(1000) });
+const matchPair = z.object({ left: z.string().trim().min(1).max(300), right: z.string().trim().min(1).max(300) });
 const bodySchema = z.object({
   id: id.optional(), classId: id, subjectId: id, unit: z.string().max(200).optional(), topic: z.string().min(2).max(200),
   ageBand: z.enum(["early", "primary", "middle", "senior"]), language: z.enum(["english", "urdu", "bilingual"]),
-  summary: z.string().min(10).max(4000), videoUrl: z.string().url().max(2000).optional().or(z.literal("")), visualUrl: z.string().url().max(2000).optional().or(z.literal("")),
+  summary: z.string().min(10).max(4000), videoUrl: mediaUrl.optional(), visualUrl: mediaUrl.optional(), audioUrl: mediaUrl.optional(),
   transcript: z.string().max(12000).optional(), practice: z.array(z.object({ prompt: z.string().min(1).max(1000), answer: z.string().max(1000).optional() })).max(15), status: z.enum(["draft", "published"]),
-  interactive: z.object({ symbol: z.string().max(40), word: z.string().max(120), sentence: z.string().max(500).optional(), spelling: z.string().max(200).optional(), prompt: z.string().max(500).optional(), choices: z.array(z.string().max(120)).max(6).optional(), correctChoice: z.string().max(120).optional(), additionalQuestions: z.array(question).max(9).optional() }).optional(),
+  interactive: z.object({
+    symbol: z.string().max(40), word: z.string().max(120), sentence: z.string().max(500).optional(), spelling: z.string().max(200).optional(), prompt: z.string().max(500).optional(), choices: z.array(z.string().max(120)).max(6).optional(), correctChoice: z.string().max(120).optional(), additionalQuestions: z.array(question).max(9).optional(),
+    flashcards: z.array(flashcard).max(20).refine(cards => new Set(cards.map((card) => card.front.toLowerCase())).size === cards.length, "Use each flashcard front once").optional(),
+    matching: z.array(matchPair).max(12).refine(pairs => new Set(pairs.map((pair) => pair.left.toLowerCase())).size === pairs.length && new Set(pairs.map((pair) => pair.right.toLowerCase())).size === pairs.length, "Use each matching item once").optional(),
+  }).optional(),
 });
 async function allowed(session: NonNullable<Awaited<ReturnType<typeof requireAuth>>["session"]>, classId: string, subjectId: string) {
   if (session.role === "admin") return true;
@@ -86,7 +96,7 @@ export async function POST(req: Request) {
     if (!await allowed(session!, parsed.data.classId, parsed.data.subjectId)) return jsonError("Class and subject are not assigned to you", 403);
     if (!await ClassModel.exists({ _id: parsed.data.classId, subjects: parsed.data.subjectId })) return jsonError("Subject is not assigned to this class");
     const { id: lessonId, classId, subjectId, ...fields } = parsed.data;
-    const edited = { ...fields, videoUrl: fields.videoUrl || null, visualUrl: fields.visualUrl || null, interactive: fields.interactive ?? null };
+    const edited = { ...fields, videoUrl: fields.videoUrl || null, visualUrl: fields.visualUrl || null, audioUrl: fields.audioUrl || null, interactive: fields.interactive ?? null };
     const literalFields = Object.fromEntries(Object.entries(edited).map(([key, value]) => [key, { $literal: value }]));
     const lesson = lessonId
       ? await VisualLesson.findOneAndUpdate(

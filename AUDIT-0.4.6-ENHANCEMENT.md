@@ -1,4 +1,4 @@
-# Enhancement Audit — v0.4.5 baseline, delivered v0.4.6
+# Enhancement Audit — v0.4.5 baseline, delivered v0.4.6–v0.4.7
 
 **Batch 1 deliverable** — existing-implementation audit, feature comparison matrix, gap register.
 No application code was changed in this batch. This document is the before-state record.
@@ -190,7 +190,7 @@ journey), isolated upgrade 0.4.4→0.4.5 PASS with data preserved, installer bui
 | 3 | Lesson plan | Basic plan artifact | Register filters + approval + planned/actual dates | 0.4.7 |
 | 4 | Paper maker | Generate + print | Difficulty mix, templates, marking scheme, PDF export | 0.4.7 |
 | 5 | Question bank | Add/remove | Difficulty, explanation, duplicate warning, usage count | 0.4.7 |
-| 6 | Interactive lessons | Quiz only, URL media | Media upload, flashcards, matching | 0.4.8 |
+| 6 | Interactive lessons | Quiz only, URL media | Media upload, flashcards, matching and answer-key-free student payloads | 0.4.7 | **Delivered** |
 | 7 | Distance Learning | Program→Course | Link existing session/semester structure; exam resource categories | 0.4.8 |
 | 8 | Exams | Broad coverage | Supplementary type, publish-version guard | 0.4.9 |
 | 9 | UI/UX | Desktop-first, English | RTL + accessibility + consistent states | 0.4.10 |
@@ -204,7 +204,7 @@ journey), isolated upgrade 0.4.4→0.4.5 PASS with data preserved, installer bui
 |---|---|---|---|
 | 1 | Audit + baseline (this document) | — | **Done** |
 | 2 | Release-notes fix + Syllabus & Papers enhancement | 0.4.6 | **Done** |
-| 3 | Interactive Lessons enhancement | 0.4.7 | Pending |
+| 3 | Interactive Lessons enhancement | 0.4.7 | **Done** |
 | 4 | Distance Learning structure/resource categories | 0.4.8 | Pending |
 | 5 | Exams: supplementary + guards | 0.4.9 | Pending |
 | 6 | Integration + RTL/accessibility | 0.4.10 | Pending |
@@ -359,4 +359,115 @@ pre-existing host problem, rolled back safely, and succeeded on retry.
 | `school-update.zip` (49,047,271 bytes) | `1e0b0a3239edd2b2f133061a44f70d2936b3d74a8c12abc23dd71f7ffc1509ee` |
 | `Sabaq-School-Server-Setup-0.4.6-x64.exe` | `88da24b8f2bd0987befacc333a74f3528c3ad003a92d1c8985692f61fc08deae` |
 | `Sabaq-School-Server-Source-0.4.6.zip` | `6bc59486f8f453d297942d7ec1c2b576b8247da71c6a5f86725ce62ac9a58e76` |
+
+---
+
+## 10. Batch 3 completion report — v0.4.7
+
+**Status:** implemented, verified locally, ready for the signed publication step. Publication and
+installed-server evidence are added after the pipeline completes (§10.6).
+**Release:** `0.4.7` is the top entry in `src/backend/data/releases.json`.
+
+### 10.1 Scope delivered
+
+1. **Flashcards (P2).** The existing `VisualLesson.interactive` block now carries up to 20
+   front/back cards. The teacher editor adds, edits, reorders and removes cards, and the student
+   player turns cards over on tap or keyboard activation.
+2. **Matching pairs (P2).** Up to 12 left/right pairs with unique labels. The right column is
+   shuffled per lesson view, students choose a left item then its partner, the matched count updates
+   live, and a reset action clears the attempt.
+3. **Media upload (P2 / X7).** The existing `/api/uploads/lecture` route accepts
+   `kind=visual` for PNG, JPG, GIF, WebP, AVIF, MP4, WebM, MOV, MP3, M4A, WAV and OGG files up to
+   50 MB. Files are stored privately under `storage/uploads/visual-lessons` and served through the
+   existing `/api/uploads/files/...` route. No new upload or download route was added.
+4. **Audio and in-page media (B3).** Lessons gained an optional `audioUrl`; the player embeds image,
+   audio and direct video files with native controls instead of only linking out. External links keep
+   working.
+5. **Answer-key hardening.** The student portal payload no longer contains quiz `correctChoice`
+   values. The server still grades the submitted attempt and returns a per-question boolean result,
+   so students see their score without receiving the key. Parent views keep the keys so a parent can
+   supervise practice.
+6. **Single-question attempts.** A lesson with only the main question now saves the attempt; before,
+   only lessons with additional questions reached the progress API.
+7. **Presentation and accessibility.** Flashcards, matching, media and quiz states use the existing
+   green design system, responsive grids and an RTL text direction for Urdu lessons. Toggle buttons
+   expose `aria-pressed`, results use `role="status"`, and media/upload controls have labels.
+
+### 10.2 Files changed
+
+| Area | File |
+|---|---|
+| Pure lesson helpers and types | `src/lib/lessonQuiz.ts` |
+| Lesson model (additive fields) | `src/backend/models/ELearning.ts` |
+| Lesson API validation | `src/app/api/learning/visual-lessons/route.ts` |
+| Private upload branch | `src/app/api/uploads/lecture/route.ts` |
+| Private file authorization | `src/app/api/uploads/files/[...path]/route.ts` |
+| Student payload sanitisation | `src/app/api/portal/learning/route.ts` |
+| Server-graded attempt response | `src/app/api/portal/learning/progress/route.ts` |
+| Student player | `src/components/EarlyLessonPlayer.tsx` |
+| Teacher editor | `src/app/(app)/visual-lessons/page.tsx` |
+| Portal integration | `src/app/(app)/portal/page.tsx` |
+| Player/editor styles | `src/app/globals.css` |
+| Tests | `scripts/lesson-activities.test.mjs` |
+| Release notes | `src/backend/data/releases.json` |
+
+### 10.3 Data model and backward compatibility
+
+- New fields are optional: `VisualLesson.audioUrl`, `interactive.flashcards` and
+  `interactive.matching`. No migration is required and no index changed.
+- Existing lessons keep playing: the player treats missing activities as empty and still prefers the
+  legacy `prompt` / `choices` question.
+- The student payload change is additive for clients: a missing `correctChoice` only removes local
+  pre-checking; the final score now comes from the server response.
+- Older installed application versions ignore the new optional fields if a rollback occurs.
+
+No collection, page, API route, navigation item or folder was added or removed. The module still
+uses the existing class, subject, syllabus and progress relationships.
+
+### 10.4 Security and privacy checks
+
+- **Answer keys.** Verified by the `withoutAnswers` test: student content loses the main and
+  additional keys, and the source object is not mutated. Server grading still uses the stored keys.
+- **Private media.** The file route only serves a `visual-lessons` file when its URL is referenced by
+  a `VisualLesson`. Admins always pass; teachers must be assigned to that class and subject; students
+  and parents must belong to the lesson's class, and the lesson must be published. Draft media
+  therefore stays staff-only.
+- **Uploads.** Teacher/admin role, extension allow-list and 50 MB limit are enforced by the existing
+  route; students cannot use the visual-lesson upload kind.
+- **Unpublished content.** The portal query still filters `status: "published"` and the class scope,
+  so draft lessons and their media never reach students.
+
+### 10.5 Verification
+
+| Check | Result |
+|---|---|
+| `npm run typecheck` | **PASS** |
+| `npm run lint` | **PASS** — 0 errors (same pre-existing `react-hooks/set-state-in-effect` warning class) |
+| `npm test` | **PASS** — 94/94, including 9 new lesson-activity tests |
+| `npm run build` | **PASS** — 181 routes generated |
+| `node scripts/release/verify-package.mjs --source . --version 0.4.7` | **PASS** |
+| `node scripts/migrations/run.js check` | **PASS** — 7 migration files, none pending |
+| `npm audit --audit-level=high` | **PASS** — no high/critical advisories (7 low/moderate only) |
+
+### 10.6 Publication and installation
+
+Pending the signed publisher run. This section will record the tag, commit, asset hashes, D:
+refresh, isolated upgrade result and installed-server health.
+
+### 10.7 Known limits
+
+- Flashcards and matching are formative activities; only the quiz questions feed the existing
+  per-question analytics.
+- An uploaded file becomes readable after the lesson that references it is saved; unreferenced
+  uploads are not automatically deleted.
+- No disposable clean Windows VM is available, so the packaged checks and isolated upgrade are the
+  installer evidence; any pending Windows service check is reported explicitly.
+
+### 10.8 Rollback
+
+- No migration or index changed, so rollback has no schema step.
+- The signed updater retains the previous installed version.
+- Older application code ignores `audioUrl`, `flashcards` and `matching`; existing records remain
+  readable.
+
 

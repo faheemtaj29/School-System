@@ -106,7 +106,7 @@ type Learning = {
   subjects: {
     id: string; name: string;
     syllabus?: { title: string; notes?: string; units: { no: number; title: string; topics: string[] }[] };
-    visualLessons: { _id: string; unit?: string; topic: string; ageBand: string; language: string; summary: string; videoUrl?: string; visualUrl?: string; transcript?: string; practice: { prompt: string; answer?: string }[]; completed?: boolean; interactive?: InteractiveContent }[];
+    visualLessons: { _id: string; unit?: string; topic: string; ageBand: string; language: string; summary: string; videoUrl?: string; visualUrl?: string; audioUrl?: string; transcript?: string; practice: { prompt: string; answer?: string }[]; completed?: boolean; interactive?: InteractiveContent }[];
     materials: { _id: string; title: string; pages: number; completed?: boolean }[];
   }[];
 };
@@ -173,12 +173,14 @@ function ClassLearning({ childId, student, external = false }: { childId: string
         {subject.visualLessons?.length ? <div className="student-lesson-grid">{subject.visualLessons.map((lesson) => <details key={lesson._id} className={`student-lesson ${lesson.completed ? "done" : ""}`}>
           <summary><strong>{lesson.topic}</strong>{lesson.unit ? ` — ${lesson.unit}` : ""} · {lesson.language}</summary>
           <div className="student-lesson-body"><p>{lesson.summary}</p>
-          {lesson.interactive ? <EarlyLessonPlayer item={lesson.interactive} language={lesson.language} onQuizFinished={student ? async answers => {
+          {lesson.interactive ? <EarlyLessonPlayer item={{ ...lesson.interactive, videoUrl: lesson.videoUrl, visualUrl: lesson.visualUrl, audioUrl: lesson.audioUrl }} language={lesson.language} onQuizFinished={student ? async answers => {
             const response = await fetch("/api/portal/learning/progress", {
               method: "POST", headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ resourceId: lesson._id, answers }),
             });
+            const result = await response.json().catch(() => ({}));
             if (!response.ok) throw new Error("Quiz attempt was not saved");
+            return { correct: Array.isArray(result.correct) ? result.correct as boolean[] : undefined };
           } : undefined} /> : null}
           {lesson.videoUrl ? <p><a href={lesson.videoUrl} target="_blank" rel="noreferrer">Watch lesson video</a></p> : null}
           {lesson.visualUrl ? <p><a href={lesson.visualUrl} target="_blank" rel="noreferrer">Open chart / visual</a></p> : null}

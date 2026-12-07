@@ -481,8 +481,9 @@ export interface IVisualLesson {
   summary: string;
   videoUrl?: string;
   visualUrl?: string;
+  audioUrl?: string;
   transcript?: string;
-  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[] };
+  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[]; flashcards?: { front: string; back: string }[]; matching?: { left: string; right: string }[] };
   practice: { prompt: string; answer?: string }[];
   status: "draft" | "published";
   revisions?: { changedAt: Date; changedBy?: Types.ObjectId; snapshot: Record<string, unknown> }[];
@@ -501,10 +502,13 @@ const VisualLessonSchema = new Schema<IVisualLesson>({
   summary: { type: String, required: true, maxlength: 4000 },
   videoUrl: { type: String, trim: true, maxlength: 2000 },
   visualUrl: { type: String, trim: true, maxlength: 2000 },
+  audioUrl: { type: String, trim: true, maxlength: 2000 },
   transcript: { type: String, maxlength: 12000 },
   interactive: {
     symbol: { type: String, maxlength: 40 }, word: { type: String, maxlength: 120 }, sentence: { type: String, maxlength: 500 }, spelling: { type: String, maxlength: 200 }, prompt: { type: String, maxlength: 500 }, choices: [{ type: String, maxlength: 120 }], correctChoice: { type: String, maxlength: 120 },
     additionalQuestions: { type: [{ _id: false, prompt: String, choices: [String], correctChoice: String }], default: undefined },
+    flashcards: { type: [{ _id: false, front: { type: String, maxlength: 300 }, back: { type: String, maxlength: 1000 } }], default: undefined },
+    matching: { type: [{ _id: false, left: { type: String, maxlength: 300 }, right: { type: String, maxlength: 300 } }], default: undefined },
   },
   practice: [{ prompt: { type: String, required: true, maxlength: 1000 }, answer: { type: String, maxlength: 1000 } }],
   status: { type: String, enum: ["draft", "published"], default: "draft", index: true },
