@@ -4,7 +4,9 @@
  * tracing, memory game). Everything is only a starting point: once added, teachers edit, publish,
  * unpublish or delete it from the normal Syllabus and Interactive Lessons screens.
  */
-export type EarlyLevel = "play" | "nursery";
+import { PREP_PACK } from "./earlyYearsPrep";
+
+export type EarlyLevel = "play" | "nursery" | "prep";
 export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play";
 
 export type PackLesson = {
@@ -35,6 +37,7 @@ export function earlyYearsLevel(className: string): EarlyLevel | null {
   const n = className.toLowerCase();
   if (/pre[\s-]*nursery|play/.test(n)) return "play";
   if (/nursery/.test(n)) return "nursery";
+  if (/\bprep\b|\bkg\b|kindergarten/.test(n)) return "prep";
   return null;
 }
 
@@ -56,7 +59,7 @@ const U = (
   title: string, idea: string, topics: string[], weeks: [number, number], objectives: string[], lesson: PackLesson, periods = 6,
 ): PackUnit => ({ title, idea, topics, weeks, term: weeks[0] <= 18 ? "first" : "second", objectives, periods, lesson });
 
-export const EARLY_PACK: Record<EarlyLevel, Record<EarlySubjectKey, PackUnit[]>> = {
+const BASE_PACK: Record<"play" | "nursery", Record<EarlySubjectKey, PackUnit[]>> = {
   play: {
     english: [
       U("Say hello", "Children greet, thank and use polite words.", ["Greetings", "My name", "Please and thank you"], [1, 6],
@@ -295,3 +298,5 @@ export const EARLY_PACK: Record<EarlyLevel, Record<EarlySubjectKey, PackUnit[]>>
     ],
   },
 };
+
+export const EARLY_PACK: Record<EarlyLevel, Record<EarlySubjectKey, PackUnit[]>> = { ...BASE_PACK, prep: PREP_PACK };

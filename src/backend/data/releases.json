@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.2",
+    "publishedAt": "2026-12-08T10:00:00Z",
+    "feature": "Prep (KG) now has a ready-made starter, like Play Group and Nursery: a published syllabus and activity lessons (flashcards, matching, rhymes, memory games and quizzes) for English, Urdu, Maths, Islamiyat, General Knowledge, Art, Rhymes and Play, added from Academics > Curriculum by class.",
+    "bugFixes": [
+      "The development preview no longer stops on a missing cloud-storage package from the spreadsheet library."
+    ]
+  },
+  {
     "version": "0.5.1",
     "publishedAt": "2026-12-08T22:00:00Z",
     "feature": "Play Group and Nursery now have a ready-made starter: Academics > Curriculum by class adds a published syllabus and activity lessons (flashcards, matching, rhymes, tracing, memory games and quizzes) for English, Urdu, Maths, Islamiyat, General Knowledge, Art, Rhymes and Play, and every syllabus can be unpublished or deleted and every lesson deleted. The Student profile has a new Learning tab showing the learner journey, attendance, homework handed in and the latest published result, and the class picker in Academics loads reliably.",

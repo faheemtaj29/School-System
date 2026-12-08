@@ -4,7 +4,12 @@ const nextConfig: NextConfig = {
   ...(process.env.SCHOOL_WINDOWS_PACKAGE === "1" ? { output: "standalone" as const } : {}),
   // Keep Turbopack package discovery inside this repository. Without this it can
   // select a parent lockfile and produce non-reproducible local production builds.
-  turbopack: { root: process.cwd() },
+  turbopack: {
+    root: process.cwd(),
+    // unzipper (used by the spreadsheet library) names an optional cloud-storage package the school app never uses.
+    // The development bundler insists on resolving it, so point it at an empty stand-in.
+    resolveAlias: { "@aws-sdk/client-s3": "./src/lib/emptyModule.cjs" },
+  },
   // PDF reading for the assistant's document learning runs as plain Node code.
   serverExternalPackages: ["unpdf"],
   // Baseline browser hardening. A strict CSP is intentionally not set here because the

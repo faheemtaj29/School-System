@@ -53,7 +53,7 @@ still keep authorization inline and are being moved behind the service layer.
 
 ---
 
-_See `STRUCTURE.md` and `src/backend/README.md` for code layout._
+_See `docs/STRUCTURE.md` and `src/backend/README.md` for code layout._
 
 ## Added later (current state)
 

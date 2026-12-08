@@ -121,7 +121,7 @@ All server code is under **`src/backend/`** in clear layers:
 
 `src/app/api/**/route.ts` files are thin — they only call controllers.
 
-- Full map: [`STRUCTURE.md`](./STRUCTURE.md)
+- Full map: [`docs/STRUCTURE.md`](docs/STRUCTURE.md)
 - Backend guide: [`src/backend/README.md`](./src/backend/README.md)
 - API list: [`src/app/api/README.md`](./src/app/api/README.md)
 
@@ -137,3 +137,5 @@ npm run build
 npm run start
 npm run lint
 ```
+
+More guides, audits and older notes are listed in [docs/README.md](docs/README.md).

@@ -170,7 +170,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
     <Panel title="Curriculum by class" meta={board ? `${board.year} · ${published} OF ${totals.length} PUBLISHED` : "LOADING"} exportable={false}>
       <div className="row-actions" style={{ marginBottom: 10 }}>
         <button className="btn-ghost" type="button" disabled={busy} onClick={seed}>Create missing starter syllabuses{missing ? ` (${missing})` : ""}</button>
-        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play Group and Nursery")}>Add Play Group and Nursery pack</button>
+        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play, Nursery and Prep")}>Add Play, Nursery and Prep pack</button>
         <button className="btn-primary" type="button" disabled={busy || !totals.length} onClick={() => publish(undefined, true, "All classes")}>Publish all classes</button>
         <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
         <Link className="link-btn" href="/homework">Homework &amp; Diary</Link>
@@ -183,7 +183,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
               <div className="curriculum-class-head">
                 <b>{c.name}</b>
                 <span>
-                  {/play|nursery/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
+                  {/play|nursery|prep|\bkg\b/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, true, c.name)}>Publish class</button>
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, false, c.name)}>Unpublish</button>
                 </span>

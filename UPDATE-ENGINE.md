@@ -59,7 +59,7 @@ verify that the login form renders in a headless browser.
 - `src/app/(app)/messages/page.tsx` — delivery setup status panel.
 - `COMMUNICATION.md` — full SMTP / WhatsApp / SMS / PUBLIC_BASE_URL setup guide.
 - `DESIGN.md` — UI change policy (Figma-first, no whole-system redesign).
-- `CHANGES.txt` — release policy (every release needs 1 feature + 1 bug fix) and
+- `docs/CHANGES.txt` — release policy (every release needs 1 feature + 1 bug fix) and
   improvement backlog.
 
 ## Verified in this batch
