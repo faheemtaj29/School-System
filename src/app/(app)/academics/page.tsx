@@ -1,5 +1,6 @@
 "use client";
 
+import { SyllabusTopics } from "@/components/SyllabusTopics";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EmptyState, Field, Hero, Panel, inputClass } from "@/components/ui";
@@ -770,6 +771,7 @@ function LessonTab({ picker, classId, subjectId, run, busy, q0 }: Common & { cla
           <Field label="Minutes"><input className={inputClass} type="number" min={20} max={120} value={minutes} onChange={(e) => setMinutes(Number(e.target.value))} /></Field>
           {picker()}
         </div>
+        <SyllabusTopics classId={classId} subjectId={subjectId} current={topic} onPick={(picked) => { setTopic(picked); void make(picked); }} />
         <div className="row-actions" style={{ marginTop: 12 }}>
           <button type="button" className="btn-primary" disabled={topic.trim().length < 3 || busy} onClick={() => make()}>Make lesson plan</button>
           {plan ? <button type="button" className="btn-ghost" onClick={print}>Print</button> : null}

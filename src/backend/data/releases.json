@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.4",
+    "publishedAt": "2026-12-08T18:00:00Z",
+    "feature": "Lesson Plan and Homework & Diary now show the class's syllabus topics as clickable chips: pick a topic and the lesson plan is made from it, or the homework title is filled in, so planning stays linked to the published syllabus instead of being retyped.",
+    "bugFixes": [
+      "Choosing a topic for a lesson plan no longer needs the topic typed again after picking a class and subject."
+    ]
+  },
+  {
     "version": "0.5.3",
     "publishedAt": "2026-12-08T14:00:00Z",
     "feature": "Interactive Lessons can now print colourful cut-out flashcards, matching play cards and rhymes for a single lesson or a whole subject, and the ready-made starter now also covers Class 1 and Class 2 (English, Urdu, Maths, Islamiyat, General Knowledge and Art) alongside Play Group, Nursery and Prep.",

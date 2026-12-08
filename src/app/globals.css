@@ -5829,3 +5829,9 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .curriculum-chip.published { border-color: #157a5c; background: #ecf8f3; }
 .curriculum-chip.draft { border-color: #e8992e; background: #fff6e8; }
 .curriculum-chip.none { border-style: dashed; }
+
+.syllabus-topic-picker { margin-top: 12px; display: grid; gap: 8px; }
+.syllabus-topic-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.syllabus-topic-row > span { font-weight: 600; font-size: 13px; margin-right: 4px; min-width: 120px; }
+.syllabus-topic-row .curriculum-chip { cursor: pointer; border: 1px solid #c9d2e6; background: #fff; }
+.syllabus-topic-row .curriculum-chip.active, .syllabus-topic-row .curriculum-chip:hover { background: #eceefc; border-color: #4c5fd5; }

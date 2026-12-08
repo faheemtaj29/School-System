@@ -1,5 +1,6 @@
 "use client";
 
+import { SyllabusTopics } from "@/components/SyllabusTopics";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EmptyState, Field, Hero, ModalForm, Panel, StatusBadge, inputClass } from "@/components/ui";
 import { printSection } from "@/lib/print";
@@ -495,6 +496,7 @@ export default function HomeworkPage() {
               {subjectsOfClass.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
             </select>
           </Field>
+          {form.kind === "homework" && form.classId && form.subjectId ? <div className="form-grid one"><SyllabusTopics classId={form.classId} subjectId={form.subjectId} current={form.title.replace(/^Homework: /, "")} onPick={(topic) => setForm((current) => ({ ...current, title: !current.title.trim() || current.title.startsWith("Homework: ") ? "Homework: " + topic : current.title }))} /></div> : null}
           {form.courseId ? <Field label="Lesson (optional)">
             <select className={inputClass} value={form.lectureId} onChange={(e) => setForm({ ...form, lectureId: e.target.value })}>
               <option value="">Course-level task</option>
