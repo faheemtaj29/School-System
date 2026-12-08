@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { EmptyState, Panel, PortalAccessButton, StatusBadge, inputClass } from "@/components/ui";
 import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentLeaveRequests } from "@/components/students/StudentLeaveRequests";
+import { LearningJourney } from "@/components/LearningJourney";
 import { SetupHistory } from "@/components/SetupHistory";
 import { SendDocument } from "@/components/SendDocument";
 import { formatNumber, prettyDate, toDateInput } from "@/lib/types";
@@ -106,8 +107,8 @@ type Profile = {
 
 type Note = { _id: string; kind: string; text: string; date: string; shared: boolean; by: string };
 
-type Tab = "overview" | "record" | "attendance" | "fees" | "results" | "notes" | "courses" | "leaves" | "documents";
-const TABS: Tab[] = ["overview", "record", "attendance", "fees", "results", "notes", "courses", "leaves", "documents"];
+type Tab = "overview" | "record" | "learning" | "attendance" | "fees" | "results" | "notes" | "courses" | "leaves" | "documents";
+const TABS: Tab[] = ["overview", "record", "learning", "attendance", "fees", "results", "notes", "courses", "leaves", "documents"];
 
 const NOTE_LABEL: Record<string, string> = {
   academic: "Academic",
@@ -293,6 +294,7 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
           [
             ["overview", "Profile"],
             ["record", "Track record"],
+            ["learning", "Learning"],
             ["attendance", "Attendance"],
             ["fees", "Fee ledger"],
             ["results", `Results (${data.results.cards.length || data.results.tests.length})`],
@@ -408,6 +410,24 @@ export function StudentProfileView({ id, portal = false }: { id: string; portal?
             </ol>
           )}
         </Panel>
+      ) : null}
+
+      {tab === "learning" ? (
+        <div className="stack-lg">
+          <LearningJourney
+            key={s._id}
+            studentId={s._id}
+            extraTiles={[
+              { label: "Attendance", value: data.attendance.percent === null ? "Not marked yet" : `${data.attendance.percent}%` },
+              { label: "Latest published result", value: latest ? `${latest.percent}% · ${latest.grade}` : "No result yet" },
+            ]}
+            links={[
+              { label: "Homework & Diary", href: "/homework" },
+              { label: "Attendance", href: "/attendance" },
+              { label: "Exams & Results", href: "/exams" },
+            ]}
+          />
+        </div>
       ) : null}
 
       {/* ── attendance ─────────────────────────────────────────── */}

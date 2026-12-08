@@ -5,6 +5,7 @@ import { canSeeStudent } from "@/backend/lib/portal";
 import { KnowledgeDoc } from "@/backend/models/Chat";
 import { ClassModel } from "@/backend/models/Class";
 import { VisualLesson } from "@/backend/models/ELearning";
+import { Homework, HomeworkSubmission } from "@/backend/models/Homework";
 import { LearningProgress } from "@/backend/models/LearningProgress";
 import { Student } from "@/backend/models/Student";
 import { buildJourney, validTimeZone, type JourneyProgress } from "@/lib/learningJourney";
@@ -44,7 +45,12 @@ export async function GET(req: Request) {
       ],
       progress: progress.map((row) => ({ ...row, resourceId: String(row.resourceId), subjectId: String(row.subjectId) })),
     });
+    // Homework completion, read from Homework & Diary: tasks set in the last 90 days for this class against this student's hand-ins.
+    const since = new Date(Date.now() - 90 * 86400000);
+    const tasks = await Homework.find({ kind: "homework", classId: cls._id, assignedDate: { $gte: since } }).select("_id").lean<{ _id: unknown }[]>();
+    const handedIn = tasks.length ? await HomeworkSubmission.countDocuments({ studentId: params.data.studentId, homeworkId: { $in: tasks.map((task) => task._id) } }) : 0;
     return jsonOk({
+      homework: { assigned: tasks.length, submitted: handedIn },
       student: { id: params.data.studentId, name, admissionNo: student.admissionNo, className: [cls.name, cls.section].filter(Boolean).join(" "), external: student.learnerType === "external" },
       journey,
     });

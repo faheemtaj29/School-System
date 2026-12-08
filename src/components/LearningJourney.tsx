@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import type { Journey } from "@/lib/learningJourney";
 
-type Loaded = { student: { id: string; name: string; admissionNo?: string; className: string; external: boolean }; journey: Journey };
+type Loaded = { homework?: { assigned: number; submitted: number }; student: { id: string; name: string; admissionNo?: string; className: string; external: boolean }; journey: Journey };
 const SUBJECT_COLORS = ["#4c5fd5", "#d6483d", "#157a5c", "#e8992e", "#0b8aa3", "#7a4cd5"];
 const WEEK_COLORS = ["#4c5fd5", "#d6483d", "#e8992e", "#157a5c", "#0b8aa3", "#7a4cd5", "#d6338a"];
 const KIND_TONE: Record<string, { bg: string; ink: string }> = {
@@ -13,7 +13,7 @@ const KIND_TONE: Record<string, { bg: string; ink: string }> = {
 };
 
 /** One learner's journey. Reads existing learning records; it never edits them. */
-export function LearningJourney({ studentId, links = [] }: { studentId: string; links?: { label: string; href: string }[] }) {
+export function LearningJourney({ studentId, links = [], extraTiles = [] }: { studentId: string; links?: { label: string; href: string }[]; extraTiles?: { label: string; value: string }[] }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState("");
 
@@ -43,6 +43,8 @@ export function LearningJourney({ studentId, links = [] }: { studentId: string; 
     { label: "Books read", value: String(totals.booksRead), bg: "#fef0e0", ink: "#9a3d06", edge: "#ea7a1c" },
     { label: "Best typing speed", value: totals.bestWpm ? `${totals.bestWpm} wpm` : "No typing yet", bg: "#e3f4f7", ink: "#0b6376", edge: "#0b8aa3" },
     { label: "Games played", value: String(totals.gamesPlayed), bg: "#fde7f3", ink: "#a3105f", edge: "#d6338a" },
+    ...(data.homework?.assigned ? [{ label: "Homework handed in (90 days)", value: `${data.homework.submitted} of ${data.homework.assigned}`, bg: "#eceefc", ink: "#3a46a8", edge: "#4c5fd5" }] : []),
+    ...extraTiles.map((tile) => ({ ...tile, bg: "#f2f4f7", ink: "#33415c", edge: "#64748b" })),
   ];
 
   return (

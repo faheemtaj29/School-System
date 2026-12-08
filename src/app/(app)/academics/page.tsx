@@ -55,6 +55,7 @@ async function api<T>(body: unknown): Promise<T> {
  */
 export default function AcademicsPage() {
   const [syllabusRefresh, setSyllabusRefresh] = useState(0);
+  const [boardRefresh, setBoardRefresh] = useState(0);
   const [tab, setTab] = useState<Tab>("syllabus");
   const [classes, setClasses] = useState<Cls[]>([]);
   const [classId, setClassId] = useState("");
@@ -71,7 +72,15 @@ export default function AcademicsPage() {
     if (q.get("classId")) setClassId(q.get("classId")!);
     if (q.get("subjectId")) setSubjectId(q.get("subjectId")!);
     setQ0(q);
-    fetch("/api/classes").then((r) => r.json()).then((d) => setClasses(d.classes || [])).catch(() => setClasses([]));
+    // The curriculum list is already limited to the classes and subjects this person may use, so teachers and
+    // staff get the same class picker as the administrator. The older class list is only a fallback.
+    fetch("/api/academics?kind=curriculum")
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error("Could not load your classes."))))
+      .then((d: { classes: { _id: string; name: string; subjects: Sub[] }[] }) => {
+        if (!d.classes?.length) throw new Error("No classes with subjects were found for you.");
+        setClasses(d.classes.map((c) => ({ _id: c._id, name: c.name, section: "", subjects: c.subjects })));
+      })
+      .catch(() => fetch("/api/classes").then((r) => r.json()).then((d) => setClasses(d.classes || [])).catch(() => { setClasses([]); setErr("Classes could not be loaded. Refresh the page or sign in again."); }));
   }, []);
 
   const cls = classes.find((c) => c._id === classId);
@@ -120,8 +129,8 @@ export default function AcademicsPage() {
       </div>
       {err ? <div className="alert err">{err}</div> : null}
       {ok ? <div className="alert ok">{ok}</div> : null}
-      {tab === "syllabus" && <CurriculumBoard key={syllabusRefresh} run={run} busy={busy} setOk={setOk} refresh={() => setSyllabusRefresh((value) => value + 1)} open={(c, s) => { setClassId(c); setSubjectId(s); }} />}
-      {tab === "syllabus" ? <SyllabusTab key={syllabusRefresh} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} /> : null}
+      {tab === "syllabus" && <CurriculumBoard key={syllabusRefresh + ":" + boardRefresh} run={run} busy={busy} setOk={setOk} refresh={() => setSyllabusRefresh((value) => value + 1)} open={(c, s) => { setClassId(c); setSubjectId(s); }} />}
+      {tab === "syllabus" ? <SyllabusTab key={syllabusRefresh} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} onChanged={() => setBoardRefresh((value) => value + 1)} /> : null}
       {tab === "lesson" ? <LessonTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
       {tab === "paper" ? <PaperTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
       {tab === "datesheet" ? <Panel title="Date sheet" exportable={false}><a className="btn-primary" href="/exams?tab=datesheet">Open Exam Center date sheet</a></Panel> : null}
@@ -146,6 +155,13 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
     const result = await run(() => api<{ created: number; skipped: number; gaps: string[]; year: string }>({ action: "seed-class-syllabi" }));
     if (result) { setOk(result.year + " · " + result.created + " added, " + result.skipped + " already saved." + (result.gaps.length ? " Needs syllabus material: " + result.gaps.join("; ") : "")); refresh(); }
   }
+  async function earlyPack(classId: string | undefined, label: string) {
+    const result = await run(() => api<{ syllabi: number; lessons: number; kept: number; gaps: string[]; year: string }>({ action: "seed-early-years", classId, publish: true }));
+    if (result) {
+      setOk(label + ": " + result.syllabi + " syllabus" + (result.syllabi === 1 ? "" : "es") + " and " + result.lessons + " interactive lessons added and published." + (result.kept ? " " + result.kept + " existing syllabus" + (result.kept === 1 ? " was" : "es were") + " left as they were." : "") + (result.gaps.length ? " No pack for: " + result.gaps.join("; ") : ""));
+      refresh();
+    }
+  }
   async function publish(classId: string | undefined, value: boolean, label: string) {
     const result = await run(() => api<{ changed: number }>({ action: "publish-class-syllabi", classId, published: value }));
     if (result) { setOk(label + ": " + result.changed + " syllabus" + (result.changed === 1 ? "" : "es") + (value ? " published to students and parents." : " set back to draft.")); refresh(); }
@@ -154,6 +170,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
     <Panel title="Curriculum by class" meta={board ? `${board.year} · ${published} OF ${totals.length} PUBLISHED` : "LOADING"} exportable={false}>
       <div className="row-actions" style={{ marginBottom: 10 }}>
         <button className="btn-ghost" type="button" disabled={busy} onClick={seed}>Create missing starter syllabuses{missing ? ` (${missing})` : ""}</button>
+        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play Group and Nursery")}>Add Play Group and Nursery pack</button>
         <button className="btn-primary" type="button" disabled={busy || !totals.length} onClick={() => publish(undefined, true, "All classes")}>Publish all classes</button>
         <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
         <Link className="link-btn" href="/homework">Homework &amp; Diary</Link>
@@ -166,6 +183,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
               <div className="curriculum-class-head">
                 <b>{c.name}</b>
                 <span>
+                  {/play|nursery/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, true, c.name)}>Publish class</button>
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, false, c.name)}>Unpublish</button>
                 </span>
@@ -210,7 +228,7 @@ function curriculumProgress(units: Unit[]) {
   return { total, taught, teaching, percent: total ? Math.round((taught / total) * 100) : 0 };
 }
 
-function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & { classId: string; subjectId: string; setOk: (s: string) => void }) {
+function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }: Common & { classId: string; subjectId: string; setOk: (s: string) => void; onChanged?: () => void }) {
   const [year, setYear] = useState(currentAcademicYear);
   const [years, setYears] = useState<string[]>(() => [currentAcademicYear()]);
   const [syl, setSyl] = useState<Syl | null>(null);
@@ -319,8 +337,9 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
     if (d) {
       setSyl({ ...d.syllabus, classId, subjectId });
       setSaved(true);
-      setOk(published ? "Syllabus and notes published to this class." : "Syllabus draft saved.");
+      setOk(published ? "Syllabus and notes published to this class." : syl.published ? "Syllabus saved as a draft. Students and parents no longer see it." : "Syllabus draft saved.");
       loadCov();
+      onChanged?.();
       if (historyOpen) void loadHistory(d.syllabus._id);
     }
   }
@@ -405,6 +424,12 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
             <button type="button" className="btn-primary" disabled={busy} onClick={() => save(true)}>{syl.published ? "Republish syllabus" : "Publish syllabus and notes"}</button>
             <button type="button" className="link-btn" onClick={() => setExpanded(syl.units.map((u) => u.no))}>Expand all</button>
             <button type="button" className="link-btn" onClick={() => setExpanded([])}>Collapse all</button>
+            {syl.published ? <button type="button" className="link-btn" disabled={busy} onClick={() => save(false)}>Unpublish</button> : null}
+            {syl._id ? <button type="button" className="link-btn danger" disabled={busy} onClick={async () => {
+              if (!window.confirm("Delete this syllabus for " + (syl.academicYear || year) + "? Earlier versions are deleted with it. This cannot be undone.")) return;
+              const d = await run(() => api<{ ok?: boolean }>({ action: "remove-syllabus", id: syl._id }));
+              if (d) { setSyl(null); setOk("Syllabus deleted. You can add a fresh starter from Curriculum by class."); onChanged?.(); }
+            }}>Delete syllabus</button> : null}
           </div>
           {syl.published && <p style={{ marginTop: 8 }}>Published to this class.</p>}
           {syl.note && !saved ? <div className="alert warn">{syl.note}</div> : null}

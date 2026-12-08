@@ -1440,6 +1440,9 @@ export const academicController = {
           return jsonOk(await academicService.draftSyllabus(str("classId"), str("subjectId"), { weeks: num("weeks"), year: str("academicYear") || undefined }));
         case "save-syllabus":
           return jsonOk({ syllabus: await academicService.saveSyllabus(b as never, session!) });
+        case "seed-early-years":
+          if (session!.role !== "admin") return jsonError("Only admins can add the starter pack", 403);
+          return jsonOk(await academicService.seedEarlyYears({ classId: classId || undefined, publish: b.publish !== false }, session!));
         case "publish-class-syllabi":
           return jsonOk(await academicService.setSyllabiPublished(classId || undefined, b.published !== false, session!));
         case "unit-status":

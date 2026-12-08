@@ -119,3 +119,19 @@ export async function POST(req: Request) {
     return lesson ? jsonOk({ lesson }) : jsonError("Lesson was not found", 404);
   } catch (cause) { return fromServiceError(cause); }
 }
+
+/** Remove one lesson. Administrators can remove any lesson; a teacher only their own, for a class and subject assigned to them. */
+export async function DELETE(req: Request) {
+  const { session, error } = await requireAuth(["admin", "teacher"]); if (error) return error;
+  const query = new URL(req.url).searchParams;
+  const check = z.object({ id, classId: id, subjectId: id }).safeParse({ id: query.get("id"), classId: query.get("classId"), subjectId: query.get("subjectId") });
+  if (!check.success) return jsonError("Invalid lesson");
+  try {
+    await dbConnect();
+    if (!await allowed(session!, check.data.classId, check.data.subjectId)) return jsonError("Class and subject are not assigned to you", 403);
+    const removed = await VisualLesson.findOneAndDelete({ _id: check.data.id, classId: check.data.classId, subjectId: check.data.subjectId, ...(session!.role === "admin" ? {} : { createdBy: session!.id }) });
+    if (!removed) return jsonError("Lesson was not found", 404);
+    await LearningProgress.deleteMany({ resourceId: check.data.id }).catch(() => undefined);
+    return jsonOk({ deleted: true });
+  } catch (cause) { return fromServiceError(cause); }
+}

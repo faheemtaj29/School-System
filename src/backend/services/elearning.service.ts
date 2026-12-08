@@ -3,6 +3,7 @@
  */
 import { dbConnect } from "@/backend/config/database";
 import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
+import { EARLY_PACK, earlyYearsLevel, earlyYearsSubjectKey } from "@/backend/data/earlyYears";
 import { appendSyllabusRevision, normaliseAcademicYear, restorableSyllabusFields, summariseSyllabusRevision } from "@/backend/lib/syllabusHistory";
 import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
 import { calculateProgramProgress, type ProgramCourseProgress } from "@/backend/lib/programProgress";
@@ -1693,9 +1694,85 @@ async function assertSyllabusEditor(session: SessionUser, classId: unknown, subj
 
 export const academicService = {
   /** Draft a syllabus (not saved) for a class and subject. */
+  /**
+   * Add the ready-made Play Group / Nursery syllabus and interactive lessons for each matching class and subject.
+   * Anything that already exists is left untouched, so edits made by teachers are never overwritten.
+   */
+  async seedEarlyYears(opts: { classId?: string; publish?: boolean } = {}, session?: SessionUser) {
+    await dbConnect();
+    const year = academicYearNow();
+    const classes = await ClassModel.find(opts.classId && isValidObjectId(opts.classId) ? { _id: opts.classId } : {}).select("name subjects").populate("subjects", "name code").lean<{
+      _id: unknown; name: string; subjects: { _id: unknown; name: string; code?: string }[];
+    }[]>();
+    let syllabi = 0;
+    let lessons = 0;
+    let kept = 0;
+    const gaps: string[] = [];
+    for (const cls of classes) {
+      const level = earlyYearsLevel(cls.name);
+      if (!level) continue;
+      for (const subject of cls.subjects) {
+        const key = earlyYearsSubjectKey(subject);
+        const units = key ? EARLY_PACK[level][key] : undefined;
+        if (!units) { gaps.push(cls.name + " — " + subject.name); continue; }
+        const syllabusUnits = units.map((unit, index) => ({
+          no: index + 1,
+          title: unit.title,
+          idea: unit.idea,
+          topics: unit.topics,
+          term: unit.term,
+          weekFrom: unit.weeks[0],
+          weekTo: unit.weeks[1],
+          status: "pending" as const,
+          objectives: unit.objectives,
+          periods: unit.periods,
+          periodMinutes: 30,
+        }));
+        const result = await Syllabus.updateOne(
+          { classId: cls._id, subjectId: subject._id, academicYear: year },
+          { $setOnInsert: { title: `${cls.name} ${subject.name}`, totalWeeks: 36, units: syllabusUnits, notes: "Ready-made starter. Edit, publish, unpublish or delete it any time.", board: "School curriculum", published: opts.publish !== false, ...(session ? { createdBy: session.id } : {}) } },
+          { upsert: true },
+        );
+        if (result.upsertedCount) syllabi++; else kept++;
+        for (const unit of units) {
+          if (await VisualLesson.exists({ classId: cls._id, subjectId: subject._id, unit: unit.title })) continue;
+          const l = unit.lesson;
+          const flashcards = (l.cards || []).map(([front, back]) => ({ front, back }));
+          const matching = (l.match || []).map(([left, right]) => ({ left, right }));
+          await VisualLesson.create({
+            classId: cls._id,
+            subjectId: subject._id,
+            unit: unit.title,
+            topic: unit.topics[0] || unit.title,
+            ageBand: "early",
+            language: l.language || "bilingual",
+            summary: l.summary,
+            status: opts.publish !== false ? "published" : "draft",
+            interactive: {
+              symbol: l.symbol,
+              word: l.word,
+              ...(flashcards.length ? { flashcards } : {}),
+              ...(matching.length ? { matching } : {}),
+              ...(l.rhyme ? { rhyme: { title: l.rhyme[0], lines: l.rhyme[1] } } : {}),
+              ...(l.quiz ? { prompt: l.quiz[0], choices: l.quiz[1], correctChoice: l.quiz[2] } : {}),
+              ...(l.trace ? { tracing: true } : {}),
+              ...(l.memory && matching.length >= 2 ? { memory: true } : {}),
+            },
+            practice: unit.objectives.map((prompt) => ({ prompt })),
+            ...(session ? { createdBy: session.id } : {}),
+          });
+          lessons++;
+        }
+      }
+    }
+    return { syllabi, lessons, kept, gaps, year };
+  },
+
   async seedClassSyllabi() {
     await dbConnect();
     const year = academicYearNow();
+    // Play Group and Nursery have a complete ready-made pack, including Art, Rhymes and Play which have no generic outline.
+    const early = await academicService.seedEarlyYears({ publish: false });
     const classes = await ClassModel.find().select("name stage subjects").populate("subjects", "name code").lean<{
       _id: unknown; name: string; stage?: string; subjects: { _id: unknown; name: string; code: string }[];
     }[]>();
@@ -1729,7 +1806,7 @@ export const academicService = {
         }
       }
     }
-    return { created, skipped, gaps, year };
+    return { created: created + early.syllabi, skipped, gaps, year };
   },
 
   /** One row per class and subject: is there a syllabus, is it published, how much is taught, which lessons exist. */
