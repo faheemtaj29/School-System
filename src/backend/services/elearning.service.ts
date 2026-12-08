@@ -3,7 +3,7 @@
  */
 import { dbConnect } from "@/backend/config/database";
 import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
-import { EARLY_PACK, earlyYearsLevel, earlyYearsSubjectKey } from "@/backend/data/earlyYears";
+import { EARLY_PACK, defaultSourceFor, earlyYearsLevel, earlyYearsSubjectKey, type EarlySubjectKey } from "@/backend/data/earlyYears";
 import { appendSyllabusRevision, normaliseAcademicYear, restorableSyllabusFields, summariseSyllabusRevision } from "@/backend/lib/syllabusHistory";
 import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
 import { calculateProgramProgress, type ProgramCourseProgress } from "@/backend/lib/programProgress";
@@ -1730,7 +1730,7 @@ export const academicService = {
         }));
         const result = await Syllabus.updateOne(
           { classId: cls._id, subjectId: subject._id, academicYear: year },
-          { $setOnInsert: { title: `${cls.name} ${subject.name}`, totalWeeks: 36, units: syllabusUnits, notes: "Ready-made starter. Edit, publish, unpublish or delete it any time.", board: "School curriculum", published: opts.publish !== false, ...(session ? { createdBy: session.id } : {}) } },
+          { $setOnInsert: { title: `${cls.name} ${subject.name}`, totalWeeks: 36, units: syllabusUnits, notes: "Ready-made starter. Edit, publish, unpublish or delete it any time.", board: defaultSourceFor(key as EarlySubjectKey), published: opts.publish !== false, ...(session ? { createdBy: session.id } : {}) } },
           { upsert: true },
         );
         if (result.upsertedCount) syllabi++; else kept++;
@@ -1816,7 +1816,7 @@ export const academicService = {
     const classes = await ClassModel.find(scope?.classIds ? { _id: { $in: scope.classIds } } : {}).select("name section subjects").populate("subjects", "name").sort({ name: 1, section: 1 }).lean<{
       _id: unknown; name: string; section?: string; subjects: { _id: unknown; name: string }[];
     }[]>();
-    const syllabi = await Syllabus.find({ academicYear: year }).select("classId subjectId published units").lean<{ classId: unknown; subjectId: unknown; published?: boolean; units: ISyllabusUnit[] }[]>();
+    const syllabi = await Syllabus.find({ academicYear: year }).select("classId subjectId published board units").lean<{ classId: unknown; subjectId: unknown; published?: boolean; board?: string; units: ISyllabusUnit[] }[]>();
     const lessons = await VisualLesson.find({}).select("classId subjectId status").lean<{ classId: unknown; subjectId: unknown; status: string }[]>();
     const syllabusBy = new Map(syllabi.map((item) => [String(item.classId) + ":" + String(item.subjectId), item]));
     const lessonBy = new Map<string, { published: number; draft: number }>();
@@ -1843,6 +1843,7 @@ export const academicService = {
               _id: String(subject._id),
               name: subject.name,
               state: !syllabus ? "none" : syllabus.published ? "published" : "draft",
+              board: syllabus?.board || "",
               units: syllabus?.units.length || 0,
               topics,
               taughtPercent: topics ? Math.round((taught / topics) * 100) : 0,

@@ -141,7 +141,7 @@ export default function AcademicsPage() {
   );
 }
 
-type Board = { year: string; classes: { _id: string; name: string; subjects: { _id: string; name: string; state: "none" | "draft" | "published"; units: number; topics: number; taughtPercent: number; lessonsPublished: number; lessonsDraft: number }[] }[] };
+type Board = { year: string; classes: { _id: string; name: string; subjects: { _id: string; name: string; state: "none" | "draft" | "published"; board?: string; units: number; topics: number; taughtPercent: number; lessonsPublished: number; lessonsDraft: number }[] }[] };
 
 /** Every class and subject on one page: create the starter syllabus, publish it class by class, and open any subject to edit. */
 function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run"]; busy: boolean; setOk: (s: string) => void; refresh: () => void; open: (classId: string, subjectId: string) => void }) {
@@ -192,7 +192,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
               <div className="curriculum-subjects">
                 {c.subjects.map((s) => (
                   <button key={s._id} type="button" className={`curriculum-chip ${s.state}`} onClick={() => { open(c._id, s._id); window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }); }}>
-                    <b>{s.name}</b>
+                    <b>{s.name}{s.board ? <em className="curriculum-source">{s.board}</em> : null}</b>
                     <small>{s.state === "none" ? "No syllabus yet" : `${s.state === "published" ? "Published" : "Draft"} · ${s.taughtPercent}% taught · ${s.topics} topics`}</small>
                     <small>{s.lessonsPublished} interactive lesson{s.lessonsPublished === 1 ? "" : "s"}{s.lessonsDraft ? ` + ${s.lessonsDraft} draft` : ""}</small>
                   </button>
@@ -405,7 +405,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
       {syl ? (
         <Panel title={syl.title} meta={`${syl.units.filter((u) => u.status === "done").length}/${syl.units.length} DONE · ${syl.academicYear}${saved ? "" : " · NOT SAVED"}`}>
           <div className="form-grid">
-            <Field label="Board / curriculum (optional)"><input className={inputClass} maxLength={120} placeholder="e.g. Punjab Board, Oxford, Cambridge" value={syl.board || ""} onChange={(e) => setSyl({ ...syl, board: e.target.value })} /></Field>
+            <Field label="Source: board or curriculum"><input className={inputClass} list="curriculum-sources" maxLength={120} placeholder="Choose, or type your own" value={syl.board || ""} onChange={(e) => setSyl({ ...syl, board: e.target.value })} /><datalist id="curriculum-sources">{["Cambridge", "Oxford", "Federal (SNC)", "Punjab (PCTB)", "Sindh", "KP", "Balochistan", "School's own"].map((name) => <option key={name} value={name} />)}</datalist></Field>
             <Field label="Textbook (optional)"><input className={inputClass} maxLength={200} placeholder="Book name and edition" value={syl.textbook || ""} onChange={(e) => setSyl({ ...syl, textbook: e.target.value })} /></Field>
           </div>
           <Field label="Teacher notes"><textarea className={inputClass} rows={4} value={syl.notes || ""} onChange={(e) => setSyl({ ...syl, notes: e.target.value })} /></Field>

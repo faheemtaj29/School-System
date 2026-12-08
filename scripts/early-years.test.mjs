@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { EARLY_PACK, earlyYearsLevel, earlyYearsSubjectKey } from "../src/backend/data/earlyYears.ts";
+import { EARLY_PACK, defaultSourceFor, earlyYearsLevel, earlyYearsSubjectKey } from "../src/backend/data/earlyYears.ts";
 
 test("class names map to the right starter pack", () => {
   const cases = [["Play Group", "play"], ["Pre-Nursery", "play"], ["Nursery", "nursery"], ["Prep", "prep"], ["Prep (KG)", "prep"],
@@ -32,4 +32,12 @@ test("school subjects map to pack subjects", () => {
   assert.equal(earlyYearsSubjectKey({ name: "General Science" }), "science");
   assert.equal(earlyYearsSubjectKey({ name: "Computer Studies" }), "computer");
   assert.equal(earlyYearsSubjectKey({ name: "Social Studies" }), "social");
+});
+
+test("core subjects default to Cambridge and local subjects to the national curriculum", () => {
+  assert.equal(defaultSourceFor("math"), "Cambridge");
+  assert.equal(defaultSourceFor("english"), "Cambridge");
+  assert.equal(defaultSourceFor("islamiat"), "Federal (SNC)");
+  assert.equal(defaultSourceFor("urdu"), "Federal (SNC)");
+  assert.equal(defaultSourceFor("art"), "School's own");
 });

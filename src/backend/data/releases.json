@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.6",
+    "publishedAt": "2026-12-08T20:00:00Z",
+    "feature": "Each subject's syllabus now carries its source (Cambridge, Oxford, Federal SNC, Punjab PCTB, Sindh, KP, Balochistan or the school's own): choose it in the Syllabus tab, see it on every subject in Curriculum by class, and the ready-made starter sets Cambridge for English, Maths, Science and Computer and Federal for Urdu, Islamiyat and Social Studies.",
+    "bugFixes": [
+      "Syllabuses added from the ready-made starter are no longer labelled with a generic 'School curriculum' name."
+    ]
+  },
+  {
     "version": "0.5.5",
     "publishedAt": "2026-12-08T19:00:00Z",
     "feature": "The Syllabus tab now groups units under coloured Term 1 and Term 2 headers showing units, topics and how many are taught, with Taught, In progress and Planned labels; and the ready-made starter now also covers Class 3, Class 4 and Class 5 (English, Urdu, Maths, Islamiyat, Science, Social Studies and Computer).",

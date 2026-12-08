@@ -5841,3 +5841,5 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .syllabus-term-head span { font-size: 12px; opacity: 0.92; }
 .syllabus-term-head.term-one { background: #4c5fd5; }
 .syllabus-term-head.term-two { background: #157a5c; }
+
+.curriculum-source { margin-left: 8px; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #eceefc; color: #3a46a8; }

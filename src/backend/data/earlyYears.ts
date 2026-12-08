@@ -310,3 +310,11 @@ const BASE_PACK: Record<"play" | "nursery", Partial<Record<EarlySubjectKey, Pack
 };
 
 export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK };
+
+/** The usual source for each starter subject: international series for core subjects, national curriculum for local ones. */
+export const CURRICULUM_SOURCES = ["Cambridge", "Oxford", "Federal (SNC)", "Punjab (PCTB)", "Sindh", "KP", "Balochistan", "School's own"] as const;
+export function defaultSourceFor(key: EarlySubjectKey): string {
+  if (key === "english" || key === "math" || key === "science" || key === "computer") return "Cambridge";
+  if (key === "urdu" || key === "islamiat" || key === "social") return "Federal (SNC)";
+  return "School's own";
+}
