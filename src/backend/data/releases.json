@@ -2,7 +2,7 @@
   {
     "version": "0.5.0",
     "publishedAt": "2026-12-08T18:00:00Z",
-    "feature": "Learning now connects across modules: Enrollments, My Learning and the parent view show one learner journey (lessons, books read, typing speed, memory games, badges, weekly activity); Syllabus gains a curriculum completion bar, objectives, teaching periods, planned dates and links to the interactive lessons for each unit; Interactive Lessons gets a level-aware editor with a memory game and a before-publishing checklist; and Programs can be set up from colour-coded level cards.",
+    "feature": "Learning now connects across modules: Enrollments, My Learning and the parent view show one learner journey (lessons, books read, typing speed, memory games, badges, weekly activity); Syllabus gains a curriculum completion bar, objectives, teaching periods, planned dates and links to the interactive lessons for each unit; Interactive Lessons gets a level-aware editor with a memory game and a before-publishing checklist; and Programs can be set up from colour-coded level cards; and Academics now has a Curriculum by class board where the administrator creates and publishes every class's subject syllabuses in one go and sees taught progress and lesson counts per subject.",
     "bugFixes": [
       "Learning progress totals no longer miscount lessons that were published and later removed from a class subject."
     ]

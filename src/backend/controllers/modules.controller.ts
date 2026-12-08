@@ -1410,6 +1410,7 @@ export const academicController = {
       assertAcademicScope(scope, classId, subjectId);
       if (kind === "questions") return jsonOk({ questions: await academicService.listQuestions({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, type: q.get("type") || undefined }) });
       if (kind === "coverage") return jsonOk({ coverage: await academicService.coverage(scope?.classIds) });
+      if (kind === "curriculum") return jsonOk(await academicService.curriculumOverview({ classIds: scope?.classIds, subjectIds: scope?.subjectIds }));
       if (kind === "syllabus-years") return jsonOk({ years: await academicService.syllabusYears({ classIds: scope?.classIds, subjectIds: scope?.subjectIds }) });
       if (kind === "syllabus-history") return jsonOk(await academicService.syllabusRevisions(q.get("id") || "", session!));
       return jsonOk({ syllabi: await academicService.listSyllabi({ classId, subjectId, classIds: scope?.classIds, subjectIds: scope?.subjectIds, year: q.get("year") || undefined }) });
@@ -1439,6 +1440,8 @@ export const academicController = {
           return jsonOk(await academicService.draftSyllabus(str("classId"), str("subjectId"), { weeks: num("weeks"), year: str("academicYear") || undefined }));
         case "save-syllabus":
           return jsonOk({ syllabus: await academicService.saveSyllabus(b as never, session!) });
+        case "publish-class-syllabi":
+          return jsonOk(await academicService.setSyllabiPublished(classId || undefined, b.published !== false, session!));
         case "unit-status":
           return jsonOk(await academicService.setUnitStatus(str("id"), num("no") || 0, (["pending", "teaching", "done"].includes(str("status")) ? str("status") : "pending") as "pending", session!));
         case "remove-syllabus":

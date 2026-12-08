@@ -120,16 +120,7 @@ export default function AcademicsPage() {
       </div>
       {err ? <div className="alert err">{err}</div> : null}
       {ok ? <div className="alert ok">{ok}</div> : null}
-      {tab === "syllabus" && <Panel title="Starter syllabuses" exportable={false}>
-        <button className="btn-ghost" type="button" disabled={busy} onClick={async () => {
-          const result = await run(() => api<{ created: number; skipped: number; gaps: string[]; year: string }>({ action: "seed-class-syllabi" }));
-          if (result) {
-            setOk(result.year + " · " + result.created + " added, " + result.skipped + " already saved." +
-              (result.gaps.length ? " Needs syllabus material: " + result.gaps.join("; ") : ""));
-            setSyllabusRefresh((value) => value + 1);
-          }
-        }}>Add missing starter syllabuses</button>
-      </Panel>}
+      {tab === "syllabus" && <CurriculumBoard key={syllabusRefresh} run={run} busy={busy} setOk={setOk} refresh={() => setSyllabusRefresh((value) => value + 1)} open={(c, s) => { setClassId(c); setSubjectId(s); }} />}
       {tab === "syllabus" ? <SyllabusTab key={syllabusRefresh} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} /> : null}
       {tab === "lesson" ? <LessonTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
       {tab === "paper" ? <PaperTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} q0={q0} /> : null}
@@ -137,6 +128,63 @@ export default function AcademicsPage() {
       {tab === "bank" ? <BankTab picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} setOk={setOk} /> : null}
       {tab === "tutor" ? <TutorTab key={classId + ":" + subjectId} picker={picker} classId={classId} subjectId={subjectId} run={run} busy={busy} /> : null}
     </>
+  );
+}
+
+type Board = { year: string; classes: { _id: string; name: string; subjects: { _id: string; name: string; state: "none" | "draft" | "published"; units: number; topics: number; taughtPercent: number; lessonsPublished: number; lessonsDraft: number }[] }[] };
+
+/** Every class and subject on one page: create the starter syllabus, publish it class by class, and open any subject to edit. */
+function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run"]; busy: boolean; setOk: (s: string) => void; refresh: () => void; open: (classId: string, subjectId: string) => void }) {
+  const [board, setBoard] = useState<Board | null>(null);
+  useEffect(() => {
+    fetch("/api/academics?kind=curriculum").then((r) => (r.ok ? r.json() : null)).then(setBoard).catch(() => setBoard(null));
+  }, []);
+  const totals = (board?.classes || []).flatMap((c) => c.subjects);
+  const published = totals.filter((s) => s.state === "published").length;
+  const missing = totals.filter((s) => s.state === "none").length;
+  async function seed() {
+    const result = await run(() => api<{ created: number; skipped: number; gaps: string[]; year: string }>({ action: "seed-class-syllabi" }));
+    if (result) { setOk(result.year + " · " + result.created + " added, " + result.skipped + " already saved." + (result.gaps.length ? " Needs syllabus material: " + result.gaps.join("; ") : "")); refresh(); }
+  }
+  async function publish(classId: string | undefined, value: boolean, label: string) {
+    const result = await run(() => api<{ changed: number }>({ action: "publish-class-syllabi", classId, published: value }));
+    if (result) { setOk(label + ": " + result.changed + " syllabus" + (result.changed === 1 ? "" : "es") + (value ? " published to students and parents." : " set back to draft.")); refresh(); }
+  }
+  return (
+    <Panel title="Curriculum by class" meta={board ? `${board.year} · ${published} OF ${totals.length} PUBLISHED` : "LOADING"} exportable={false}>
+      <div className="row-actions" style={{ marginBottom: 10 }}>
+        <button className="btn-ghost" type="button" disabled={busy} onClick={seed}>Create missing starter syllabuses{missing ? ` (${missing})` : ""}</button>
+        <button className="btn-primary" type="button" disabled={busy || !totals.length} onClick={() => publish(undefined, true, "All classes")}>Publish all classes</button>
+        <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
+        <Link className="link-btn" href="/homework">Homework &amp; Diary</Link>
+        <Link className="link-btn" href="/exams">Exams &amp; Results</Link>
+      </div>
+      {!board ? <p>Loading classes…</p> : !board.classes.length ? <EmptyState message="Add classes and subjects first." /> : (
+        <div className="curriculum-board">
+          {board.classes.map((c) => (
+            <div className="curriculum-class" key={c._id}>
+              <div className="curriculum-class-head">
+                <b>{c.name}</b>
+                <span>
+                  <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, true, c.name)}>Publish class</button>
+                  <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, false, c.name)}>Unpublish</button>
+                </span>
+              </div>
+              <div className="curriculum-subjects">
+                {c.subjects.map((s) => (
+                  <button key={s._id} type="button" className={`curriculum-chip ${s.state}`} onClick={() => { open(c._id, s._id); window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }); }}>
+                    <b>{s.name}</b>
+                    <small>{s.state === "none" ? "No syllabus yet" : `${s.state === "published" ? "Published" : "Draft"} · ${s.taughtPercent}% taught · ${s.topics} topics`}</small>
+                    <small>{s.lessonsPublished} interactive lesson{s.lessonsPublished === 1 ? "" : "s"}{s.lessonsDraft ? ` + ${s.lessonsDraft} draft` : ""}</small>
+                  </button>
+                ))}
+                {!c.subjects.length ? <small>No subjects assigned to this class.</small> : null}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </Panel>
   );
 }
 

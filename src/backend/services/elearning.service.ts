@@ -6,7 +6,7 @@ import { formatAcademicClassLabel } from "@/backend/lib/academicClassLabel";
 import { appendSyllabusRevision, normaliseAcademicYear, restorableSyllabusFields, summariseSyllabusRevision } from "@/backend/lib/syllabusHistory";
 import { calculateCourseProgress, type CourseProgressFacts, type LearningChapter } from "@/backend/lib/courseProgress";
 import { calculateProgramProgress, type ProgramCourseProgress } from "@/backend/lib/programProgress";
-import { Course, Lecture, Enrollment, Diploma, Program, ProgramAward, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, type ICourseVideoProgress, type IEnrollment, type IProgram, type ISyllabusRevision, type ISyllabusUnit } from "@/backend/models/ELearning";
+import { Course, Lecture, Enrollment, Diploma, Program, ProgramAward, Quiz, QuizAttempt, Material, CourseProgress, Question, Syllabus, VisualLesson, type ICourseVideoProgress, type IEnrollment, type IProgram, type ISyllabusRevision, type ISyllabusUnit } from "@/backend/models/ELearning";
 import { Student } from "@/backend/models/Student";
 import { Homework, HomeworkSubmission } from "@/backend/models/Homework";
 import { randomUUID } from "node:crypto";
@@ -1730,6 +1730,60 @@ export const academicService = {
       }
     }
     return { created, skipped, gaps, year };
+  },
+
+  /** One row per class and subject: is there a syllabus, is it published, how much is taught, which lessons exist. */
+  async curriculumOverview(scope?: { classIds?: unknown[]; subjectIds?: unknown[] }) {
+    await dbConnect();
+    const year = academicYearNow();
+    const classes = await ClassModel.find(scope?.classIds ? { _id: { $in: scope.classIds } } : {}).select("name section subjects").populate("subjects", "name").sort({ name: 1, section: 1 }).lean<{
+      _id: unknown; name: string; section?: string; subjects: { _id: unknown; name: string }[];
+    }[]>();
+    const syllabi = await Syllabus.find({ academicYear: year }).select("classId subjectId published units").lean<{ classId: unknown; subjectId: unknown; published?: boolean; units: ISyllabusUnit[] }[]>();
+    const lessons = await VisualLesson.find({}).select("classId subjectId status").lean<{ classId: unknown; subjectId: unknown; status: string }[]>();
+    const syllabusBy = new Map(syllabi.map((item) => [String(item.classId) + ":" + String(item.subjectId), item]));
+    const lessonBy = new Map<string, { published: number; draft: number }>();
+    for (const lesson of lessons) {
+      const key = String(lesson.classId) + ":" + String(lesson.subjectId);
+      const entry = lessonBy.get(key) || { published: 0, draft: 0 };
+      if (lesson.status === "published") entry.published++; else entry.draft++;
+      lessonBy.set(key, entry);
+    }
+    return {
+      year,
+      classes: classes.map((cls) => ({
+        _id: String(cls._id),
+        name: cls.name + (cls.section ? "-" + cls.section : ""),
+        subjects: cls.subjects
+          .filter((subject) => !scope?.subjectIds || scope.subjectIds.map(String).includes(String(subject._id)))
+          .map((subject) => {
+            const key = String(cls._id) + ":" + String(subject._id);
+            const syllabus = syllabusBy.get(key);
+            const topics = syllabus ? syllabus.units.reduce((sum, unit) => sum + (unit.topics?.length || 0), 0) : 0;
+            const taught = syllabus ? syllabus.units.filter((unit) => unit.status === "done").reduce((sum, unit) => sum + (unit.topics?.length || 0), 0) : 0;
+            const lessonCount = lessonBy.get(key) || { published: 0, draft: 0 };
+            return {
+              _id: String(subject._id),
+              name: subject.name,
+              state: !syllabus ? "none" : syllabus.published ? "published" : "draft",
+              units: syllabus?.units.length || 0,
+              topics,
+              taughtPercent: topics ? Math.round((taught / topics) * 100) : 0,
+              lessonsPublished: lessonCount.published,
+              lessonsDraft: lessonCount.draft,
+            };
+          }),
+      })),
+    };
+  },
+
+  /** Publish or unpublish every syllabus of one class (or of all classes) for the current session. */
+  async setSyllabiPublished(classId: string | undefined, published: boolean, session: SessionUser) {
+    if (session.role !== "admin") throw new ServiceError("FORBIDDEN", "Only the administrator can publish a whole class", 403);
+    await dbConnect();
+    if (classId && !isValidObjectId(classId)) throw new ServiceError("VALIDATION", "Choose a class", 400);
+    const result = await Syllabus.updateMany({ academicYear: academicYearNow(), ...(classId ? { classId } : {}) }, { $set: { published } });
+    return { changed: result.modifiedCount, matched: result.matchedCount };
   },
 
   async draftSyllabus(classId: string, subjectId: string, opts: { weeks?: number; year?: string } = {}) {

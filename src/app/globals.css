@@ -5818,3 +5818,14 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .stage-summary dt { font-weight: 600; }
 .stage-summary dd { margin: 0; }
 .stage-summary p { margin: 10px 0 0; font-size: 12px; color: #475467; }
+
+/* Curriculum board */
+.curriculum-board { display: grid; gap: 12px; }
+.curriculum-class { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--card); }
+.curriculum-class-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+.curriculum-subjects { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+.curriculum-chip { text-align: left; border-radius: 10px; padding: 8px 10px; border: 2px solid #e4e7ec; background: #f9fafb; cursor: pointer; display: grid; gap: 2px; }
+.curriculum-chip small { color: #475467; font-size: 11px; }
+.curriculum-chip.published { border-color: #157a5c; background: #ecf8f3; }
+.curriculum-chip.draft { border-color: #e8992e; background: #fff6e8; }
+.curriculum-chip.none { border-style: dashed; }
