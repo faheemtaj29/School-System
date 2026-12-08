@@ -4,7 +4,7 @@ import { SyllabusTopics } from "@/components/SyllabusTopics";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EmptyState, Field, Hero, Panel, inputClass } from "@/components/ui";
-import { ACTIVITY_LABELS, activitiesInLesson } from "@/lib/levelStages";
+import { ACTIVITY_LABELS, STAGE_BY_KEY, activitiesInLesson } from "@/lib/levelStages";
 
 type Sub = { _id: string; name: string; code?: string };
 type Cls = { _id: string; name: string; section: string; subjects?: Sub[] };
@@ -143,6 +143,46 @@ export default function AcademicsPage() {
 
 type Board = { year: string; classes: { _id: string; name: string; subjects: { _id: string; name: string; state: "none" | "draft" | "published"; board?: string; units: number; topics: number; taughtPercent: number; lessonsPublished: number; lessonsDraft: number }[] }[] };
 
+/** Which stage of the one learning record a class belongs to, from its name. */
+function stageOfClass(name: string): "play" | "primary" | "middle" | "secondary" | "senior" {
+  const n = name.toLowerCase();
+  if (/play|nursery|prep|\bkg\b|kindergarten/.test(n)) return "play";
+  const m = n.match(/(\d{1,2}|\bone\b|\btwo\b|\bthree\b|\bfour\b|\bfive\b|\bsix\b|\bseven\b|\beight\b|\bnine\b|\bten\b)/);
+  const words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+  const num = m ? (/\d/.test(m[1]) ? Number(m[1]) : words.indexOf(m[1]) + 1) : 0;
+  if (num >= 1 && num <= 5) return "primary";
+  if (num >= 6 && num <= 8) return "middle";
+  if (num === 9 || num === 10) return "secondary";
+  return "senior";
+}
+
+/** One record, Play Group to Degree: each stage with its classes, subjects and published syllabi. */
+function StageStrip({ board }: { board: Board }) {
+  const stages = [
+    { key: "play", label: "Play to Prep", color: STAGE_BY_KEY.play.color },
+    { key: "primary", label: "Primary", color: STAGE_BY_KEY.primary.color },
+    { key: "middle", label: "Middle", color: STAGE_BY_KEY.middle.color },
+    { key: "secondary", label: "Secondary", color: "#6a4bc4" },
+    { key: "senior", label: "College and degree", color: "#157a5c" },
+  ] as const;
+  return (
+    <div className="stage-strip" role="list" aria-label="One record, Play Group to Degree">
+      {stages.map((stage) => {
+        const classes = board.classes.filter((c) => stageOfClass(c.name) === stage.key);
+        const subjects = classes.flatMap((c) => c.subjects);
+        const live = subjects.filter((s) => s.state === "published").length;
+        return (
+          <div key={stage.key} role="listitem" className="stage-strip-card" style={{ borderTopColor: stage.color }}>
+            <b style={{ color: stage.color }}>{stage.label}</b>
+            <span>{classes.length} class{classes.length === 1 ? "" : "es"}</span>
+            <span>{live} of {subjects.length} subjects published</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 /** Every class and subject on one page: create the starter syllabus, publish it class by class, and open any subject to edit. */
 function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run"]; busy: boolean; setOk: (s: string) => void; refresh: () => void; open: (classId: string, subjectId: string) => void }) {
   const [board, setBoard] = useState<Board | null>(null);
@@ -178,6 +218,8 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
         <Link className="link-btn" href="/exams">Exams &amp; Results</Link>
       </div>
       {!board ? <p>Loading classes…</p> : !board.classes.length ? <EmptyState message="Add classes and subjects first." /> : (
+        <>
+        <StageStrip board={board} />
         <div className="curriculum-board">
           {board.classes.map((c) => (
             <div className="curriculum-class" key={c._id}>
@@ -202,6 +244,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
             </div>
           ))}
         </div>
+        </>
       )}
     </Panel>
   );
