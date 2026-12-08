@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.9",
+    "publishedAt": "2026-12-09T00:30:00Z",
+    "feature": "The ready-made starter now covers Class 9 and Class 10 as well: English, Urdu, Maths, Islamiat, Pakistan Studies, Computer, and separate Physics, Chemistry and Biology, each with a published syllabus and revision activity lessons, so Play Group to Class 10 can be set up from Academics > Curriculum by class.",
+    "bugFixes": [
+      "Physics, Chemistry and Biology subjects are now recognised by name when adding a starter, instead of being skipped as unknown subjects."
+    ]
+  },
+  {
     "version": "0.5.8",
     "publishedAt": "2026-12-08T22:30:00Z",
     "feature": "New Settings > Learning demo: one click adds two students in each early class (Play Group, Nursery, Prep and up), two teachers, a few days of attendance, homework with submissions, learning progress on the interactive lessons and two distance-learning courses with lectures and enrolments, with no fees or amounts, so every learning screen has something to show; one more click removes it. The Syllabus tab also gets a selector bar to show All terms, Term 1 or Term 2.",

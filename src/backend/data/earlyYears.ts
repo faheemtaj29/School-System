@@ -8,9 +8,10 @@ import { PREP_PACK } from "./earlyYearsPrep.ts";
 import { CLASS1_PACK, CLASS2_PACK } from "./earlyYearsPrimary.ts";
 import { CLASS3_PACK, CLASS4_PACK, CLASS5_PACK } from "./earlyYearsUpper.ts";
 import { CLASS6_PACK, CLASS7_PACK, CLASS8_PACK } from "./earlyYearsMiddle.ts";
+import { CLASS9_PACK, CLASS10_PACK } from "./earlyYearsSenior.ts";
 
-export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5" | "class6" | "class7" | "class8";
-export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play" | "science" | "social" | "computer";
+export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5" | "class6" | "class7" | "class8" | "class9" | "class10";
+export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play" | "science" | "social" | "computer" | "physics" | "chemistry" | "biology";
 
 export type PackLesson = {
   symbol: string;
@@ -49,6 +50,8 @@ export function earlyYearsLevel(className: string): EarlyLevel | null {
   if (/^\s*(class|grade)?\s*(6|six|vi)\b/.test(n)) return "class6";
   if (/^\s*(class|grade)?\s*(7|seven|vii)\b/.test(n)) return "class7";
   if (/^\s*(class|grade)?\s*(8|eight|viii)\b/.test(n)) return "class8";
+  if (/^\s*(class|grade)?\s*(9|nine|ix)\b/.test(n)) return "class9";
+  if (/^\s*(class|grade)?\s*(10|ten|x)\b/.test(n)) return "class10";
   return null;
 }
 
@@ -59,6 +62,9 @@ export function earlyYearsSubjectKey(subject: { name?: string; code?: string }):
   if (/play|motor/.test(s)) return "play";
   if (/art|colour|color|draw/.test(s)) return "art";
   if (/computer|\bit\b|ict/.test(s)) return "computer";
+  if (/physics/.test(s)) return "physics";
+  if (/chemistry/.test(s)) return "chemistry";
+  if (/biology/.test(s)) return "biology";
   if (/science/.test(s)) return "science";
   if (/social|pakistan stud|mutala|geography|history/.test(s)) return "social";
   if (/general knowledge|\bgk\b/.test(s)) return "gk";
@@ -313,12 +319,12 @@ const BASE_PACK: Record<"play" | "nursery", Partial<Record<EarlySubjectKey, Pack
   },
 };
 
-export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK, class6: CLASS6_PACK, class7: CLASS7_PACK, class8: CLASS8_PACK };
+export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK, class6: CLASS6_PACK, class7: CLASS7_PACK, class8: CLASS8_PACK, class9: CLASS9_PACK, class10: CLASS10_PACK };
 
 /** The usual source for each starter subject: international series for core subjects, national curriculum for local ones. */
 export const CURRICULUM_SOURCES = ["Cambridge", "Oxford", "Federal (SNC)", "Punjab (PCTB)", "Sindh", "KP", "Balochistan", "School's own"] as const;
 export function defaultSourceFor(key: EarlySubjectKey): string {
-  if (key === "english" || key === "math" || key === "science" || key === "computer") return "Cambridge";
+  if (key === "english" || key === "math" || key === "science" || key === "computer" || key === "physics" || key === "chemistry" || key === "biology") return "Cambridge";
   if (key === "urdu" || key === "islamiat" || key === "social") return "Federal (SNC)";
   return "School's own";
 }

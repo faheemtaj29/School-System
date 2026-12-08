@@ -171,7 +171,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
     <Panel title="Curriculum by class" meta={board ? `${board.year} · ${published} OF ${totals.length} PUBLISHED` : "LOADING"} exportable={false}>
       <div className="row-actions" style={{ marginBottom: 10 }}>
         <button className="btn-ghost" type="button" disabled={busy} onClick={seed}>Create missing starter syllabuses{missing ? ` (${missing})` : ""}</button>
-        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play to Class 8")}>Add Play to Class 8 pack</button>
+        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play to Class 10")}>Add Play to Class 10 pack</button>
         <button className="btn-primary" type="button" disabled={busy || !totals.length} onClick={() => publish(undefined, true, "All classes")}>Publish all classes</button>
         <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
         <Link className="link-btn" href="/homework">Homework &amp; Diary</Link>
@@ -184,7 +184,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
               <div className="curriculum-class-head">
                 <b>{c.name}</b>
                 <span>
-                  {/play|nursery|prep|\bkg\b|^\s*(class|grade)?\s*([1-8]|one|two|three|four|five|six|seven|eight)\b/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
+                  {/play|nursery|prep|\bkg\b|^\s*(class|grade)?\s*([1-9]|10|one|two|three|four|five|six|seven|eight|nine|ten)\b/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, true, c.name)}>Publish class</button>
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, false, c.name)}>Unpublish</button>
                 </span>
