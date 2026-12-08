@@ -2223,6 +2223,30 @@ export const academicService = {
   },
 
   /** Generate an editable review bank from the selected class syllabus. */
+  /** Copies the quiz questions of published interactive lessons into the question bank (no duplicates). */
+  async importLessonQuestions(input: { classId: string; subjectId: string }, session: SessionUser) {
+    if (!isValidObjectId(input.classId) || !isValidObjectId(input.subjectId)) throw new ServiceError("VALIDATION", "Choose the class and subject", 400);
+    await dbConnect();
+    const lessons = await VisualLesson.find({ classId: input.classId, subjectId: input.subjectId, status: "published" }).select("unit topic interactive").lean<{ unit?: string; topic: string; interactive?: { prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt?: string; choices?: string[]; correctChoice?: string }[] } }[]>();
+    const existing = await Question.find({ classId: input.classId, subjectId: input.subjectId }).select("text").lean<{ text: string }[]>();
+    const known = new Set(existing.map((item) => item.text.trim().toLowerCase()));
+    const rows: Record<string, unknown>[] = [];
+    for (const lesson of lessons) {
+      const quiz = [lesson.interactive, ...(lesson.interactive?.additionalQuestions || [])];
+      for (const item of quiz) {
+        const text = item?.prompt?.trim();
+        const options = (item?.choices || []).map((choice) => String(choice).trim()).filter(Boolean).slice(0, 6);
+        if (!text || options.length < 2) continue;
+        const key = text.toLowerCase();
+        if (known.has(key)) continue;
+        known.add(key);
+        rows.push({ subjectId: input.subjectId, classId: input.classId, unit: (lesson.unit || lesson.topic).slice(0, 200), type: "mcq", text: text.slice(0, 2000), options, answer: item?.correctChoice?.slice(0, 2000), marks: 1, difficulty: "easy", createdBy: session.id });
+      }
+    }
+    if (rows.length) await Question.insertMany(rows);
+    return { created: rows.length, lessons: lessons.length, message: rows.length ? "Quiz questions from the interactive lessons were added to the question bank." : "No new quiz questions were found in the published lessons of this subject." };
+  },
+
   async seedQuestionBank(input: { classId: string; subjectId: string }, session: SessionUser) {
     const draft = await this.paper({
       classId: input.classId,

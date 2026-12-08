@@ -966,7 +966,18 @@ function BankTab({ picker, classId, subjectId, run, busy, setOk }: Common & { cl
         <div className="form-grid one" style={{ marginTop: 10 }}>
           <Field label="Answer (for the answer key)"><input className={inputClass} value={f.answer} onChange={(e) => setF({ ...f, answer: e.target.value })} /></Field>
         </div>
-        <button type="button" className="btn-primary" style={{ marginTop: 12 }} disabled={!subjectId || f.text.trim().length < 3 || busy} onClick={add}>Add question</button>
+        <div className="row-actions" style={{ marginTop: 12 }}>
+          <button type="button" className="btn-primary" disabled={!subjectId || f.text.trim().length < 3 || busy} onClick={add}>Add question</button>
+          <button type="button" className="btn-ghost" disabled={!classId || !subjectId || busy} onClick={async () => {
+            const d = await run(() => api<{ created: number; message: string }>({ action: "import-lesson-questions", classId, subjectId }));
+            if (d) { setOk(d.message); load(); }
+          }}>Import quiz questions from lessons</button>
+          <button type="button" className="btn-ghost" disabled={!classId || !subjectId || busy} onClick={async () => {
+            const d = await run(() => api<{ created: number; message: string }>({ action: "seed-question-bank", classId, subjectId }));
+            if (d) { setOk(d.message); load(); }
+          }}>Add draft starter questions</button>
+        </div>
+        <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>Choose a class and subject first. Imported and draft questions are marked for review: check the answers before using them in an exam.</p>
       </Panel>
       <Panel title="Question bank" meta={`${counts.mcq} MCQ · ${counts.short} SHORT · ${counts.long} LONG`}>
         {!list.length ? <EmptyState message={subjectId ? "No questions for this subject yet." : "Choose a class and subject, or add questions."} /> : (

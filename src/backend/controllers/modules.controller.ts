@@ -1429,7 +1429,7 @@ export const academicController = {
       const scope = await academicScope(session!);
       const classId = str("classId");
       const subjectId = str("subjectId");
-      if (["draft-syllabus", "save-syllabus", "lesson", "paper", "add-question", "seed-question-bank", "tutor"].includes(str("action"))) {
+      if (["draft-syllabus", "save-syllabus", "lesson", "paper", "add-question", "seed-question-bank", "import-lesson-questions", "tutor"].includes(str("action"))) {
         assertAcademicScope(scope, classId || undefined, subjectId || undefined);
       }
       switch (b.action) {
@@ -1463,6 +1463,8 @@ export const academicController = {
           return jsonOk({ question: await academicService.addQuestion(b as never, session!) }, 201);
         case "seed-question-bank":
           return jsonOk(await academicService.seedQuestionBank({ classId, subjectId }, session!));
+        case "import-lesson-questions":
+          return jsonOk(await academicService.importLessonQuestions({ classId, subjectId }, session!));
         case "remove-question":
           return jsonOk(await academicService.removeQuestion(str("id"), session!));
         case "tutor":

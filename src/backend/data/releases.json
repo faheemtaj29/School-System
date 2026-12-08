@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.13",
+    "publishedAt": "2026-12-09T04:00:00Z",
+    "feature": "The Question bank in Academics can now be filled in one click: Import quiz questions from lessons copies the quizzes of the published interactive lessons of a subject into the bank, and Add draft starter questions adds a first set for review, so Paper Maker has questions to use from Play Group upward.",
+    "bugFixes": [
+      "The draft starter questions option already existed in the system but had no button, so it could not be used; it now has one."
+    ]
+  },
+  {
     "version": "0.5.12",
     "publishedAt": "2026-12-09T03:00:00Z",
     "feature": "Setting up a learning program now shows the five steps (level, what it sets up, code and title, courses, save) and a Compare all levels table that puts Play, Primary, Middle and Secondary, Short course, Certificate, Diploma, Degree and Custom side by side by structure, activities, progress and parent view.",
