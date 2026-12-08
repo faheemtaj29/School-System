@@ -521,6 +521,10 @@ export const programSchema = z.object({
   status: z.enum(["draft", "open", "closed"]).default("open"),
   thumbnail: z.string().max(2000).optional(),
   branchCode: z.string().trim().max(20).optional(),
+  stage: z.enum(["play", "primary", "middle", "short", "certificate", "diploma", "degree", "custom"]).optional(),
+  academicSession: z.string().trim().max(20).optional(),
+  intake: z.string().trim().max(60).optional(),
+  language: z.string().trim().max(40).optional(),
 });
 
 export const programAwardSchema = z.object({

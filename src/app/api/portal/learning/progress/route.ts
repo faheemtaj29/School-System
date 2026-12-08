@@ -17,6 +17,7 @@ const body = z.union([
       z.object({ kind: z.literal("typing"), accuracy: z.number().int().min(0).max(100), wpm: z.number().int().min(0).max(300) }),
       z.object({ kind: z.literal("reading"), pagesRead: z.number().int().min(1).max(20) }),
       z.object({ kind: z.literal("tracing") }),
+      z.object({ kind: z.literal("game"), won: z.boolean() }),
     ]),
   }),
   z.object({ resourceId, completed: z.boolean() }),
@@ -50,7 +51,7 @@ export async function POST(req: Request) {
     if ("activity" in input.data) {
       const { activity } = input.data;
       const lesson = await VisualLesson.findOne({ _id: input.data.resourceId, classId: student.classId, status: "published" })
-        .select("subjectId interactive").lean<{ subjectId: unknown; interactive?: { typing?: unknown[]; reading?: string[]; tracing?: boolean } }>();
+        .select("subjectId interactive").lean<{ subjectId: unknown; interactive?: { typing?: unknown[]; reading?: string[]; tracing?: boolean; memory?: boolean; matching?: unknown[] } }>();
       if (!lesson || !await ClassModel.exists({ _id: student.classId, subjects: lesson.subjectId })) return jsonError("Learning resource not found", 404);
       const now = new Date();
       const base = { classId: student.classId, subjectId: lesson.subjectId };
@@ -65,6 +66,12 @@ export async function POST(req: Request) {
       } else if (activity.kind === "reading") {
         if (!lesson.interactive?.reading?.length || activity.pagesRead > lesson.interactive.reading.length) return jsonError("This lesson has no reading pages");
         update = { $set: { ...base, "activity.reading.pagesRead": activity.pagesRead, "activity.reading.at": now } };
+      } else if (activity.kind === "game") {
+        if (!lesson.interactive?.memory || (lesson.interactive.matching?.length ?? 0) < 2) return jsonError("This lesson has no memory game");
+        update = {
+          $set: { ...base, "activity.games.at": now },
+          $inc: { "activity.games.played": 1, "activity.games.won": activity.won ? 1 : 0 },
+        };
       } else {
         if (!lesson.interactive?.tracing) return jsonError("This lesson has no tracing activity");
         update = { $set: { ...base, "activity.tracingAt": now } };

@@ -37,6 +37,7 @@ const bodySchema = z.object({
     reading: z.array(z.string().trim().min(1).max(2000)).max(20).optional(),
     rhyme: z.object({ title: z.string().trim().min(1).max(120), lines: z.array(z.string().trim().min(1).max(200)).min(1).max(40) }).optional(),
     tracing: z.boolean().optional(),
+    memory: z.boolean().optional(),
   }).optional(),
 });
 async function allowed(session: NonNullable<Awaited<ReturnType<typeof requireAuth>>["session"]>, classId: string, subjectId: string) {

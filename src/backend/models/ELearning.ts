@@ -291,6 +291,11 @@ export interface IProgram {
   status: "draft" | "open" | "closed";
   thumbnail?: string;
   branchCode?: string;
+  /** Optional: which learning stage the program is set up for, and when and in what language it runs. */
+  stage?: string;
+  academicSession?: string;
+  intake?: string;
+  language?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -308,6 +313,10 @@ const ProgramSchema = new Schema<IProgram>(
     status: { type: String, enum: ["draft", "open", "closed"], default: "open" },
     thumbnail: String,
     branchCode: { type: String, uppercase: true, trim: true },
+    stage: { type: String, enum: ["play", "primary", "middle", "short", "certificate", "diploma", "degree", "custom"] },
+    academicSession: { type: String, trim: true },
+    intake: { type: String, trim: true },
+    language: { type: String, trim: true },
   },
   { timestamps: true }
 );
@@ -483,7 +492,7 @@ export interface IVisualLesson {
   visualUrl?: string;
   audioUrl?: string;
   transcript?: string;
-  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[]; flashcards?: { front: string; back: string }[]; matching?: { left: string; right: string }[]; typing?: { target: string; hint?: string }[]; reading?: string[]; rhyme?: { title: string; lines: string[] }; tracing?: boolean };
+  interactive?: { symbol: string; word: string; sentence?: string; spelling?: string; prompt?: string; choices?: string[]; correctChoice?: string; additionalQuestions?: { prompt: string; choices: string[]; correctChoice: string }[]; flashcards?: { front: string; back: string }[]; matching?: { left: string; right: string }[]; typing?: { target: string; hint?: string }[]; reading?: string[]; rhyme?: { title: string; lines: string[] }; tracing?: boolean; memory?: boolean };
   practice: { prompt: string; answer?: string }[];
   status: "draft" | "published";
   revisions?: { changedAt: Date; changedBy?: Types.ObjectId; snapshot: Record<string, unknown> }[];
@@ -513,6 +522,7 @@ const VisualLessonSchema = new Schema<IVisualLesson>({
     reading: { type: [{ type: String, maxlength: 2000 }], default: undefined },
     rhyme: { type: { _id: false, title: { type: String, maxlength: 120 }, lines: [{ type: String, maxlength: 200 }] }, default: undefined },
     tracing: { type: Boolean, default: undefined },
+    memory: { type: Boolean, default: undefined },
   },
   practice: [{ prompt: { type: String, required: true, maxlength: 1000 }, answer: { type: String, maxlength: 1000 } }],
   status: { type: String, enum: ["draft", "published"], default: "draft", index: true },
@@ -553,6 +563,11 @@ export interface ISyllabusUnit {
   weekTo: number;
   status: "pending" | "teaching" | "done";
   doneOn?: Date;
+  /** Optional planning detail: what learners should be able to do, and how it is taught. */
+  objectives?: string[];
+  periods?: number;
+  periodMinutes?: number;
+  plannedOn?: Date;
 }
 
 export interface ISyllabusRevision {
@@ -598,6 +613,10 @@ const UnitSchema = new Schema<ISyllabusUnit>(
     weekTo: { type: Number, default: 1 },
     status: { type: String, enum: ["pending", "teaching", "done"], default: "pending" },
     doneOn: Date,
+    objectives: { type: [{ type: String, maxlength: 200 }], default: undefined },
+    periods: { type: Number, min: 0, max: 40 },
+    periodMinutes: { type: Number, min: 5, max: 240 },
+    plannedOn: Date,
   },
   { _id: false }
 );

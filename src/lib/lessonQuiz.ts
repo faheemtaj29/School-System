@@ -24,6 +24,8 @@ export type InteractiveContent = {
   reading?: string[];
   rhyme?: Rhyme;
   tracing?: boolean;
+  /** Memory game built from the matching pairs: flip two tiles to find each pair. */
+  memory?: boolean;
 };
 
 export function lessonQuestions(content?: (Partial<LessonQuestion> & { additionalQuestions?: LessonQuestion[] }) | null) {
@@ -168,4 +170,18 @@ export function typingScore(target: string, typed: string, seconds: number): { a
   const minutes = Math.max(seconds, 1) / 60;
   const wpm = Math.round((entered.length / 5) / minutes);
   return { accuracy, wpm };
+}
+
+export type MemoryTile = { pair: number; text: string };
+
+/** Memory-game tiles: both sides of every matching pair, shuffled. Needs at least two pairs. */
+export function memoryDeck(pairs: MatchPair[], random: () => number = Math.random): MemoryTile[] {
+  if (pairs.length < 2) return [];
+  const tiles = pairs.flatMap((pair, index) => [{ pair: index, text: pair.left }, { pair: index, text: pair.right }]);
+  return shuffledIndexes(tiles.length, random).map((index) => tiles[index]);
+}
+
+/** Two different tiles of the same pair count as a match. */
+export function memoryMatch(deck: MemoryTile[], first: number, second: number): boolean {
+  return first !== second && deck[first] !== undefined && deck[second] !== undefined && deck[first].pair === deck[second].pair;
 }

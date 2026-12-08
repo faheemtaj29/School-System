@@ -1,11 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { EmptyState, Field, Hero, Panel, inputClass } from "@/components/ui";
+import { ACTIVITY_LABELS, activitiesInLesson } from "@/lib/levelStages";
 
 type Sub = { _id: string; name: string; code?: string };
 type Cls = { _id: string; name: string; section: string; subjects?: Sub[] };
-type Unit = { no: number; title: string; idea?: string; topics: string[]; term: "first" | "second"; weekFrom: number; weekTo: number; status: "pending" | "teaching" | "done" };
+type Unit = { no: number; title: string; idea?: string; topics: string[]; term: "first" | "second"; weekFrom: number; weekTo: number; status: "pending" | "teaching" | "done"; objectives?: string[]; periods?: number; periodMinutes?: number; plannedOn?: string };
 type Syl = { _id?: string; classId: string; subjectId: string; academicYear: string; title: string; totalWeeks: number; units: Unit[]; notes?: string; board?: string; textbook?: string; published?: boolean; note?: string };
 type PaperQ = { text: string; options?: string[]; answer?: string; marks: number; source: string };
 type Paper = { school: string; className: string; subject: string; term: string; minutes: number; totalMarks: number; seed: number; fromBank: number; generated: number; sections: { title: string; instructions: string; questions: PaperQ[] }[] };
@@ -150,6 +152,16 @@ function currentAcademicYear() {
 type HistoryRow = { index: number; changedAt: string; action: string; title: string; units: number; totalWeeks: number; published: boolean };
 type HistoryState = { updatedAt: string; current: { title: string; academicYear: string; totalWeeks: number; units: number; notes: boolean; published: boolean }; revisions: HistoryRow[] };
 
+type LinkedLesson = { _id: string; unit?: string; topic: string; status: "draft" | "published"; interactive?: Parameters<typeof activitiesInLesson>[0] };
+
+/** How much of the curriculum has been taught: topics inside finished units, with units in progress shown apart. */
+function curriculumProgress(units: Unit[]) {
+  const total = units.reduce((sum, unit) => sum + unit.topics.length, 0);
+  const taught = units.filter((unit) => unit.status === "done").reduce((sum, unit) => sum + unit.topics.length, 0);
+  const teaching = units.filter((unit) => unit.status === "teaching").reduce((sum, unit) => sum + unit.topics.length, 0);
+  return { total, taught, teaching, percent: total ? Math.round((taught / total) * 100) : 0 };
+}
+
 function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & { classId: string; subjectId: string; setOk: (s: string) => void }) {
   const [year, setYear] = useState(currentAcademicYear);
   const [years, setYears] = useState<string[]>(() => [currentAcademicYear()]);
@@ -157,6 +169,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
   const [saved, setSaved] = useState(false);
   const [cov, setCov] = useState<Cov[]>([]);
   const [expanded, setExpanded] = useState<number[]>([]);
+  const [linkedLessons, setLinkedLessons] = useState<LinkedLesson[]>([]);
   const [history, setHistory] = useState<HistoryState | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [loadingHistory, setLoadingHistory] = useState(false);
@@ -230,6 +243,17 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
   useEffect(() => {
     if (historyOpen && syl?._id && saved) void loadHistory(syl._id);
   }, [historyOpen, syl?._id, saved, loadHistory]);
+
+  useEffect(() => {
+    setLinkedLessons([]);
+    if (!classId || !subjectId) return;
+    const controller = new AbortController();
+    fetch(`/api/learning/visual-lessons?classId=${classId}&subjectId=${subjectId}`, { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : { lessons: [] }))
+      .then((data) => { if (!controller.signal.aborted) setLinkedLessons(data.lessons || []); })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [classId, subjectId]);
 
   async function draft() {
     const d = await run(() => api<Syl>({ action: "draft-syllabus", classId, subjectId, academicYear: year }));
@@ -317,6 +341,17 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
             <Field label="Textbook (optional)"><input className={inputClass} maxLength={200} placeholder="Book name and edition" value={syl.textbook || ""} onChange={(e) => setSyl({ ...syl, textbook: e.target.value })} /></Field>
           </div>
           <Field label="Teacher notes"><textarea className={inputClass} rows={4} value={syl.notes || ""} onChange={(e) => setSyl({ ...syl, notes: e.target.value })} /></Field>
+          {(() => {
+            const progress = curriculumProgress(syl.units);
+            return (
+              <div className="syllabus-progress" role="group" aria-label="Curriculum completion">
+                <b>Curriculum completion</b>
+                <div className="syllabus-progress-bar"><i style={{ width: `${progress.total ? (progress.taught / progress.total) * 100 : 0}%`, background: "#157a5c" }} /><i style={{ width: `${progress.total ? (progress.teaching / progress.total) * 100 : 0}%`, background: "#e8992e" }} /></div>
+                <b>{progress.percent}% taught</b>
+                <span>{progress.taught} of {progress.total} topics{progress.teaching ? `, ${progress.teaching} being taught` : ""}{syl.textbook ? ` · Textbook: ${syl.textbook}` : ""}</span>
+              </div>
+            );
+          })()}
           <div className="row-actions" style={{ marginTop: 10 }}>
             <button type="button" className="btn-ghost" disabled={busy} onClick={() => save()}>Save draft</button>
             <button type="button" className="btn-primary" disabled={busy} onClick={() => save(true)}>{syl.published ? "Republish syllabus" : "Publish syllabus and notes"}</button>
@@ -356,6 +391,31 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk }: Common & 
                         </Field>
                         <Field label="Status"><select className={inputClass} value={u.status} onChange={(e) => setStatus(u.no, e.target.value as Unit["status"])}><option value="pending">Pending</option><option value="teaching">Teaching</option><option value="done">Done</option></select></Field>
                       </div>
+                      <div className="form-grid">
+                        <Field label="Teaching periods (optional)"><input className={inputClass} type="number" min={0} max={40} value={u.periods ?? ""} onChange={(e) => edit(i, { periods: e.target.value === "" ? undefined : Number(e.target.value) })} /></Field>
+                        <Field label="Minutes per period (optional)"><input className={inputClass} type="number" min={5} max={240} value={u.periodMinutes ?? ""} onChange={(e) => edit(i, { periodMinutes: e.target.value === "" ? undefined : Number(e.target.value) })} /></Field>
+                        <Field label="Planned teaching date (optional)"><input className={inputClass} type="date" value={u.plannedOn ? u.plannedOn.slice(0, 10) : ""} onChange={(e) => edit(i, { plannedOn: e.target.value || undefined })} /></Field>
+                        <Field label="Learning objectives, one per line (optional)"><textarea className={inputClass} rows={3} value={(u.objectives || []).join("\n")} onChange={(e) => edit(i, { objectives: e.target.value.split("\n") })} /></Field>
+                      </div>
+                      {(() => {
+                        const lessons = linkedLessons.filter((lesson) => lesson.unit === u.title || u.topics.includes(lesson.topic));
+                        return (
+                          <div className="syllabus-linked">
+                            <div className="syllabus-topics-head"><span>Linked learning activities</span><span className="badge">{lessons.length}</span></div>
+                            {lessons.length ? lessons.map((lesson) => (
+                              <div key={lesson._id} className="syllabus-linked-row">
+                                <Link href="/visual-lessons">{lesson.topic}</Link>
+                                <span className={`badge${lesson.status === "published" ? " present" : ""}`}>{lesson.status}</span>
+                                {activitiesInLesson(lesson.interactive).map((key) => <span key={key} className="badge info">{ACTIVITY_LABELS[key].label}</span>)}
+                              </div>
+                            )) : <p style={{ margin: "0 0 8px", fontSize: 12, color: "var(--text-dim)" }}>No interactive lessons use this unit yet. Add one in Interactive Lessons and pick this unit.</p>}
+                            <div className="row-actions">
+                              <Link className="link-btn" href="/visual-lessons">Open Interactive Lessons</Link>
+                              {u.topics.slice(0, 1).map((topic) => <Link key={topic} className="link-btn" href={`/academics?tab=lesson&classId=${classId}&subjectId=${subjectId}&topic=${encodeURIComponent(topic)}`}>Lesson plan for {topic}</Link>)}
+                            </div>
+                          </div>
+                        );
+                      })()}
                       <div className="syllabus-topics">
                         <div className="syllabus-topics-head"><span>Topics</span><span className="badge">{u.topics.length}</span></div>
                         {u.topics.length ? u.topics.map((topic, topicIndex) => (

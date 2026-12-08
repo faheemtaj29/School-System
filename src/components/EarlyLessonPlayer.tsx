@@ -6,6 +6,8 @@ import {
   lessonQuestions,
   matchingCorrect,
   mediaKind,
+  memoryDeck,
+  memoryMatch,
   shuffledIndexes,
   type Flashcard,
   type InteractiveContent,
@@ -18,7 +20,8 @@ export type QuizOutcome = { correct?: boolean[] };
 export type LessonActivity =
   | { kind: "typing"; accuracy: number; wpm: number }
   | { kind: "reading"; pagesRead: number }
-  | { kind: "tracing" };
+  | { kind: "tracing" }
+  | { kind: "game"; won: boolean };
 
 export function EarlyLessonPlayer({ item, language, onQuizFinished, onActivity }: {
   item: InteractiveContent;
@@ -140,6 +143,8 @@ export function EarlyLessonPlayer({ item, language, onQuizFinished, onActivity }
           <button type="button" className="btn-ghost" onClick={() => speak(item.rhyme!.lines.join(". "))}>🔊 Read the rhyme aloud</button>
         </section>
       ) : null}
+
+      {item.memory && (item.matching?.length ?? 0) >= 2 ? <MemoryGame pairs={item.matching!} speak={speak} onFinish={(won) => void onActivity?.({ kind: "game", won })} /> : null}
 
       {item.tracing && symbol ? <TracingPad symbol={symbol} onDone={() => void onActivity?.({ kind: "tracing" })} /> : null}
 
@@ -322,6 +327,56 @@ function ReadingPages({ pages, speak, onFinish }: { pages: string[]; speak: (tex
         {!last ? <button type="button" className="btn-ghost" onClick={() => setPage(page + 1)}>Next page</button> : null}
         {last ? <button type="button" className="btn-ghost" disabled={finished} onClick={() => { setFinished(true); onFinish?.(pages.length); }}>{finished ? "Finished ✓" : "I finished reading"}</button> : null}
       </div>
+    </section>
+  );
+}
+
+/** Flip two tiles at a time and find every pair. Built from the lesson's matching pairs. */
+function MemoryGame({ pairs, speak, onFinish }: { pairs: MatchPair[]; speak: (text: string) => void; onFinish?: (won: boolean) => void }) {
+  const [round, setRound] = useState(0);
+  const deck = useMemo(() => memoryDeck(pairs), [pairs, round]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [open, setOpen] = useState<number[]>([]);
+  const [found, setFound] = useState<number[]>([]);
+  const [moves, setMoves] = useState(0);
+  const reported = useRef(false);
+  const won = deck.length > 0 && found.length === deck.length;
+
+  useEffect(() => {
+    if (won && !reported.current) { reported.current = true; onFinish?.(true); }
+  }, [won, onFinish]);
+
+  function flip(index: number) {
+    if (open.length === 2 || open.includes(index) || found.includes(index)) return;
+    speak(deck[index].text);
+    const next = [...open, index];
+    setOpen(next);
+    if (next.length < 2) return;
+    setMoves((value) => value + 1);
+    if (memoryMatch(deck, next[0], next[1])) {
+      setFound((value) => [...value, ...next]);
+      setOpen([]);
+    } else {
+      window.setTimeout(() => setOpen([]), 900);
+    }
+  }
+  function again() { reported.current = false; setOpen([]); setFound([]); setMoves(0); setRound((value) => value + 1); }
+
+  return (
+    <section className="early-memory" aria-label="Memory game">
+      <h4>Memory game</h4>
+      <p className="early-hint">Flip two tiles. Find the tile that goes with each one. Moves: {moves}</p>
+      <div className="early-memory-grid">
+        {deck.map((tile, index) => {
+          const shown = open.includes(index) || found.includes(index);
+          return (
+            <button key={`${round}-${index}`} type="button" className={`early-memory-tile ${shown ? "shown" : ""} ${found.includes(index) ? "found" : ""}`} aria-label={shown ? tile.text : "Hidden tile"} aria-pressed={shown} onClick={() => flip(index)}>
+              {shown ? tile.text : "?"}
+            </button>
+          );
+        })}
+      </div>
+      {won ? <p role="status" className="early-memory-win">You found every pair in {moves} moves. Well done!</p> : null}
+      <div className="early-actions"><button type="button" className="btn-ghost" onClick={again}>{won ? "Play again" : "Start over"}</button></div>
     </section>
   );
 }

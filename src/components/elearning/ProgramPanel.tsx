@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { EmptyState, Field, Panel, inputClass } from "@/components/ui";
 import { fullName } from "@/lib/types";
+import { ACTIVITY_LABELS, STAGES, STAGE_BY_KEY, type StageKey } from "@/lib/levelStages";
 
 type ProgramCourseRef = { _id: string; code: string; title: string; level?: string; mode?: string };
 type Program = {
@@ -18,6 +19,10 @@ type Program = {
   status: string;
   thumbnail?: string;
   branchCode?: string;
+  stage?: string;
+  academicSession?: string;
+  intake?: string;
+  language?: string;
 };
 type ProgramProgress = {
   program: Program;
@@ -45,6 +50,10 @@ const blank = {
   status: "open",
   thumbnail: "",
   branchCode: "",
+  stage: "" as "" | StageKey,
+  academicSession: "",
+  intake: "",
+  language: "",
 };
 
 export function ProgramPanel({ canManage, isStudent, learners, courses }: {
@@ -101,7 +110,7 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
       const response = await fetch(`/api/elearning?kind=program${editing ? `&id=${encodeURIComponent(editing._id)}` : ""}`, {
         method: editing ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(form),
+        body: JSON.stringify(Object.fromEntries(Object.entries(form).filter(([key, value]) => !(["stage", "academicSession", "intake", "language"].includes(key) && value === "")))),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Program could not be saved.");
@@ -153,7 +162,22 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
       status: program.status,
       thumbnail: program.thumbnail || "",
       branchCode: program.branchCode || "",
+      stage: (program.stage as StageKey) || "",
+      academicSession: program.academicSession || "",
+      intake: program.intake || "",
+      language: program.language || "",
     });
+  }
+
+  function chooseStage(key: StageKey) {
+    const stage = STAGE_BY_KEY[key];
+    setForm((current) => ({
+      ...current,
+      stage: key,
+      level: stage.course.level,
+      audience: stage.course.audience,
+      credentialType: stage.course.credentialType === "diploma" ? "diploma" : "certificate",
+    }));
   }
 
   function toggleCourse(id: string) {
@@ -179,7 +203,7 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
               <article key={program._id} className="cat-card">
                 <div className="cat-top">
                   <span className="cat-code">{program.code}</span>
-                  <span className="cat-mode">{program.credentialType}</span>
+                  <span className="cat-mode" style={program.stage && STAGE_BY_KEY[program.stage as StageKey] ? { background: STAGE_BY_KEY[program.stage as StageKey].tint, color: STAGE_BY_KEY[program.stage as StageKey].ink } : undefined}>{program.stage && STAGE_BY_KEY[program.stage as StageKey] ? STAGE_BY_KEY[program.stage as StageKey].label : program.credentialType}</span>
                 </div>
                 <h4>{program.title}</h4>
                 {program.description ? <p>{program.description}</p> : null}
@@ -201,7 +225,30 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
 
       {canManage ? (
         <form onSubmit={saveProgram} className="site-form" style={{ marginTop: 18 }}>
-          <h3>{editing ? "Edit program" : "New certificate program"}</h3>
+          <h3>{editing ? "Edit program" : "Set up a learning program"}</h3>
+          <div className="stage-picker" role="radiogroup" aria-label="Level and type">
+            {STAGES.map((stage) => (
+              <button key={stage.key} type="button" role="radio" aria-checked={form.stage === stage.key} className={`stage-card${form.stage === stage.key ? " on" : ""}`} style={{ ["--stage" as string]: stage.color, ["--stage-tint" as string]: stage.tint }} onClick={() => chooseStage(stage.key)}>
+                <b>{stage.label}</b>
+                <small>{stage.blurb}</small>
+              </button>
+            ))}
+          </div>
+          {form.stage && STAGE_BY_KEY[form.stage] ? (() => {
+            const stage = STAGE_BY_KEY[form.stage];
+            return (
+              <aside className="stage-summary" style={{ ["--stage" as string]: stage.color, ["--stage-tint" as string]: stage.tint }}>
+                <h4>{stage.label} sets up</h4>
+                <dl>
+                  <dt>Structure</dt><dd>{stage.structure}</dd>
+                  <dt>Activities switched on</dt><dd>{stage.activities.map((key) => ACTIVITY_LABELS[key].label).join(", ")}</dd>
+                  <dt>Progress shown as</dt><dd>{stage.progress}</dd>
+                  <dt>Parent view</dt><dd>{stage.parentView}</dd>
+                </dl>
+                <p>Credentials are internal awards issued by your school. Level, audience and credential below follow this choice and can still be changed.</p>
+              </aside>
+            );
+          })() : null}
           <div className="form-grid">
             <Field label="Code" required><input className={inputClass} required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} /></Field>
             <Field label="Title" required><input className={inputClass} required value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
@@ -226,6 +273,9 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
                 <option value="open">Open</option><option value="draft">Draft</option><option value="closed">Closed</option>
               </select>
             </Field>
+            <Field label="Academic session (optional)"><input className={inputClass} placeholder="2026-27" value={form.academicSession} onChange={(e) => setForm({ ...form, academicSession: e.target.value })} /></Field>
+            <Field label="Intake or session (optional)"><input className={inputClass} placeholder="Spring 2027" value={form.intake} onChange={(e) => setForm({ ...form, intake: e.target.value })} /></Field>
+            <Field label="Language (optional)"><input className={inputClass} placeholder="English, Urdu" value={form.language} onChange={(e) => setForm({ ...form, language: e.target.value })} /></Field>
             <Field label="Thumbnail URL"><input className={inputClass} value={form.thumbnail} onChange={(e) => setForm({ ...form, thumbnail: e.target.value })} /></Field>
           </div>
           <Field label="Courses in this program">

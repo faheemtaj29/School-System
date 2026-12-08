@@ -15,6 +15,7 @@ const LearningProgressSchema = new Schema({
     typing: { accuracy: Number, wpm: Number, bestAccuracy: Number, bestWpm: Number, attempts: Number, at: Date },
     reading: { pagesRead: Number, at: Date },
     tracingAt: Date,
+    games: { played: Number, won: Number, at: Date },
   },
 }, { timestamps: true });
 LearningProgressSchema.index({ studentId: 1, resourceId: 1 }, { unique: true });

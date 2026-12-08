@@ -1577,6 +1577,20 @@ function shuffle<T>(r: () => number, a: T[]) {
   return b;
 }
 
+/** Optional planning fields of a syllabus unit, trimmed and bounded. Missing values are simply left out. */
+export function syllabusPlanning(u: Partial<ISyllabusUnit>) {
+  const objectives = (Array.isArray(u.objectives) ? u.objectives : []).map((item) => String(item).trim().slice(0, 200)).filter(Boolean).slice(0, 10);
+  const periods = Math.round(Number(u.periods));
+  const periodMinutes = Math.round(Number(u.periodMinutes));
+  const planned = u.plannedOn ? new Date(u.plannedOn) : null;
+  return {
+    ...(objectives.length ? { objectives } : {}),
+    ...(Number.isFinite(periods) && periods > 0 ? { periods: Math.min(periods, 40) } : {}),
+    ...(Number.isFinite(periodMinutes) && periodMinutes >= 5 ? { periodMinutes: Math.min(periodMinutes, 240) } : {}),
+    ...(planned && !Number.isNaN(planned.getTime()) ? { plannedOn: planned } : {}),
+  };
+}
+
 export function academicYearNow() {
   const d = new Date();
   const y = d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1; // session starts in April
@@ -1790,6 +1804,7 @@ export const academicService = {
       weekTo: Number(u.weekTo) || Number(u.weekFrom) || 1,
       status: ["teaching", "done"].includes(u.status) ? u.status : "pending",
       doneOn: u.status === "done" ? u.doneOn || new Date() : undefined,
+      ...syllabusPlanning(u),
     }));
     const existing = await Syllabus.findOne({ classId: input.classId, subjectId: input.subjectId, academicYear: year })
       .select("title totalWeeks units notes published revisions")

@@ -9,6 +9,7 @@ import { ProgramPanel } from "@/components/elearning/ProgramPanel";
 import { IdentityBar, type LearnerType } from "@/components/elearning/IdentityBar";
 import { LearnerCredentials } from "@/components/elearning/LearnerCredentials";
 import { MyCourses } from "@/components/elearning/MyCourses";
+import { LearningJourney } from "@/components/LearningJourney";
 import {
   EmptyState,
   Field,
@@ -274,6 +275,7 @@ export default function DistanceLearningPage() {
   const [lectures, setLectures] = useState<Lecture[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [enrollmentCourse, setEnrollmentCourse] = useState("");
+  const [journeyPick, setJourneyPick] = useState("");
   const [enrollmentStatus, setEnrollmentStatus] = useState("all");
   const [diplomas, setDiplomas] = useState<Diploma[]>([]);
   const [quizzes, setQuizzes] = useState<QuizItem[]>([]);
@@ -1385,6 +1387,7 @@ export default function DistanceLearningPage() {
                               name={st ? fullName(st) : "—"}
                               sub={st?.admissionNo || ""}
                             />
+                            {st ? <button type="button" className="link-btn" onClick={() => setJourneyPick(idOf(en.studentId))}>View journey</button> : null}
                           </td>
                         ) : null}
                         <td>{courseLabel(en.courseId as RefCourse)}</td>
@@ -1442,6 +1445,18 @@ export default function DistanceLearningPage() {
             </div>
           )}
           {!isStudent ? <StaffCourseRoster key={enrollmentCourse || "none"} courseId={enrollmentCourse} /> : null}
+          {(() => {
+            const journeyId = isStudent ? idOf(visibleEnrollments[0]?.studentId) : journeyPick;
+            if (!journeyId) return null;
+            return (
+              <div style={{ marginTop: 22 }}>
+                <div className="section-heading"><div><h3>Learner journey</h3><p>Lessons, typing, reading and games from the learner&apos;s own records.</p></div>{!isStudent ? <button type="button" className="btn-ghost" onClick={() => setJourneyPick("")}>Close journey</button> : null}</div>
+                <LearningJourney key={journeyId} studentId={journeyId} links={isStudent
+                  ? [{ label: "Homework & Diary", href: "/homework?due=1" }, { label: "My Results", href: "/portal?tab=results" }]
+                  : [{ label: "Homework & Diary", href: "/homework" }, ...(role === "admin" || role === "teacher" ? [{ label: "Exams & Results", href: "/exams" }] : [])]} />
+              </div>
+            );
+          })()}
         </Panel>
       ) : null}
 

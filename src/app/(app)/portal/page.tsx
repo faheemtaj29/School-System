@@ -8,6 +8,7 @@ import { PersonPhoto } from "@/components/PersonPhoto";
 import { StudentProfileView } from "@/components/students/StudentProfileView";
 import { MyCourses } from "@/components/elearning/MyCourses";
 import { LearningSummary } from "@/components/LearningSummary";
+import { LearningJourney } from "@/components/LearningJourney";
 import { IdentityBar } from "@/components/elearning/IdentityBar";
 import { prettyDate, toDateInput } from "@/lib/types";
 
@@ -162,6 +163,7 @@ function ClassLearning({ childId, student, external = false }: { childId: string
       )) : <p>No unsubmitted assignments with a due date.</p>}
     </section> : null}
     {data?.subjects.length ? <LearningSummary student={student} assignmentsDue={data.assignments.length} subjects={data.subjects.map(subject => ({ id: subject.id, name: subject.name, lessons: subject.visualLessons ?? [], materials: subject.materials }))} /> : null}
+    {data?.subjects.length ? <details className="learn-journey" open><summary>My learning journey</summary><LearningJourney key={childId} studentId={childId} links={[{ label: "Homework & Diary", href: student ? "/homework?due=1" : "/homework" }, { label: "My Results", href: "/portal?tab=results&child=" + childId }]} /></details> : null}
     {error ? <p role="alert">Could not load class learning materials.</p> : !data ? <p>Loading class subjects…</p>
       : !data.subjects.length ? (external ? null : <EmptyState message="No subjects are assigned to this class yet." />)
       : data.subjects.map((subject) => <details key={subject.id} id={"learn-subject-" + subject.id}>
