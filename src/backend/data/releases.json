@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.7",
+    "publishedAt": "2026-12-08T21:00:00Z",
+    "feature": "The ready-made starter now also covers Class 6, Class 7 and Class 8 (English, Urdu, Maths, Islamiyat, Science, Social Studies and Computer), each with a published syllabus and activity lessons, so Play Group to Class 8 can be set up from Academics > Curriculum by class.",
+    "bugFixes": [
+      "Class 6 to 8 starter lessons are filed under the middle level, so the level badges and the lesson checklist match the class."
+    ]
+  },
+  {
     "version": "0.5.6",
     "publishedAt": "2026-12-08T20:00:00Z",
     "feature": "Each subject's syllabus now carries its source (Cambridge, Oxford, Federal SNC, Punjab PCTB, Sindh, KP, Balochistan or the school's own): choose it in the Syllabus tab, see it on every subject in Curriculum by class, and the ready-made starter sets Cambridge for English, Maths, Science and Computer and Federal for Urdu, Islamiyat and Social Studies.",

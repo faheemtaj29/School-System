@@ -7,8 +7,9 @@
 import { PREP_PACK } from "./earlyYearsPrep.ts";
 import { CLASS1_PACK, CLASS2_PACK } from "./earlyYearsPrimary.ts";
 import { CLASS3_PACK, CLASS4_PACK, CLASS5_PACK } from "./earlyYearsUpper.ts";
+import { CLASS6_PACK, CLASS7_PACK, CLASS8_PACK } from "./earlyYearsMiddle.ts";
 
-export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5";
+export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5" | "class6" | "class7" | "class8";
 export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play" | "science" | "social" | "computer";
 
 export type PackLesson = {
@@ -45,6 +46,9 @@ export function earlyYearsLevel(className: string): EarlyLevel | null {
   if (/^\s*(class|grade)?\s*(3|three|iii)\b/.test(n)) return "class3";
   if (/^\s*(class|grade)?\s*(4|four|iv)\b/.test(n)) return "class4";
   if (/^\s*(class|grade)?\s*(5|five|v)\b/.test(n)) return "class5";
+  if (/^\s*(class|grade)?\s*(6|six|vi)\b/.test(n)) return "class6";
+  if (/^\s*(class|grade)?\s*(7|seven|vii)\b/.test(n)) return "class7";
+  if (/^\s*(class|grade)?\s*(8|eight|viii)\b/.test(n)) return "class8";
   return null;
 }
 
@@ -309,7 +313,7 @@ const BASE_PACK: Record<"play" | "nursery", Partial<Record<EarlySubjectKey, Pack
   },
 };
 
-export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK };
+export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK, class6: CLASS6_PACK, class7: CLASS7_PACK, class8: CLASS8_PACK };
 
 /** The usual source for each starter subject: international series for core subjects, national curriculum for local ones. */
 export const CURRICULUM_SOURCES = ["Cambridge", "Oxford", "Federal (SNC)", "Punjab (PCTB)", "Sindh", "KP", "Balochistan", "School's own"] as const;
