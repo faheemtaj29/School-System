@@ -1,4 +1,4 @@
-import type { EarlySubjectKey, PackLesson, PackUnit } from "./earlyYears";
+import type { EarlySubjectKey, PackLesson, PackUnit } from "./earlyYears.ts";
 
 /**
  * Ready-made Prep (KG) pack. Original starter content only: topic names follow the usual KG sequence,
