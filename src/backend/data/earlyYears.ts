@@ -6,9 +6,10 @@
  */
 import { PREP_PACK } from "./earlyYearsPrep.ts";
 import { CLASS1_PACK, CLASS2_PACK } from "./earlyYearsPrimary.ts";
+import { CLASS3_PACK, CLASS4_PACK, CLASS5_PACK } from "./earlyYearsUpper.ts";
 
-export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2";
-export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play";
+export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5";
+export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play" | "science" | "social" | "computer";
 
 export type PackLesson = {
   symbol: string;
@@ -41,6 +42,9 @@ export function earlyYearsLevel(className: string): EarlyLevel | null {
   if (/\bprep\b|\bkg\b|kindergarten/.test(n)) return "prep";
   if (/^\s*(class|grade)?\s*(1|one|i)\b(?!\d)/.test(n) && !/^\s*(class|grade)?\s*(1|one)\d/.test(n)) return "class1";
   if (/^\s*(class|grade)?\s*(2|two|ii)\b(?!\d)/.test(n)) return "class2";
+  if (/^\s*(class|grade)?\s*(3|three|iii)\b/.test(n)) return "class3";
+  if (/^\s*(class|grade)?\s*(4|four|iv)\b/.test(n)) return "class4";
+  if (/^\s*(class|grade)?\s*(5|five|v)\b/.test(n)) return "class5";
   return null;
 }
 
@@ -50,6 +54,9 @@ export function earlyYearsSubjectKey(subject: { name?: string; code?: string }):
   if (/rhyme|stor(y|ies)/.test(s)) return "rhymes";
   if (/play|motor/.test(s)) return "play";
   if (/art|colour|color|draw/.test(s)) return "art";
+  if (/computer|\bit\b|ict/.test(s)) return "computer";
+  if (/science/.test(s)) return "science";
+  if (/social|pakistan stud|mutala|geography|history/.test(s)) return "social";
   if (/general knowledge|\bgk\b/.test(s)) return "gk";
   if (/islam|quran|dua|nazra/.test(s)) return "islamiat";
   if (/urdu|urd\b/.test(s)) return "urdu";
@@ -62,7 +69,7 @@ const U = (
   title: string, idea: string, topics: string[], weeks: [number, number], objectives: string[], lesson: PackLesson, periods = 6,
 ): PackUnit => ({ title, idea, topics, weeks, term: weeks[0] <= 18 ? "first" : "second", objectives, periods, lesson });
 
-const BASE_PACK: Record<"play" | "nursery", Record<EarlySubjectKey, PackUnit[]>> = {
+const BASE_PACK: Record<"play" | "nursery", Partial<Record<EarlySubjectKey, PackUnit[]>>> = {
   play: {
     english: [
       U("Say hello", "Children greet, thank and use polite words.", ["Greetings", "My name", "Please and thank you"], [1, 6],
@@ -302,4 +309,4 @@ const BASE_PACK: Record<"play" | "nursery", Record<EarlySubjectKey, PackUnit[]>>
   },
 };
 
-export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK };
+export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK };

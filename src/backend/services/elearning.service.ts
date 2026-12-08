@@ -1744,7 +1744,7 @@ export const academicService = {
             subjectId: subject._id,
             unit: unit.title,
             topic: unit.topics[0] || unit.title,
-            ageBand: level === "class1" || level === "class2" ? "primary" : "early",
+            ageBand: level === "play" || level === "nursery" || level === "prep" ? "early" : "primary",
             language: l.language || "bilingual",
             summary: l.summary,
             status: opts.publish !== false ? "published" : "draft",

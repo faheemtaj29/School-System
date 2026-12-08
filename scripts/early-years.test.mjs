@@ -4,7 +4,7 @@ import { EARLY_PACK, earlyYearsLevel, earlyYearsSubjectKey } from "../src/backen
 
 test("class names map to the right starter pack", () => {
   const cases = [["Play Group", "play"], ["Pre-Nursery", "play"], ["Nursery", "nursery"], ["Prep", "prep"], ["Prep (KG)", "prep"],
-    ["Class 1", "class1"], ["Class One", "class1"], ["Class 2", "class2"], ["Class 10", null], ["Class 12", null], ["Class 3", null], ["Grade 11", null]];
+    ["Class 1", "class1"], ["Class One", "class1"], ["Class 2", "class2"], ["Class 10", null], ["Class 12", null], ["Class 3", "class3"], ["Class 5", "class5"], ["Class 6", null], ["Class 10", null], ["Grade 11", null]];
   for (const [name, expected] of cases) assert.equal(earlyYearsLevel(name), expected, name);
 });
 
@@ -29,4 +29,7 @@ test("school subjects map to pack subjects", () => {
   assert.equal(earlyYearsSubjectKey({ name: "Mathematics" }), "math");
   assert.equal(earlyYearsSubjectKey({ name: "Rhymes" }), "rhymes");
   assert.equal(earlyYearsSubjectKey({ name: "Chemistry" }), null);
+  assert.equal(earlyYearsSubjectKey({ name: "General Science" }), "science");
+  assert.equal(earlyYearsSubjectKey({ name: "Computer Studies" }), "computer");
+  assert.equal(earlyYearsSubjectKey({ name: "Social Studies" }), "social");
 });

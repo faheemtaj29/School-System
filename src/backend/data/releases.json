@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.5",
+    "publishedAt": "2026-12-08T19:00:00Z",
+    "feature": "The Syllabus tab now groups units under coloured Term 1 and Term 2 headers showing units, topics and how many are taught, with Taught, In progress and Planned labels; and the ready-made starter now also covers Class 3, Class 4 and Class 5 (English, Urdu, Maths, Islamiyat, Science, Social Studies and Computer).",
+    "bugFixes": [
+      "Science, Social Studies and Computer subjects are now recognised when adding the ready-made starter instead of being skipped."
+    ]
+  },
+  {
     "version": "0.5.4",
     "publishedAt": "2026-12-08T18:00:00Z",
     "feature": "Lesson Plan and Homework & Diary now show the class's syllabus topics as clickable chips: pick a topic and the lesson plan is made from it, or the homework title is filled in, so planning stays linked to the published syllabus instead of being retyped.",

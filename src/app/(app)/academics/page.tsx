@@ -1,7 +1,7 @@
 "use client";
 
 import { SyllabusTopics } from "@/components/SyllabusTopics";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { EmptyState, Field, Hero, Panel, inputClass } from "@/components/ui";
 import { ACTIVITY_LABELS, activitiesInLesson } from "@/lib/levelStages";
@@ -171,7 +171,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
     <Panel title="Curriculum by class" meta={board ? `${board.year} · ${published} OF ${totals.length} PUBLISHED` : "LOADING"} exportable={false}>
       <div className="row-actions" style={{ marginBottom: 10 }}>
         <button className="btn-ghost" type="button" disabled={busy} onClick={seed}>Create missing starter syllabuses{missing ? ` (${missing})` : ""}</button>
-        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play to Class 2")}>Add Play to Class 2 pack</button>
+        <button className="btn-ghost" type="button" disabled={busy} onClick={() => earlyPack(undefined, "Play to Class 5")}>Add Play to Class 5 pack</button>
         <button className="btn-primary" type="button" disabled={busy || !totals.length} onClick={() => publish(undefined, true, "All classes")}>Publish all classes</button>
         <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
         <Link className="link-btn" href="/homework">Homework &amp; Diary</Link>
@@ -184,7 +184,7 @@ function CurriculumBoard({ run, busy, setOk, refresh, open }: { run: Common["run
               <div className="curriculum-class-head">
                 <b>{c.name}</b>
                 <span>
-                  {/play|nursery|prep|\bkg\b|^\s*(class|grade)?\s*(1|2|one|two)\b/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
+                  {/play|nursery|prep|\bkg\b|^\s*(class|grade)?\s*([1-5]|one|two|three|four|five)\b/i.test(c.name) ? <button type="button" className="link-btn" disabled={busy} onClick={() => earlyPack(c._id, c.name)}>Add starter pack</button> : null}
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, true, c.name)}>Publish class</button>
                   <button type="button" className="link-btn" disabled={busy} onClick={() => publish(c._id, false, c.name)}>Unpublish</button>
                 </span>
@@ -437,14 +437,23 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
           <div className="syllabus-tree">
             {syl.units.map((u, i) => {
               const open = expanded.includes(u.no);
+              const termUnits = syl.units.filter((other) => other.term === u.term);
+              const startsTerm = i === 0 || syl.units[i - 1].term !== u.term;
+              const termDone = termUnits.filter((other) => other.status === "done").length;
               return (
-                <div className="syllabus-unit" key={`${u.no}-${i}`}>
+                <Fragment key={`${u.no}-${i}`}>
+                {startsTerm ? (
+                  <div className={`syllabus-term-head ${u.term === "first" ? "term-one" : "term-two"}`}>
+                    <b>{u.term === "first" ? "Term 1" : "Term 2"}</b>
+                    <span>{termUnits.length} unit{termUnits.length === 1 ? "" : "s"} · {termUnits.reduce((sum, other) => sum + other.topics.length, 0)} topics · {termDone} taught</span>
+                  </div>
+                ) : null}
+                <div className="syllabus-unit">
                   <button type="button" className="syllabus-unit-head" aria-expanded={open} aria-controls={`syllabus-unit-${i}`} onClick={() => toggleUnit(u.no)}>
                     <span className="syllabus-unit-no">{String(i + 1).padStart(2, "0")}</span>
                     <span className="syllabus-unit-title">{u.title || "Untitled unit"}</span>
                     <span className="syllabus-unit-meta">
-                      <span className={`badge${u.status === "done" ? " present" : u.status === "teaching" ? " warn" : ""}`}>{u.status}</span>
-                      <span className="badge info">{u.term === "first" ? "Term 1" : "Term 2"}</span>
+                      <span className={`badge${u.status === "done" ? " present" : u.status === "teaching" ? " warn" : ""}`}>{u.status === "done" ? "Taught" : u.status === "teaching" ? "In progress" : "Planned"}</span>
                       <span className="badge">{u.weekFrom}–{u.weekTo} wk</span>
                       <span className="badge">{u.topics.length} topics</span>
                     </span>
@@ -507,6 +516,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
                     </div>
                   ) : null}
                 </div>
+                </Fragment>
               );
             })}
           </div>

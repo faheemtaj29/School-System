@@ -8,7 +8,7 @@ const U = (
   title: string, idea: string, topics: string[], weeks: [number, number], objectives: string[], lesson: PackLesson, periods = 6,
 ): PackUnit => ({ title, idea, topics, weeks, term: weeks[0] <= 18 ? "first" : "second", objectives, periods, lesson });
 
-export const PREP_PACK: Record<EarlySubjectKey, PackUnit[]> = {
+export const PREP_PACK: Partial<Record<EarlySubjectKey, PackUnit[]>> = {
   english: [
     U("Letter sounds A to M", "Say the sound each letter makes and match it to a picture.", ["a ant", "b bat", "c cup", "d duck", "e elf", "f fan", "g gum", "h hen", "i ink", "j jam", "k kid", "l leg", "m map"], [1, 9],
       ["Say the sound of letters a to m", "Match each letter to a picture word"],
