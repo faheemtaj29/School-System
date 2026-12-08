@@ -226,6 +226,7 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
       {canManage ? (
         <form onSubmit={saveProgram} className="site-form" style={{ marginTop: 18 }}>
           <h3>{editing ? "Edit program" : "Set up a learning program"}</h3>
+          <p className="stage-step"><b>Step 1</b> Choose the level, then <b>Step 2</b> check what it sets up, <b>Step 3</b> add the code and title, <b>Step 4</b> pick the courses, <b>Step 5</b> save.</p>
           <div className="stage-picker" role="radiogroup" aria-label="Level and type">
             {STAGES.map((stage) => (
               <button key={stage.key} type="button" role="radio" aria-checked={form.stage === stage.key} className={`stage-card${form.stage === stage.key ? " on" : ""}`} style={{ ["--stage" as string]: stage.color, ["--stage-tint" as string]: stage.tint }} onClick={() => chooseStage(stage.key)}>
@@ -234,6 +235,25 @@ export function ProgramPanel({ canManage, isStudent, learners, courses }: {
               </button>
             ))}
           </div>
+          <details className="stage-compare">
+            <summary>Compare all levels</summary>
+            <div className="table-scroll">
+              <table className="reg">
+                <thead><tr><th>Level</th><th>Structure</th><th>Activities</th><th>Progress shown as</th><th>Parent view</th></tr></thead>
+                <tbody>
+                  {STAGES.map((stage) => (
+                    <tr key={stage.key}>
+                      <th scope="row" style={{ color: stage.ink }}>{stage.label}</th>
+                      <td>{stage.structure}</td>
+                      <td>{stage.activities.map((key) => ACTIVITY_LABELS[key].label).join(", ")}</td>
+                      <td>{stage.progress}</td>
+                      <td>{stage.parentView}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </details>
           {form.stage && STAGE_BY_KEY[form.stage] ? (() => {
             const stage = STAGE_BY_KEY[form.stage];
             return (

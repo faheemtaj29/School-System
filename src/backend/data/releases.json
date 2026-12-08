@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.12",
+    "publishedAt": "2026-12-09T03:00:00Z",
+    "feature": "Setting up a learning program now shows the five steps (level, what it sets up, code and title, courses, save) and a Compare all levels table that puts Play, Primary, Middle and Secondary, Short course, Certificate, Diploma, Degree and Custom side by side by structure, activities, progress and parent view.",
+    "bugFixes": [
+      "The level comparison is a keyboard-friendly expandable table, so levels can be compared without opening each one."
+    ]
+  },
+  {
     "version": "0.5.11",
     "publishedAt": "2026-12-09T02:00:00Z",
     "feature": "Academics > Curriculum by class now opens with a One record, Play Group to Degree strip: Play to Prep, Primary, Middle, Secondary and College, each showing how many classes it has and how many subjects are published, so you can see at a glance how far the syllabus has come.",
