@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.10",
+    "publishedAt": "2026-12-09T01:00:00Z",
+    "feature": "In Interactive Lessons, the activity list in the lesson editor is now an Add an activity panel: tap Letter tracing or Memory game to switch it on or off, or tap any other activity (rhyme, flashcards, matching, quiz, typing, book reading) to jump straight to where you fill it in.",
+    "bugFixes": [
+      "Activity labels in the lesson editor are now real buttons that work with the keyboard and screen readers."
+    ]
+  },
+  {
     "version": "0.5.9",
     "publishedAt": "2026-12-09T00:30:00Z",
     "feature": "The ready-made starter now covers Class 9 and Class 10 as well: English, Urdu, Maths, Islamiat, Pakistan Studies, Computer, and separate Physics, Chemistry and Biology, each with a published syllabus and revision activity lessons, so Play Group to Class 10 can be set up from Academics > Curriculum by class.",

@@ -5790,9 +5790,9 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .level-bar-activities { display: flex; gap: 14px; flex-wrap: wrap; }
 .level-bar-activities > div { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 .level-bar-activities small { color: #667085; font-weight: 600; width: 100%; }
-.level-bar-activities span { padding: 5px 11px; border-radius: 10px; font-size: 13px; font-weight: 600; background: #f2f4f7; color: #344054; }
-.level-bar-activities span.has { background: #e3f2ec; color: #0e5c44; }
-.level-bar-activities span.other { background: #fff; border: 1px dashed #98a2b3; }
+.level-bar-activities span, .level-bar-activities button { padding: 5px 11px; border-radius: 10px; font-size: 13px; font-weight: 600; background: #f2f4f7; color: #344054; }
+.level-bar-activities span.has, .level-bar-activities button.has { background: #e3f2ec; color: #0e5c44; }
+.level-bar-activities span.other, .level-bar-activities button.other { background: #fff; border: 1px dashed #98a2b3; }
 .level-bar-check { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .level-bar-check span { padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .level-bar-check .done { background: #e3f2ec; color: #0e5c44; }
@@ -5851,3 +5851,7 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .syllabus-chip{min-height:36px;padding:0 14px;border:1px solid #b9c6e4;border-radius:999px;background:#fff;font-weight:600;cursor:pointer}
 .syllabus-chip.active{background:#2f5bd8;border-color:#2f5bd8;color:#fff}
 .syllabus-bar-count{font-size:12px;color:var(--text-dim)}
+
+.level-bar-activities button{border:1px solid transparent;cursor:pointer;min-height:36px}
+.level-bar-activities button:hover{filter:brightness(.96)}
+.level-bar-activities button:focus-visible{outline:2px solid #2f5bd8;outline-offset:2px}

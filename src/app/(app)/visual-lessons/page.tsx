@@ -164,7 +164,7 @@ function AdditionalQuestions({ questions, onChange }: {
   }
 
   return (
-    <div className="stack">
+    <div className="stack" id="lesson-act-quiz">
       {questions.map((question, index) => (
         <fieldset key={index} className="site-form-grid">
           <legend>Additional question {index + 1}</legend>
@@ -191,7 +191,7 @@ function FlashcardsEditor({ cards, onChange }: {
   }
 
   return (
-    <div className="stack">
+    <div className="stack" id="lesson-act-flashcards">
       <div className="learning-section-title"><span className="learning-icon">▭</span><div><h3>Flashcards</h3><p>Front prompts that reveal the answer when a student taps.</p></div></div>
       {cards.map((card, index) => (
         <fieldset key={index} className="site-form-grid">
@@ -218,7 +218,7 @@ function MatchingEditor({ pairs, onChange }: {
   }
 
   return (
-    <div className="stack">
+    <div className="stack" id="lesson-act-matching">
       <div className="learning-section-title"><span className="learning-icon">⇄</span><div><h3>Matching pairs</h3><p>Students pair each left item with its partner from a shuffled right column.</p></div></div>
       {pairs.map((pair, index) => (
         <fieldset key={index} className="site-form-grid">
@@ -242,10 +242,10 @@ function LessonExtrasEditor({ form, set }: { form: Form; set: <K extends keyof F
     <fieldset className="lesson-extras">
       <legend>More activities (optional)</legend>
       <div className="site-form-grid">
-        <label>Rhyme or song title<input value={form.rhymeTitle} onChange={event => set("rhymeTitle", event.target.value)} placeholder="Five Little Ducks" /></label>
+        <label>Rhyme or song title<input id="lesson-act-rhyme" value={form.rhymeTitle} onChange={event => set("rhymeTitle", event.target.value)} placeholder="Five Little Ducks" /></label>
         <label>Rhyme lines, one per line<textarea rows={4} value={form.rhymeLines} onChange={event => set("rhymeLines", event.target.value)} placeholder="Write the lines your class sings. Add the audio above." /></label>
-        <label>Reading pages, separate pages with a blank line<textarea rows={4} value={form.reading} onChange={event => set("reading", event.target.value)} placeholder="Page one text&#10;&#10;Page two text" /></label>
-        <label>Typing practice, one word or sentence per line<textarea rows={4} value={form.typing} onChange={event => set("typing", event.target.value)} placeholder={"Apple\nآم | mango\nThe cat sat"} /></label>
+        <label>Reading pages, separate pages with a blank line<textarea id="lesson-act-reading" rows={4} value={form.reading} onChange={event => set("reading", event.target.value)} placeholder="Page one text&#10;&#10;Page two text" /></label>
+        <label>Typing practice, one word or sentence per line<textarea id="lesson-act-typing" rows={4} value={form.typing} onChange={event => set("typing", event.target.value)} placeholder={"Apple\nآم | mango\nThe cat sat"} /></label>
       </div>
       <label className="learning-check"><input type="checkbox" checked={form.tracing} onChange={event => set("tracing", event.target.checked)} /><span><b>Letter tracing</b><small>Children trace the symbol above with a finger or mouse.</small></span></label>
       <label className="learning-check"><input type="checkbox" checked={form.memory} onChange={event => set("memory", event.target.checked)} /><span><b>Memory game</b><small>Children flip tiles to find each matching pair. Uses the Matching pairs above (at least 2).</small></span></label>
@@ -289,6 +289,19 @@ function LevelBar({ form, set, previewed }: { form: Form; set: <K extends keyof 
   const recommended = activitiesForBand(form.ageBand);
   const others = (Object.keys(ACTIVITY_LABELS) as ActivityKey[]).filter(key => !recommended.includes(key));
   const stage = stageForAgeBand(form.ageBand);
+  /** Clicking an activity adds it (tracing, memory) or jumps to the place where it is filled in. */
+  function jump(key: ActivityKey) {
+    if (key === "tracing") { set("tracing", !form.tracing); return; }
+    if (key === "memory") { set("memory", !form.memory); return; }
+    const target = document.getElementById(`lesson-act-${key}`);
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    const field = target.matches("input,textarea") ? target : target.querySelector("input,textarea");
+    (field as HTMLElement | null)?.focus({ preventScroll: true });
+  }
+  const chip = (key: ActivityKey, extra: string) => (
+    <button key={key} type="button" className={extra} aria-label={`${present.has(key) ? "Edit" : "Add"} ${ACTIVITY_LABELS[key].label}`} onClick={() => jump(key)}>{present.has(key) ? "✓ " : "+ "}{ACTIVITY_LABELS[key].label}</button>
+  );
   const checklist = publishChecklist({ topic: form.topic, summary: form.summary, activities: present.size + media, previewed });
   return (
     <div className="level-bar">
@@ -304,10 +317,10 @@ function LevelBar({ form, set, previewed }: { form: Form; set: <K extends keyof 
         {groupedActivities(recommended).map(entry => (
           <div key={entry.group}>
             <small>{entry.group}</small>
-            {entry.items.map(key => <span key={key} className={present.has(key) ? "has" : ""}>{present.has(key) ? "✓ " : ""}{ACTIVITY_LABELS[key].label}</span>)}
+            {entry.items.map(key => chip(key, present.has(key) ? "has" : ""))}
           </div>
         ))}
-        {others.length ? <div><small>Also available</small>{others.map(key => <span key={key} className={present.has(key) ? "has" : "other"}>{present.has(key) ? "✓ " : ""}{ACTIVITY_LABELS[key].label}</span>)}</div> : null}
+        {others.length ? <div><small>Also available</small>{others.map(key => chip(key, present.has(key) ? "has" : "other"))}</div> : null}
       </div>
       <div className="level-bar-check"><b>Before publishing</b>{checklist.map(item => <span key={item.label} className={item.done ? "done" : "todo"}>{item.done ? "Done: " : "To do: "}{item.label}</span>)}</div>
     </div>
