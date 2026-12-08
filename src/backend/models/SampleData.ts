@@ -10,6 +10,7 @@ export interface ISampleData {
   teacherIds: Types.ObjectId[];
   termId?: Types.ObjectId;
   classIds: Types.ObjectId[];
+  extra?: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -21,6 +22,7 @@ const SampleDataSchema = new Schema<ISampleData>(
     teacherIds: [{ type: Schema.Types.ObjectId, ref: "Teacher" }],
     termId: { type: Schema.Types.ObjectId, ref: "ExamTerm" },
     classIds: [{ type: Schema.Types.ObjectId, ref: "Class" }],
+    extra: { type: Schema.Types.Mixed },
   },
   { timestamps: true }
 );

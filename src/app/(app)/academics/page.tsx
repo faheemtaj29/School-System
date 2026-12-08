@@ -236,6 +236,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
   const [saved, setSaved] = useState(false);
   const [cov, setCov] = useState<Cov[]>([]);
   const [expanded, setExpanded] = useState<number[]>([]);
+  const [termFilter, setTermFilter] = useState<"all" | "first" | "second">("all");
   const [linkedLessons, setLinkedLessons] = useState<LinkedLesson[]>([]);
   const [history, setHistory] = useState<HistoryState | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -434,8 +435,18 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
           </div>
           {syl.published && <p style={{ marginTop: 8 }}>Published to this class.</p>}
           {syl.note && !saved ? <div className="alert warn">{syl.note}</div> : null}
+          <div className="syllabus-bar" role="group" aria-label="Syllabus view">
+            <span className="syllabus-bar-id"><b>{syl.title}</b>{syl.board ? <em className="curriculum-source">{syl.board}</em> : null}<span>{syl.academicYear}</span></span>
+            <span className="syllabus-bar-chips">
+              {([["all", "All terms"], ["first", "Term 1"], ["second", "Term 2"]] as const).map(([key, label]) => (
+                <button key={key} type="button" className={`syllabus-chip${termFilter === key ? " active" : ""}`} aria-pressed={termFilter === key} onClick={() => setTermFilter(key)}>{label}</button>
+              ))}
+            </span>
+            <span className="syllabus-bar-count">{syl.units.filter((x) => termFilter === "all" || x.term === termFilter).length} of {syl.units.length} units shown</span>
+          </div>
           <div className="syllabus-tree">
             {syl.units.map((u, i) => {
+              if (termFilter !== "all" && u.term !== termFilter) return null;
               const open = expanded.includes(u.no);
               const termUnits = syl.units.filter((other) => other.term === u.term);
               const startsTerm = i === 0 || syl.units[i - 1].term !== u.term;

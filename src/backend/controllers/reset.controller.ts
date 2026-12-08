@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { firstZodError, fromServiceError, jsonError, jsonOk, requireAuth } from "@/backend/lib/http";
 import { RESET_GROUPS, resetService } from "@/backend/services/reset.service";
+import { learningDemoService } from "@/backend/services/learningDemo.service";
 import { sampleDataService } from "@/backend/services/sampleData.service";
 
 const runSchema = z.object({
@@ -65,6 +66,41 @@ export const resetController = {
       const body = await req.json().catch(() => ({}));
       if (body?.confirm !== "DELETE") return jsonError("Type DELETE to confirm");
       return jsonOk(await sampleDataService.remove());
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  /** GET — whether the learning demo is loaded. */
+  async learningDemoStatus() {
+    const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      return jsonOk(await learningDemoService.status());
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  /** POST — load the learning demo (early-years students, two teachers, distance learning). */
+  async learningDemoLoad() {
+    const { session, error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      return jsonOk(await learningDemoService.load(session!), 201);
+    } catch (e) {
+      return fromServiceError(e);
+    }
+  },
+
+  /** DELETE { confirm: "DELETE" } — remove the learning demo records. */
+  async learningDemoRemove(req: Request) {
+    const { error } = await requireAuth(["admin"]);
+    if (error) return error;
+    try {
+      const body = await req.json().catch(() => ({}));
+      if (body?.confirm !== "DELETE") return jsonError("Type DELETE to confirm");
+      return jsonOk(await learningDemoService.remove());
     } catch (e) {
       return fromServiceError(e);
     }

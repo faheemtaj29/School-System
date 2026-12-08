@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.8",
+    "publishedAt": "2026-12-08T22:30:00Z",
+    "feature": "New Settings > Learning demo: one click adds two students in each early class (Play Group, Nursery, Prep and up), two teachers, a few days of attendance, homework with submissions, learning progress on the interactive lessons and two distance-learning courses with lectures and enrolments, with no fees or amounts, so every learning screen has something to show; one more click removes it. The Syllabus tab also gets a selector bar to show All terms, Term 1 or Term 2.",
+    "bugFixes": [
+      "Removing the learning demo also clears its homework, lectures, enrolments and learning progress, so nothing is left behind."
+    ]
+  },
+  {
     "version": "0.5.7",
     "publishedAt": "2026-12-08T21:00:00Z",
     "feature": "The ready-made starter now also covers Class 6, Class 7 and Class 8 (English, Urdu, Maths, Islamiyat, Science, Social Studies and Computer), each with a published syllabus and activity lessons, so Play Group to Class 8 can be set up from Academics > Curriculum by class.",

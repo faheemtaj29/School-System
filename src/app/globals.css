@@ -5843,3 +5843,11 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .syllabus-term-head.term-two { background: #157a5c; }
 
 .curriculum-source { margin-left: 8px; font-style: normal; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: #eceefc; color: #3a46a8; }
+
+.syllabus-bar{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;margin:12px 0;padding:10px 14px;border:1px solid var(--border,#d9dee7);border-radius:12px;background:#f6f9ff}
+.syllabus-bar-id{display:flex;flex-wrap:wrap;align-items:center;gap:8px;flex:1 1 220px}
+.syllabus-bar-id span{font-size:12px;color:var(--text-dim)}
+.syllabus-bar-chips{display:flex;gap:6px}
+.syllabus-chip{min-height:36px;padding:0 14px;border:1px solid #b9c6e4;border-radius:999px;background:#fff;font-weight:600;cursor:pointer}
+.syllabus-chip.active{background:#2f5bd8;border-color:#2f5bd8;color:#fff}
+.syllabus-bar-count{font-size:12px;color:var(--text-dim)}

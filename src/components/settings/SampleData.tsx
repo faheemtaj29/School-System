@@ -66,6 +66,8 @@ export function SampleData() {
   }
 
   return (
+    <>
+    <LearningDemo />
     <div className="fresh">
       <h3>Sample data</h3>
       <p className="fresh-lead">
@@ -88,6 +90,69 @@ export function SampleData() {
         <button type="button" className="btn-dark" disabled={busy || !status} onClick={add}>
           {busy ? "Loading sample school… (about a minute)" : "Load sample data"}
         </button>
+      )}
+    </div>
+    </>
+  );
+}
+
+/**
+ * Learning demo: early-years students, two teachers and distance-learning courses with no fees
+ * or amounts, so every learning screen has something to show. One click removes it again.
+ */
+function LearningDemo() {
+  const [status, setStatus] = useState<Status | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const load = () => fetch("/api/settings/learning-demo").then((r) => r.json()).then((d) => setStatus(d)).catch(() => {});
+  useEffect(() => { load(); }, []);
+
+  async function add() {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/settings/learning-demo", { method: "POST" });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not load the learning demo");
+      setMsg({ ok: true, text: `Loaded ${d.students} students in ${d.classes.join(", ")}, ${d.teachers} teachers and ${d.courses} distance-learning courses. Open Interactive Lessons, Homework, Attendance and Distance Learning to see them.` });
+      load();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove() {
+    if (!confirm("Remove the learning demo?\n\nThis deletes the demo students, teachers, distance-learning courses, lectures, enrolments, homework and attendance made by the demo. Records you entered yourself are not touched.")) return;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const res = await fetch("/api/settings/learning-demo", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ confirm: "DELETE" }) });
+      const d = await res.json();
+      if (!res.ok) throw new Error(d.error || "Could not remove the learning demo");
+      setMsg({ ok: true, text: `Removed ${d.students} demo students and ${d.teachers} demo teachers with their learning records.` });
+      load();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="fresh">
+      <h3>Learning demo</h3>
+      <p className="fresh-lead">
+        See how learning works from Play Group upward: two students in each early class, 2 teachers, a few days of attendance, homework with
+        submissions, learning progress on the interactive lessons, and two distance-learning courses with lectures. No fees or amounts are created.
+      </p>
+      {status?.loaded ? <div className="alert ok">Learning demo is loaded: {status.students} students and {status.teachers} teachers.</div> : null}
+      {msg ? <div className={`alert ${msg.ok ? "ok" : "err"}`}>{msg.text}</div> : null}
+      {status?.loaded ? (
+        <button type="button" className="btn-danger" disabled={busy} onClick={remove}>{busy ? "Removing…" : "Remove learning demo"}</button>
+      ) : (
+        <button type="button" className="btn-dark" disabled={busy || !status} onClick={add}>{busy ? "Loading learning demo…" : "Load learning demo"}</button>
       )}
     </div>
   );
