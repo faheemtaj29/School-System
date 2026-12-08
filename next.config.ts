@@ -10,6 +10,12 @@ const nextConfig: NextConfig = {
     // The development bundler insists on resolving it, so point it at an empty stand-in.
     resolveAlias: { "@aws-sdk/client-s3": "./src/lib/emptyModule.cjs" },
   },
+  // The same optional package is ignored by the production (webpack) build.
+  webpack(config) {
+    config.resolve = config.resolve || {};
+    config.resolve.alias = { ...(config.resolve.alias || {}), "@aws-sdk/client-s3": false };
+    return config;
+  },
   // PDF reading for the assistant's document learning runs as plain Node code.
   serverExternalPackages: ["unpdf"],
   // Baseline browser hardening. A strict CSP is intentionally not set here because the
