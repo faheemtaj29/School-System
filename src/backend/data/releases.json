@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.14",
+    "publishedAt": "2026-12-09T05:00:00Z",
+    "feature": "In Interactive Lessons, Preview student activity now shows the lesson inside a phone frame, the way a child sees it on a phone or tablet, so teachers can check the activity at the real size before publishing.",
+    "bugFixes": [
+      "The student preview scrolls inside its frame, so long activities no longer push the rest of the lesson form down the page."
+    ]
+  },
+  {
     "version": "0.5.13",
     "publishedAt": "2026-12-09T04:00:00Z",
     "feature": "The Question bank in Academics can now be filled in one click: Import quiz questions from lessons copies the quizzes of the published interactive lessons of a subject into the bank, and Add draft starter questions adds a first set for review, so Paper Maker has questions to use from Play Group upward.",

@@ -5864,3 +5864,6 @@ table.reg th:last-child { border-top-right-radius: 8px; }
 .stage-compare{margin:10px 0;border:1px solid var(--border,#d9dee7);border-radius:12px;padding:8px 14px;background:#fafbff}
 .stage-compare summary{cursor:pointer;font-weight:700;min-height:36px;display:flex;align-items:center}
 .stage-compare th[scope=row]{text-align:left;white-space:nowrap}
+
+.student-phone{width:min(100%,390px);margin:12px auto;padding:14px 10px 18px;border:10px solid #1d2939;border-radius:34px;background:#fff;box-shadow:0 10px 30px rgba(16,24,40,.18);max-height:760px;overflow:auto}
+.student-phone-bar{width:84px;height:6px;border-radius:999px;background:#d0d5dd;margin:0 auto 12px}
