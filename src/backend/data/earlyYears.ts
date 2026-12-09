@@ -9,8 +9,9 @@ import { CLASS1_PACK, CLASS2_PACK } from "./earlyYearsPrimary.ts";
 import { CLASS3_PACK, CLASS4_PACK, CLASS5_PACK } from "./earlyYearsUpper.ts";
 import { CLASS6_PACK, CLASS7_PACK, CLASS8_PACK } from "./earlyYearsMiddle.ts";
 import { CLASS9_PACK, CLASS10_PACK } from "./earlyYearsSenior.ts";
+import { CLASS11_PACK, CLASS12_PACK } from "./earlyYearsCollege.ts";
 
-export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5" | "class6" | "class7" | "class8" | "class9" | "class10";
+export type EarlyLevel = "play" | "nursery" | "prep" | "class1" | "class2" | "class3" | "class4" | "class5" | "class6" | "class7" | "class8" | "class9" | "class10" | "class11" | "class12";
 export type EarlySubjectKey = "english" | "urdu" | "math" | "islamiat" | "gk" | "art" | "rhymes" | "play" | "science" | "social" | "computer" | "physics" | "chemistry" | "biology";
 
 export type PackLesson = {
@@ -52,6 +53,8 @@ export function earlyYearsLevel(className: string): EarlyLevel | null {
   if (/^\s*(class|grade)?\s*(8|eight|viii)\b/.test(n)) return "class8";
   if (/^\s*(class|grade)?\s*(9|nine|ix)\b/.test(n)) return "class9";
   if (/^\s*(class|grade)?\s*(10|ten|x)\b/.test(n)) return "class10";
+  if (/^\s*(class|grade)?\s*(11|eleven|xi)\b|first year|1st year|fsc.*(part)?\s*(1|i)\b|\bpart[\s-]*(1|i)\b/.test(n)) return "class11";
+  if (/^\s*(class|grade)?\s*(12|twelve|xii)\b|second year|2nd year|fsc.*(part)?\s*(2|ii)\b|\bpart[\s-]*(2|ii)\b/.test(n)) return "class12";
   return null;
 }
 
@@ -319,7 +322,7 @@ const BASE_PACK: Record<"play" | "nursery", Partial<Record<EarlySubjectKey, Pack
   },
 };
 
-export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK, class6: CLASS6_PACK, class7: CLASS7_PACK, class8: CLASS8_PACK, class9: CLASS9_PACK, class10: CLASS10_PACK };
+export const EARLY_PACK: Record<EarlyLevel, Partial<Record<EarlySubjectKey, PackUnit[]>>> = { ...BASE_PACK, prep: PREP_PACK, class1: CLASS1_PACK, class2: CLASS2_PACK, class3: CLASS3_PACK, class4: CLASS4_PACK, class5: CLASS5_PACK, class6: CLASS6_PACK, class7: CLASS7_PACK, class8: CLASS8_PACK, class9: CLASS9_PACK, class10: CLASS10_PACK, class11: CLASS11_PACK, class12: CLASS12_PACK };
 
 /** The usual source for each starter subject: international series for core subjects, national curriculum for local ones. */
 export const CURRICULUM_SOURCES = ["Cambridge", "Oxford", "Federal (SNC)", "Punjab (PCTB)", "Sindh", "KP", "Balochistan", "School's own"] as const;

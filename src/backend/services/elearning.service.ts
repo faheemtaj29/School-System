@@ -1744,7 +1744,7 @@ export const academicService = {
             subjectId: subject._id,
             unit: unit.title,
             topic: unit.topics[0] || unit.title,
-            ageBand: level === "play" || level === "nursery" || level === "prep" ? "early" : level === "class6" || level === "class7" || level === "class8" ? "middle" : level === "class9" || level === "class10" ? "senior" : "primary",
+            ageBand: level === "play" || level === "nursery" || level === "prep" ? "early" : level === "class6" || level === "class7" || level === "class8" ? "middle" : level === "class9" || level === "class10" || level === "class11" || level === "class12" ? "senior" : "primary",
             language: l.language || "bilingual",
             summary: l.summary,
             status: opts.publish !== false ? "published" : "draft",

@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.15",
+    "publishedAt": "2026-12-09T09:00:00Z",
+    "feature": "The ready-made starter now also covers Class 11 and Class 12 (also found by names such as First Year, Second Year or FSc Part 1 and 2): English, Urdu, Maths, Islamic Studies, Pakistan Studies, Computer, Physics, Chemistry and Biology, each with a published syllabus and revision lessons, so Play Group to Class 12 can be set up from Academics > Curriculum by class.",
+    "bugFixes": [
+      "Classes named Class 11 or Class 12 are now recognised when adding a starter instead of being skipped."
+    ]
+  },
+  {
     "version": "0.5.14",
     "publishedAt": "2026-12-09T05:00:00Z",
     "feature": "In Interactive Lessons, Preview student activity now shows the lesson inside a phone frame, the way a child sees it on a phone or tablet, so teachers can check the activity at the real size before publishing.",
