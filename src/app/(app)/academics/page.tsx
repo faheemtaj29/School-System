@@ -280,6 +280,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
   const [cov, setCov] = useState<Cov[]>([]);
   const [expanded, setExpanded] = useState<number[]>([]);
   const [termFilter, setTermFilter] = useState<"all" | "first" | "second">("all");
+  const [focusNo, setFocusNo] = useState<number | null>(null);
   const [linkedLessons, setLinkedLessons] = useState<LinkedLesson[]>([]);
   const [history, setHistory] = useState<HistoryState | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -417,7 +418,10 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
     ...syl,
     units: syl.units.map((u, j) => (j === i ? { ...u, topics: u.topics.filter((_, k) => k !== topicIndex) } : u)),
   });
-  const toggleUnit = (no: number) => setExpanded((current) => (current.includes(no) ? current.filter((value) => value !== no) : [...current, no]));
+  const toggleUnit = (no: number) => {
+    setFocusNo(no);
+    setExpanded((current) => (current.includes(no) ? current.filter((value) => value !== no) : [...current, no]));
+  };
 
   function print() {
     if (!syl) return;
@@ -487,6 +491,7 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
             </span>
             <span className="syllabus-bar-count">{syl.units.filter((x) => termFilter === "all" || x.term === termFilter).length} of {syl.units.length} units shown</span>
           </div>
+          <div className="syllabus-split">
           <div className="syllabus-tree">
             {syl.units.map((u, i) => {
               if (termFilter !== "all" && u.term !== termFilter) return null;
@@ -573,6 +578,36 @@ function SyllabusTab({ picker, classId, subjectId, run, busy, setOk, onChanged }
                 </Fragment>
               );
             })}
+          </div>
+          {(() => {
+            const unit = syl.units.find((candidate) => candidate.no === focusNo) || null;
+            const lessons = unit ? linkedLessons.filter((lesson) => lesson.unit === unit.title || unit.topics.includes(lesson.topic)) : [];
+            return (
+              <aside className="syllabus-detail" aria-label="Unit detail">
+                {!unit ? <p className="muted">Select a unit to see its detail here: topics, objectives, status and linked lessons.</p> : (
+                  <>
+                    <small>{unit.term === "first" ? "Term 1" : "Term 2"} · weeks {unit.weekFrom}–{unit.weekTo}</small>
+                    <h4>{unit.title || "Untitled unit"}</h4>
+                    {unit.idea ? <p>{unit.idea}</p> : null}
+                    <div className="syllabus-detail-status" role="group" aria-label="Unit status">
+                      {([["pending", "Planned"], ["teaching", "In progress"], ["done", "Taught"]] as const).map(([value, label]) => (
+                        <button key={value} type="button" aria-pressed={unit.status === value} className={unit.status === value ? "on" : ""} disabled={busy} onClick={() => setStatus(unit.no, value)}>{label}</button>
+                      ))}
+                    </div>
+                    {(unit.objectives || []).filter((line) => line.trim()).length ? <><b>Objectives</b><ul>{(unit.objectives || []).filter((line) => line.trim()).map((line, k) => <li key={k}>{line}</li>)}</ul></> : null}
+                    <b>Topics ({unit.topics.length})</b>
+                    <ul>{unit.topics.map((topic, k) => <li key={k}>{topic}</li>)}</ul>
+                    <b>Linked activities ({lessons.length})</b>
+                    <div className="row-actions">
+                      <Link className="link-btn" href="/visual-lessons">Interactive Lessons</Link>
+                      {unit.topics.slice(0, 1).map((topic) => <Link key={topic} className="link-btn" href={`/academics?tab=lesson&classId=${classId}&subjectId=${subjectId}&topic=${encodeURIComponent(topic)}`}>Lesson plan</Link>)}
+                      <Link className="link-btn" href="/homework">Homework</Link>
+                    </div>
+                  </>
+                )}
+              </aside>
+            );
+          })()}
           </div>
           <button type="button" className="link-btn" style={{ marginTop: 12 }} onClick={() => setSyl({ ...syl, units: [...syl.units, { no: syl.units.length + 1, title: "New unit", idea: "", topics: [], term: "second", weekFrom: Math.max(1, syl.totalWeeks - 4), weekTo: Math.max(2, syl.totalWeeks - 3), status: "pending" }] })}>+ Add unit</button>
         </Panel>

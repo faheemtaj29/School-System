@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.5.16",
+    "publishedAt": "2026-12-09T10:00:00Z",
+    "feature": "The Syllabus tab now has a unit detail panel beside the unit list: select a unit to see its term and weeks, big idea, objectives, topics and linked activities, set it to Planned, In progress or Taught with one tap, and jump to its lesson plan, interactive lessons or homework.",
+    "bugFixes": [
+      "On narrow screens the detail panel moves below the unit list instead of squeezing the list."
+    ]
+  },
+  {
     "version": "0.5.15",
     "publishedAt": "2026-12-09T09:00:00Z",
     "feature": "The ready-made starter now also covers Class 11 and Class 12 (also found by names such as First Year, Second Year or FSc Part 1 and 2): English, Urdu, Maths, Islamic Studies, Pakistan Studies, Computer, Physics, Chemistry and Biology, each with a published syllabus and revision lessons, so Play Group to Class 12 can be set up from Academics > Curriculum by class.",
